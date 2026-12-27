@@ -12,12 +12,11 @@
 //! jittered backoff.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use oxrtc_core::CancellationToken;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -30,6 +29,16 @@ use crate::stun::{Framer, READ};
 
 /// How long a TCP connection to the server may take to open.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the TLS handshake of a `turns:` server may take, after the TCP one.
+const TLS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a `turns:` server's certificate is checked against: the system's roots
+/// (a TURN server with a certificate of its own is not served yet: no key to
+/// say whom to trust).
+fn tls() -> &'static oxrtc_net::Tls {
+    static TLS: OnceLock<oxrtc_net::Tls> = OnceLock::new();
+    TLS.get_or_init(|| oxrtc_net::Tls::new(Vec::new()))
+}
 /// Messages waiting to be written on one connection; beyond, they are dropped,
 /// as a full UDP buffer would.
 pub(crate) const SEND_QUEUE: usize = 256;
@@ -106,15 +115,16 @@ impl Wire {
     }
 }
 
-/// The read half of a connection and what it has read of the next messages.
+/// The read half of a connection (TCP, or TLS over it) and what it has read of
+/// the next messages.
 pub(crate) struct Stream {
-    half: OwnedReadHalf,
+    half: Box<dyn AsyncRead + Unpin + Send>,
     framer: Framer,
 }
 
 impl Stream {
-    fn new(half: OwnedReadHalf) -> Self {
-        Self { half, framer: Framer::default() }
+    fn new(half: impl AsyncRead + Unpin + Send + 'static) -> Self {
+        Self { half: Box::new(half), framer: Framer::default() }
     }
 
     /// The next whole message, read as far as it needs. Cancel safe: what was
@@ -182,8 +192,18 @@ impl Drop for Closing {
     }
 }
 
-/// Reaches `server`: a UDP socket of the family's own, or a TCP connection.
+/// Reaches `server`: a UDP socket of the family's own, a TCP connection, or
+/// TLS over one.
 pub(crate) async fn connect(url: &ServerUrl, server: SocketAddr) -> Result<(Link, Wire, Closing), Failure> {
+    connect_with(url, server, tls()).await
+}
+
+/// [`connect`], a `turns:` server's certificate checked by `tls`.
+pub(crate) async fn connect_with(
+    url: &ServerUrl,
+    server: SocketAddr,
+    tls: &oxrtc_net::Tls,
+) -> Result<(Link, Wire, Closing), Failure> {
     match url.transport {
         Transport::Udp => {
             let any =
@@ -199,7 +219,7 @@ pub(crate) async fn connect(url: &ServerUrl, server: SocketAddr) -> Result<(Link
             let wire = Wire::Udp { socket, server, buf: vec![0u8; RECV_BUFFER] };
             Ok((link, wire, Closing { over: None, writer: None }))
         }
-        Transport::Tcp => {
+        Transport::Tcp | Transport::Tls => {
             let stream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(server)).await {
                 Ok(Ok(stream)) => stream,
                 Ok(Err(error)) => {
@@ -209,18 +229,32 @@ pub(crate) async fn connect(url: &ServerUrl, server: SocketAddr) -> Result<(Link
                 Err(_) => return Err(Failure::Lost("the connection to the server timed out")),
             };
             let _ = stream.set_nodelay(true);
-            let (reader, writer) = stream.into_split();
             let (frames, queue) = mpsc::channel(SEND_QUEUE);
             let over = CancellationToken::new();
-            let writer = tokio::spawn(write_all_frames(writer, queue, over.clone()));
-            Ok((Link::Tcp(frames), Wire::Tcp(Stream::new(reader)), Closing { over: Some(over), writer: Some(writer) }))
+            let (reader, writer): (Stream, JoinHandle<()>) = if url.transport == Transport::Tls {
+                // The name the certificate must carry is the URL's own, never the address it resolved to.
+                let secured = tls.handshake(&url.host, true, stream, TLS_TIMEOUT).await.map_err(|reason| {
+                    debug!(%reason, %url, "TLS to the TURN server failed");
+                    Failure::Lost("the TLS handshake with the server failed")
+                })?;
+                let (reader, writer) = tokio::io::split(secured);
+                (Stream::new(reader), tokio::spawn(write_all_frames(writer, queue, over.clone())))
+            } else {
+                let (reader, writer) = stream.into_split();
+                (Stream::new(reader), tokio::spawn(write_all_frames(writer, queue, over.clone())))
+            };
+            Ok((Link::Tcp(frames), Wire::Tcp(reader), Closing { over: Some(over), writer: Some(writer) }))
         }
     }
 }
 
 /// Writes the queued messages in order until `over`; then what is still
 /// queued (the release), briefly. A write that fails ends the connection.
-async fn write_all_frames(mut half: OwnedWriteHalf, mut queue: mpsc::Receiver<Vec<u8>>, over: CancellationToken) {
+async fn write_all_frames(
+    mut half: impl AsyncWrite + Unpin + Send + 'static,
+    mut queue: mpsc::Receiver<Vec<u8>>,
+    over: CancellationToken,
+) {
     loop {
         tokio::select! {
             biased;
@@ -276,6 +310,80 @@ mod tests {
         }
         let writer = closing.writer.as_ref().unwrap().abort_handle();
         (link, wire, closing, peer, writer)
+    }
+
+    /// A TURN server over TLS: a self-signed certificate for `localhost`, which
+    /// the client is told to trust, and a message each way.
+    fn tls_server() -> (tokio_rustls::TlsAcceptor, Vec<u8>) {
+        use rustls::pki_types::PrivateKeyDer;
+        let key = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert = key.cert.der().clone();
+        let private = PrivateKeyDer::try_from(key.signing_key.serialize_der()).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.clone()], private)
+            .unwrap();
+        (tokio_rustls::TlsAcceptor::from(Arc::new(config)), cert.to_vec())
+    }
+
+    fn binding_request() -> Vec<u8> {
+        use crate::stun::{Class, Encoder, method};
+        Encoder::new(Class::Request, method::BINDING, [7u8; 12]).finish(None, true)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turns_server_is_reached_over_tls_and_its_messages_are_framed_as_over_tcp() {
+        let (acceptor, root) = tls_server();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sent = binding_request();
+        let echo = sent.clone();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            let mut got = vec![0u8; echo.len()];
+            tls.read_exact(&mut got).await.unwrap();
+            assert_eq!(got, echo, "what the client sent arrived whole");
+            tls.write_all(&echo).await.unwrap();
+            tls.flush().await.unwrap();
+            // Keep the connection until the client is done with it.
+            let mut rest = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), tls.read_to_end(&mut rest)).await;
+        });
+        let url = parse(&format!("turns:localhost:{}", addr.port())).unwrap();
+        assert_eq!(url.transport, Transport::Tls);
+        let (link, mut wire, closing) = connect_with(&url, addr, &oxrtc_net::Tls::new(vec![root])).await.unwrap();
+        link.send(sent.clone()).await;
+        let received = tokio::time::timeout(Duration::from_secs(5), wire.recv()).await.unwrap().unwrap();
+        assert_eq!(received, Some(&sent[..]));
+        closing.finish().await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_certificate_nobody_trusts_or_for_another_name_is_refused() {
+        let (acceptor, root) = tls_server();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Two attempts: the handshake fails on the client's side both times.
+            for _ in 0..2 {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let _ = acceptor.accept(tcp).await;
+            }
+        });
+        // The system's roots do not hold it.
+        let url = parse(&format!("turns:localhost:{}", addr.port())).unwrap();
+        let refused = connect_with(&url, addr, &oxrtc_net::Tls::new(Vec::new())).await;
+        assert!(matches!(refused, Err(Failure::Lost(_))), "an untrusted certificate");
+        // Trusted, but for another name than the URL's.
+        let other = parse(&format!("turns:other.example:{}", addr.port())).unwrap();
+        let refused = connect_with(&other, addr, &oxrtc_net::Tls::new(vec![root])).await;
+        assert!(matches!(refused, Err(Failure::Lost(_))), "a certificate for another name");
+        server.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

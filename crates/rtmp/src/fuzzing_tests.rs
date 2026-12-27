@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use bytes::Bytes;
 use proptest::prelude::*;
 
+use crate::challenge::fuzzing::rejection_invariants;
 use crate::chunk::ChunkWriter;
-use crate::fuzzing::{chunk_bytes, handshake_bytes};
+use crate::fuzzing::{chunk_bytes, commands_bytes, handshake_bytes};
 use crate::handshake::{ClientHandshake, Scheme};
 use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
 use crate::url::fuzzing::url_invariants;
@@ -66,6 +67,29 @@ proptest! {
     }
 
     #[test]
+    fn commands_of_any_bytes(data in prop::collection::vec(any::<u8>(), 0..1500)) {
+        prop_assert_eq!(commands_bytes(&data), Ok(()));
+    }
+
+    /// Records the way a client writes a session: commands of the handlers'
+    /// names with small arguments, media after them.
+    #[test]
+    fn commands_of_plausible_scripts(
+        first in any::<u8>(),
+        records in prop::collection::vec(
+            (0u8..9, 0u8..6, prop::collection::vec(any::<u8>(), 0..12), any::<u8>()),
+            1..80,
+        ),
+    ) {
+        let mut data = vec![first];
+        for (kind, stream, body, choice) in records {
+            data.extend_from_slice(&[kind, stream, body.len() as u8, choice]);
+            data.extend_from_slice(&body);
+        }
+        prop_assert_eq!(commands_bytes(&data), Ok(()));
+    }
+
+    #[test]
     fn chunks_written_are_read_back(data in prop::collection::vec(any::<u8>(), 0..400)) {
         let data = [&[1u8][..], &data].concat();
         prop_assert_eq!(chunk_bytes(&data), Ok(()));
@@ -104,6 +128,31 @@ proptest! {
         let query = query.map(|q| format!("?{q}")).unwrap_or_default();
         let text = format!("{scheme}://{auth}{host}{port}/{app}/{key}{query}{}", fragments.concat());
         prop_assert_eq!(url_invariants(&text), Ok(()));
+    }
+
+    #[test]
+    fn rejection_random_text(text in ".{0,400}") {
+        prop_assert_eq!(rejection_invariants(&text), Ok(()));
+    }
+
+    /// A description shaped like a server's: the scheme's token, the query with
+    /// the fields at any length and any content a server could put there.
+    #[test]
+    fn rejection_of_plausible_descriptions(
+        authmod in prop::sample::select(vec!["adobe", "llnw", "basic"]),
+        code in prop::option::of("code=[0-9]{3} need auth; "),
+        reason in prop::sample::select(vec!["needauth", "authfailed", "nosuchuser", "other", ""]),
+        user in "[A-Za-z0-9@._-]{0,12}",
+        salt in "[A-Za-z0-9+/=]{0,300}",
+        challenge in "[A-Za-z0-9+/=]{0,40}",
+        opaque in "[A-Za-z0-9+/=]{0,40}",
+        nonce in "[A-Za-z0-9]{0,40}",
+    ) {
+        let code = code.unwrap_or_default();
+        let text = format!(
+            "[ AccessManager.Reject ] : [ {code}authmod={authmod} ] : ?reason={reason}&user={user}&salt={salt}&challenge={challenge}&opaque={opaque}&nonce={nonce}"
+        );
+        prop_assert_eq!(rejection_invariants(&text), Ok(()));
     }
 }
 
@@ -150,7 +199,22 @@ fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     let reading = [&[0u8, 255, 255][..], &session()].concat();
     let script: Vec<u8> = (0..120u32).map(|i| (i * 37 % 251) as u8).collect();
     let writing = [&[1u8, 16][..], &script].concat();
+    // A session: connect, createStream, publish (every answer "started"),
+    // then media, metadata and an aggregate on message stream 1.
+    let mut commands = vec![14u8];
+    let record = |out: &mut Vec<u8>, kind: u8, stream: u8, choice: u8, body: &[u8]| {
+        out.extend_from_slice(&[kind, stream, body.len() as u8, choice]);
+        out.extend_from_slice(body);
+    };
+    record(&mut commands, 0, 0, 0, &[0, 1, 5, 0]);
+    record(&mut commands, 0, 0, 0, &[4, 2, 0, 0]);
+    record(&mut commands, 0, 1, 0, &[5, 3, 0, 3, 0, 4, 0]);
+    for n in 0..20u8 {
+        record(&mut commands, 5, 1, n % 5, &[0x17, 1, 0, 0, 0, n]);
+    }
+    record(&mut commands, 0, 0, 0, &[7, 9, 0, 1]);
     vec![
+        ("rtmp_commands", "session", commands),
         ("rtmp_handshake", "plain", plain),
         ("rtmp_handshake", "digest", digest),
         ("rtmp_handshake", "server", server),
@@ -174,11 +238,33 @@ fn url_seeds() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// The descriptions the stand-in server of CLI2 sent to FFmpeg 8.0.1, as
+/// `rtmp_reject` seeds (`challenge_tests.rs` holds what FFmpeg answered).
+fn reject_seeds() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "adobe-empty",
+            "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=needauth&user=&salt=&challenge=&opaque=",
+        ),
+        (
+            "adobe-full",
+            "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=needauth&user=alice&salt=c2FsdHNhbHQ=&challenge=Y2hhbGxlbmdl&opaque=b3BhcXVl",
+        ),
+        ("adobe-failed", "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=authfailed&user=alice"),
+        (
+            "llnw-nonce",
+            "[ AccessManager.Reject ] : [ code=403 need auth; authmod=llnw ] : ?reason=needauth&user=alice&nonce=nonce123456",
+        ),
+        ("oddities", "[ authmod=adobe ] : ?reason=needauth&user=a&b&&=&salt=="),
+    ]
+}
 #[test]
 fn the_committed_seeds_pass() {
-    for (target, harness) in
-        [("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>), ("rtmp_chunks", chunk_bytes)]
-    {
+    for (target, harness) in [
+        ("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>),
+        ("rtmp_chunks", chunk_bytes),
+        ("rtmp_commands", commands_bytes),
+    ] {
         let dir = seed_dir(target);
         let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         assert!(!found.is_empty(), "no seed in {}", dir.display());
@@ -193,6 +279,14 @@ fn the_committed_seeds_pass() {
         let bytes = std::fs::read(&seed).unwrap();
         let Ok(text) = std::str::from_utf8(&bytes) else { continue };
         assert_eq!(url_invariants(text), Ok(()), "{}", seed.display());
+    }
+    let dir = seed_dir("rtmp_reject");
+    let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(!found.is_empty(), "no seed in {}", dir.display());
+    for seed in found {
+        let bytes = std::fs::read(&seed).unwrap();
+        let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        assert_eq!(rejection_invariants(text), Ok(()), "{}", seed.display());
     }
 }
 
@@ -209,6 +303,11 @@ fn write_seeds() {
     let dir = seed_dir("rtmp_url");
     std::fs::create_dir_all(&dir).unwrap();
     for (name, text) in url_seeds() {
+        std::fs::write(dir.join(name), text.as_bytes()).unwrap();
+    }
+    let dir = seed_dir("rtmp_reject");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in reject_seeds() {
         std::fs::write(dir.join(name), text.as_bytes()).unwrap();
     }
 }

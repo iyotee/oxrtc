@@ -37,6 +37,10 @@ pub struct PlaybackRequest {
     pub looped: bool,
     /// The longest sound played.
     pub max_duration: Duration,
+    /// The input is this server's own RTSP address of one of its streams (the
+    /// route built it from a stream name that exists): the policy that bars a
+    /// loopback address or a URL does not apply to it.
+    pub own: bool,
 }
 
 /// 20 ms of sound: S16LE, mono, at the stream's rate (the last one less).

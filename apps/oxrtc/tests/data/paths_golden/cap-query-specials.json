@@ -1,0 +1,37 @@
+{
+  "id": "cap-query-specials",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "A query holding `#`, `&`, `%20` and a space-like escape reaches the camera as written.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1?$MTX_QUERY\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1?a=%23b&c=d%20e": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/1?a=%23b&c=d%20e",
+        "SETUP /camera/1?a=%23b&c=d%20e/trackID=0"
+      ]
+    },
+    "cam2?q=1#frag": {
+      "outcome": {
+        "class": "closed"
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid URL (rtsp://127.0.0.1:*/cam2?q=1#frag)"
+      ]
+    }
+  }
+}

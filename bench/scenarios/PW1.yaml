@@ -1,0 +1,24 @@
+id: PW1
+title: Publishing by WHIP - one browser camera, one WebRTC viewer
+measures: [connect, first-frame, latency, cpu, rss]
+status: ready
+notes: >
+  The publisher is a headless Edge of the bench's own (clients/whip_publisher.mjs): the camera's file (1280x720, 25
+  a second, a keyframe a second, Opus; cams/whip_capture.py) is its fake camera and microphone, the video codec is
+  pinned to H.264 and held to 2500 kbit/s (one encoding to every contender: the rate it actually sent is a row), and
+  the offer is POSTed to the contender's own WHIP address (go2rtc `POST /api/webrtc?dst=`, MediaMTX
+  `POST /<name>/whip`, oxrtc the go2rtc one). The viewer is a WHEP Edge as in L01. Connect time is from the POST to
+  the connection; the first frame is the viewer's. Latency is read against the emitter's clock of the PUBLISHER'S
+  OWN SCREEN (the same frame code as L01's, read in the publishing browser: whip_browser.emitter_clock): it is
+  short by the browser's capture-to-screen delay for every contender alike, so rows compare, absolute figures
+  are a floor. The server's CPU and RSS are the tree's, as every row; per publisher they are the same, with one.
+  FFmpeg's `-f whip` is the other publisher (`client: ffmpeg`, a build with the muxer: WHIPQ2); this machine's
+  FFmpeg has none, so every contender is published to by Edge and the rows say so.
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2500k, audio: opus}
+ingest:
+  - {protocol: whip, client: edge, codec: h264, bitrate_kbps: 2500, cameras: all, audio: opus}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

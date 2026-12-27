@@ -15,15 +15,18 @@ fuzzing = []
 
 [dependencies]
 bytes.workspace = true
+# The AMF values of the commands (D85) and the stream name rules.
+oxrtc-flv.workspace = true
+oxrtc-core.workspace = true
 thiserror.workspace = true
 # HMAC-SHA256 and random bytes for the Flash Player 9+ handshake. Already in
 # the lock through rustls and the DTLS stack: no new package (with rustls's
 # features, so that this crate alone builds on Windows without NASM).
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
-# `url.rs` (CLI2) parses the client's addresses on top of the source-spec
-# notation (`SourceSpec`, fragments, redaction) every other driver uses: no
-# second URL type.
-oxrtc-core.workspace = true
+# `challenge.rs` (CLI2): the MD5 and base64 of the Adobe and Limelight answers. Both
+# are in the lock through the other protocol crates: no new package.
+md-5 = "0.10"
+base64 = "0.22"
 
 [dev-dependencies]
 proptest.workspace = true

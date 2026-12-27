@@ -210,7 +210,7 @@ jobs:
     needs: checksums
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -241,22 +241,13 @@ jobs:
           done
           ls -l
 
-      - name: Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "Binaries for linux-amd64, linux-arm64, linux-armv7, linux-armv6 and windows-amd64 with their third-party notices, a CycloneDX SBOM per binary, SHA256SUMS, and a Sigstore bundle beside each archive and SHA256SUMS (cosign verify-blob: docs/SECURITY.md). Container images: ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v} and :${GITHUB_REF_NAME#v}-ffmpeg." \
-            -- *
-
-      - name: Keep the assets of a manual run
-        if: github.event_name != 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Kept for the `release` job (and, on a manual run, as the dry run's
+      # result): the assets and their bundles, as they will be published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-dry-run
+          name: release-signed
           path: dist/*
+          if-no-files-found: error
 
   # Each image, on each architecture, built from the release archives and run:
   # the API answers, an RTSP client reads a camera through it, FFmpeg is where
@@ -294,8 +285,10 @@ jobs:
         run: python3 scripts/smoke_image.py oxrtc-smoke:${{ matrix.variant }} --platform "${{ matrix.platform }}" --variant "${{ matrix.variant }}"
 
   # The images, pushed once every one of them has run, and signed (by digest).
+  # Before the release exists, not after: a tag that has a release is left
+  # alone by `guard`, so a failure here must still leave the tag re-runnable.
   images:
-    needs: [checksums, smoke, publish]
+    needs: [checksums, smoke]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -379,3 +372,27 @@ jobs:
           for tag in $(echo "$TAGS" | tr ',' ' '); do
             cosign sign --yes "${tag%%:*}@$DIGEST"
           done
+
+  # The release itself, last: the assets are signed (publish), every image has
+  # run, been pushed and been signed (smoke, images). A failure of any of them
+  # leaves no release, so running the workflow again builds the tag again, where
+  # a release made first would have made `guard` skip everything.
+  release:
+    needs: [publish, images]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: dist
+      - name: Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "Binaries for linux (amd64, 386, arm64, armv7, armv6), windows (amd64, 386, arm64) and macos (arm64, amd64) with their third-party notices, a CycloneDX SBOM per binary, SHA256SUMS, and a Sigstore bundle beside each archive and SHA256SUMS (cosign verify-blob: docs/SECURITY.md). Container images: ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v} and :${GITHUB_REF_NAME#v}-ffmpeg." \
+            -- *

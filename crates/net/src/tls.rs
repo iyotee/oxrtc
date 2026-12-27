@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tokio::net::TcpStream;
@@ -20,6 +21,27 @@ use tokio_rustls::TlsConnector;
 use crate::pin::{self, Pinned};
 
 pub use tokio_rustls::client::TlsStream;
+
+/// The most certificates a root file may hold.
+pub const MAX_PEM_ROOTS: usize = 64;
+
+/// The certificates of a PEM text, as DER: what a configuration's `ca_file`
+/// holds, ready for [`Tls::new`]. `Err` is a sentence that never quotes the
+/// text (a file is refused whole when one block is not a certificate).
+pub fn pem_roots(pem: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut roots = Vec::new();
+    for item in CertificateDer::pem_slice_iter(pem) {
+        let der = item.map_err(|_| "the file is not a PEM certificate".to_owned())?;
+        roots.push(der.as_ref().to_vec());
+        if roots.len() > MAX_PEM_ROOTS {
+            return Err(format!("the file holds more than {MAX_PEM_ROOTS} certificates"));
+        }
+    }
+    if roots.is_empty() {
+        return Err("the file holds no PEM certificate".to_owned());
+    }
+    Ok(roots)
+}
 
 /// The trust of a factory's TLS sources.
 pub struct Tls {

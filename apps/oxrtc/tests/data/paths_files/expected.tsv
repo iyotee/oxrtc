@@ -1,0 +1,227 @@
+# file	MediaMTX 1.21.3 --validate-conf	its message (scripts/paths_files.py)
+aliases-all-others	refused	all_others, all and '~^.*$' are aliases
+aliases-all-regex	refused	all_others, all and '~^.*$' are aliases
+aliases-others-regex	refused	all_others, all and '~^.*$' are aliases
+all-others-static-no-ondemand	refused	a path with a regular expression (or path 'all_others') and a static source must have 'sourceOnDemand' set to true
+always-absolute	refused	'useAbsoluteTimestamp' cannot be used with 'alwaysAvailable'
+always-bad-codec	refused	unsupported codec 'Nope'
+always-g711	ok	
+always-g711-rate	refused	sampleRate must be greater than or equal to 8000 for codec 'G711'
+always-h264-rate	refused	sampleRate must not be specified for codec 'H264'
+always-no-tracks	refused	'alwaysAvailableTracks' must contain at least one track
+always-tracks	ok	
+always-with-ondemand	refused	'sourceOnDemand' is not compatible with 'alwaysAvailable'
+bool--o-n	ok	
+bool--t-r-u-e	ok	
+bool--true	ok	
+bool--y-e-s	ok	
+bool--yes	ok	
+bool-1	refused	json: cannot unmarshal number into Go value of type bool
+bool-_	ok	
+bool-_true_	refused	json: cannot unmarshal string into Go value of type bool
+bool-empty	ok	
+bool-false	ok	
+bool-list	refused	json: cannot unmarshal array into Go value of type bool
+bool-maybe	refused	json: cannot unmarshal string into Go value of type bool
+bool-n	refused	json: cannot unmarshal string into Go value of type bool
+bool-no	ok	
+bool-off	ok	
+bool-t-ru-e	refused	json: cannot unmarshal string into Go value of type bool
+bool-true	ok	
+bool-y	refused	json: cannot unmarshal string into Go value of type bool
+bool-yes	ok	
+credential-bad-chars	refused	credential contains unsupported characters. Supported are: A-Z,0-9,!,$,(,),*,+,.,;,<,=,>,[,],^,_,-,",",@,#,&
+credential-plain	ok	
+credential-redacted	refused	the word "<redacted>" is reserved to avoid confusion with redacted passwords returned by the API
+credential-sha256	ok	
+credential-sha256-bad	refused	credential contains unsupported characters, sha256 hash must be base64 encoded
+defaults-alone-bad-record-path	ok	
+defaults-empty	ok	
+defaults-merge-record-path	refused	'recordPath' must contain %path
+defaults-number	refused	json: cannot unmarshal number into Go value of type map[string]jsontext.Value
+defaults-ondemand-regex	ok	
+deprecated-disable-override	ok	
+deprecated-fallback	ok	
+deprecated-fallback-bad	refused	'ftp://x' is not a valid RTSP URL
+deprecated-playback	ok	
+deprecated-run-on-ready	ok	
+deprecated-source-protocol	ok	
+deprecated-udp-buffers	ok	
+doc-01-06_remuxing_reencoding_compression	ok	
+doc-02-07_always_available	ok	
+doc-03-07_always_available	refused	invalid 'alwaysAvailableFile': open ./h264.mp4: Le fichier spécifié est introuvable.
+doc-04-07_always_available	ok	
+doc-05-11_proxy	ok	
+doc-06-13_on_demand_publishing	ok	
+doc-07-19_hooks	ok	
+doc-08-25_rtsp_specific_features	refused	json: cannot unmarshal string into Go value of type map[string]jsontext.Value
+doc-09-26_rtmp_specific_features	ok	
+doc-10-02_moq_servers	refused	'moqt://user:pass@host:port/path' is not a valid URL
+doc-11-04_srt_cameras_and_servers	refused	'srt://host:port?streamid=streamid' is not a valid URL
+doc-12-06_webrtc_servers	refused	'whep://host:port/path' is not a valid URL
+doc-13-06_webrtc_servers	refused	'whep://host:port/mystream/whep' is not a valid URL
+doc-14-08_rtsp_cameras_and_servers	refused	'rtsp://user:pass@host:port/path' is not a valid URL
+doc-15-08_rtsp_cameras_and_servers	refused	'rtsp://user:pass@host:port/path' is not a valid URL
+doc-16-10_rtmp_cameras_and_servers	refused	'rtmp://user:pass@host:port/path#streamKey' is not a valid URL
+doc-17-11_hls_cameras_and_servers	refused	'http://user:pass@host:port/path' is not a valid URL
+doc-18-12_mpeg_ts	refused	'udp+mpegts://ip:port' is not a valid URL
+doc-19-12_mpeg_ts	ok	
+doc-20-12_mpeg_ts	ok	
+doc-21-12_mpeg_ts	ok	
+doc-22-12_mpeg_ts	ok	
+doc-23-12_mpeg_ts	ok	
+doc-24-13_rtp	ok	
+doc-25-13_rtp	ok	
+doc-26-13_rtp	ok	
+doc-27-13_rtp	ok	
+doc-28-14_raspberry_pi_cameras	ok	
+doc-29-14_raspberry_pi_cameras	ok	
+doc-30-14_raspberry_pi_cameras	ok	
+doc-31-15_generic_webcams	ok	
+doc-32-15_generic_webcams	ok	
+doc-33-1_moq	refused	invalid 'forward': entry 0: 'moqt://user:pass@host:port/path' is not a valid URL
+doc-34-2_srt	refused	invalid 'forward': entry 0: 'srt://host:port?streamid=streamid' is not a valid URL
+doc-35-3_webrtc	refused	invalid 'forward': entry 0: 'whip://host:port/mystream/whip' is not a valid URL
+doc-36-4_rtsp	refused	invalid 'forward': entry 0: 'rtsp://user:pass@host:port/path' is not a valid URL
+doc-37-5_rtmp	refused	invalid 'forward': entry 0: 'rtmp://user:pass@host:port/path#streamKey' is not a valid URL
+doc-38-7_youtube	ok	
+doc-39-8_twitch	ok	
+duplicate-defaults-key	refused	[3:3] mapping key "record" already defined at [2:3]
+duplicate-key	refused	[4:5] mapping key "record" already defined at [3:5]
+duplicate-name	refused	[3:3] mapping key "a" already defined at [2:3]
+duration-0	refused	json: cannot unmarshal number into Go value of type string
+duration-1-d	refused	time: unknown unit "D" in duration "1D"
+duration-10	refused	json: cannot unmarshal number into Go value of type string
+duration-1500ms	ok	
+duration-1_5d	refused	time: unknown unit "d" in duration "1.5d"
+duration-1d	ok	
+duration-1d2h	ok	
+duration-1h30m	ok	
+duration-1x	refused	time: unknown unit "x" in duration "1x"
+duration-2us	ok	
+duration-5_s	refused	time: unknown unit " s" in duration "5 s"
+duration-_	refused	[3:31] block sequence entries are not allowed in this context
+duration-_0_	ok	
+duration-_1_5s_	ok	
+duration-_1d	ok	
+duration-__	ok	
+duration-__5s_	ok	
+entry-empty	ok	
+entry-list	refused	json: cannot unmarshal array into Go value of type map[string]jsontext.Value
+entry-number	refused	json: cannot unmarshal number into Go value of type map[string]jsontext.Value
+float-ok	ok	
+float-string	refused	json: cannot unmarshal string into Go value of type float64
+forward-bad-scheme	refused	invalid 'forward': entry 0: unsupported scheme 'ftp', supported ones are rtmp, rtmps, rtsp, rtsps, srt, moqt, whip and whips
+forward-empty	refused	invalid 'forward': entry 0: destination is empty
+forward-moq-bad	refused	invalid MoQ transport 'tcp'
+forward-ok	ok	
+forward-token-redacted	ok	
+forward-unknown-field	refused	json: unknown field "forward[0].nosuch"
+hooks-all	ok	
+int-0x10	ok	
+int-1_5	refused	json: cannot unmarshal number 1.5 into Go value of type int
+int-3	ok	
+int-3_0	ok	
+int-_1	ok	
+int-_3_	refused	json: cannot unmarshal string into Go value of type int
+int-yes	refused	json: cannot unmarshal bool into Go value of type int
+moq-transport-bad	refused	invalid MoQ transport 'tcp'
+name--c-a-m	ok	
+name-___	refused	invalid path name 'ü': can contain only alphanumeric characters, underscore, dot, minus, slash
+name-_______	ok	
+name-_a	refused	invalid path name '/a': can't begin with a slash
+name-a_	refused	invalid path name 'a/': can't end with a slash
+name-a____b	refused	invalid path name 'a/../b': can't contain dot path segments
+name-a___b	refused	invalid path name 'a/./b': can't contain dot path segments
+name-a__b	ok	
+name-a_b	refused	invalid path name 'a:b': can contain only alphanumeric characters, underscore, dot, minus, slash
+name-a_b_c_d	ok	
+name-all	ok	
+name-all_others	ok	
+name-cam1	ok	
+name-live_cam1	ok	
+name-x_y_z	ok	
+networks-bad	refused	unable to parse IP/CIDR '999.0.0.0/8'
+networks-ok	ok	
+networks-scalar	refused	json: cannot unmarshal string into Go value of type []jsontext.Value
+on-demand-publisher	refused	'sourceOnDemand' is useless when source is 'publisher'
+passphrase-redacted	ok	
+paths-empty	ok	
+paths-list	refused	json: cannot unmarshal array into Go value of type map[string]*conf.OptionalPath
+paths-number	refused	json: cannot unmarshal number into Go value of type map[string]*conf.OptionalPath
+paths-seq	refused	json: cannot unmarshal array into Go value of type map[string]*conf.OptionalPath
+proxy-example	ok	
+record-delete-lower	refused	'recordDeleteAfter' cannot be lower than 'recordSegmentDuration'
+record-delete-zero	ok	
+record-format-bad	refused	invalid record format 'mp4'
+record-format-ts	ok	
+record-path-no-path	refused	'recordPath' must contain %path
+record-path-no-time	refused	'recordPath' must contain either %s or %Y %m %d %H %M %S
+record-path-seconds	ok	
+record-segment-long	refused	maximum segment duration is 1 day
+redirect-bad	refused	'ftp://h/b' is not a valid RTSP URL
+redirect-needs-target	refused	source redirect must be filled
+redirect-ok	ok	
+redirect-url	ok	
+redirect-useless	refused	'sourceRedirect' is useless when source is not 'redirect'
+regex-always-available	refused	'alwaysAvailable' cannot be used in a path with a regular expression (or path 'all_others')
+regex-plain	ok	
+regex-publisher	ok	
+regex-run-on-init	refused	a path with a regular expression (or path 'all_others') does not support option 'runOnInit'; use another path
+regex-static-no-ondemand	refused	a path with a regular expression (or path 'all_others') and a static source must have 'sourceOnDemand' set to true
+rtsp-port-range	ok	
+rtsp-range-bad	refused	invalid rtsp range type: 'utc'
+rtsp-transport-bad	refused	invalid transport 'sctp'
+rtsp-transport-ok	ok	
+run-on-demand-publisher	ok	
+run-on-demand-static	refused	'runOnDemand' and 'runOnUnDemand' can be used only when source is 'publisher'
+scale-number	refused	json: cannot unmarshal number into Go value of type string
+shipped-sections	ok	
+size-100	refused	json: cannot unmarshal number into Go value of type string
+size-10_-m	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-1_5-g	ok	
+size-1e3-m	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-3-g-b	ok	
+size-3gb	ok	
+size-5-b	ok	
+size-5-k	ok	
+size-5-ki-b	ok	
+size-5-t	ok	
+size-5-x	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-50-m	ok	
+size-99999999999-t	ok	
+size-_100_	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-_5-m	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-__	refused	byte quantity must be a positive integer with a unit of measurement like M, MB, MiB, G, GiB, or GB
+size-__5-m__	ok	
+source-bad	refused	invalid source: 'nonsense'
+source-moqt	ok	
+source-no-host	refused	'rtsp:///x' is not a valid URL
+source-redacted-srt	ok	
+source-redacted-user	refused	'rtsp://<redacted>:pw@h/x' is not a valid URL
+source-rpi	ok	
+source-rtsp	ok	
+source-rtsp-bad-port	refused	'rtsp://h:abc/x' is not a valid URL
+source-rtsp-empty-pass	ok	
+source-rtsp-http	ok	
+source-rtsp-pass-only	refused	password was provided but username is missing
+source-rtsp-port-placeholder	ok	
+source-rtsp-user-only	refused	username was provided but password is missing; if the password is intentionally empty, use 'user:@host'
+source-srt	ok	
+source-udp	ok	
+source-udp-no-port	refused	'udp://127.0.0.1' is missing the port
+source-udp-rtp	ok	
+source-udp-rtp-no-sdp	refused	`rtpSDP` was not provided
+source-whep	ok	
+srt-publish-ok	ok	
+srt-publish-on-static	refused	'srtPublishPassphase' can only be used when source is 'publisher'
+srt-publish-short	refused	invalid 'srtPublishPassphrase': must be between 10 and 79 characters
+srt-read-short	refused	invalid 'readRTPassphrase': must be between 10 and 79 characters
+string-bool	refused	json: cannot unmarshal bool into Go value of type string
+string-list	refused	json: cannot unmarshal array into Go value of type string
+string-number	refused	json: cannot unmarshal number into Go value of type string
+uint-negative	refused	json: cannot unmarshal number -1 into Go value of type uint
+unknown-defaults-key	refused	json: unknown field "pathDefaults.nosuch"
+unknown-key	refused	json: unknown field "nosuchkey"
+unknown-key-typo	refused	json: unknown field "maxReader"
+whep-token-redacted	ok	

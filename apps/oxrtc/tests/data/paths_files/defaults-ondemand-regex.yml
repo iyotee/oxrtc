@@ -1,0 +1,5 @@
+pathDefaults:
+  source: rtsp://h/x
+  sourceOnDemand: yes
+paths:
+  '~^a$':

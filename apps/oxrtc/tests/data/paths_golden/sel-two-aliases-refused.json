@@ -1,0 +1,14 @@
+{
+  "id": "sel-two-aliases-refused",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "all_others and all in one file are refused with the words of the aliases.",
+  "file": "paths:\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n  all:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": false,
+    "message": "all_others, all and '~^.*$' are aliases"
+  }
+}

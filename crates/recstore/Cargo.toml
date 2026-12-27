@@ -1,0 +1,28 @@
+[package]
+name = "oxrtc-recstore"
+description = "On-disk contract of oxrtc's recordings, MediaMTX's: segment path templates, stream names as file names, the mtxi box and a bounded walk of a recording tree."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+# Local civil time for `%Y` ... `%z`, daylight saving included. Already in the
+# binary (the log's clock, retina): no new crate.
+jiff = { version = "0.2.43", default-features = false, features = ["std"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile = "3"
+# Only to hold this crate's stream name rule to the core's.
+oxrtc-core.workspace = true
+
+[lints]
+workspace = true

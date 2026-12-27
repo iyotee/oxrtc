@@ -1,0 +1,4 @@
+paths:
+  a:
+    source: udp+rtp://127.0.0.1:5000
+    rtpSDP: v=0

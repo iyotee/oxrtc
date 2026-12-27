@@ -5,10 +5,17 @@ status: needs-linux
 reason: >
   netem shapes one viewer's traffic only on Linux (tc qdisc on a veth or a
   network namespace); Windows has no equivalent the bench can drive. The file
-  describes the shape; the runner skips it elsewhere.
+  describes the shape; the runner skips it elsewhere. On Linux, as root (WSL2 Debian: bench/netem/README.md),
+  the runner brings the lab up and runs the first of the four viewers inside its namespace.
 duration_s: 120
 cameras:
   count: 1
   profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
 webrtc:
   - {cameras: all, per_camera: 4, want: copy, decode_first: 4}
+netem:
+  # Viewer 1 of the four lives in the lab's namespace; the link to it is shaped in each direction with 2 %
+  # random loss and 300 ms of delay. Viewers 2-4 stay outside, unshaped.
+  viewer: 1
+  delay_ms: 300
+  loss_pct: 2

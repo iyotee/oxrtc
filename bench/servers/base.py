@@ -62,6 +62,19 @@ class Server:
     #: The scenario publishes or reads over RTMP: the adapter opens its RTMP listener.
     rtmp: bool = False
     rtmp_port: int = field(default_factory=free_port)
+    #: The scenario's `record:` settings (scenario.record(), record_keys.py), normalized, or None: nothing
+    #: is recorded this run.
+    record: dict | None = None
+    #: The scenario's `playback:` (scenario.playback()): the playback listener is on, read from `record_dir()`.
+    playback: bool = False
+    playback_port: int = field(default_factory=free_port)
+    #: The scenario's `always:` for this run (always_run.prepare): the streams that stay available while their
+    #: camera is away and what the contender is told about them, or None. Set before it is started.
+    always: dict | None = None
+    #: The address viewers reach the server's API and WebRTC listeners at. Loopback, except in the netem lab
+    #: (R03, netem_lab.py), where it is the lab's server address: the listeners then listen on every address
+    #: and offer it as a WebRTC candidate, so that a viewer in the lab's namespace reaches them.
+    viewer_host: str = "127.0.0.1"
 
     name = "base"
     binary_name = "base"
@@ -77,6 +90,10 @@ class Server:
 
     def __post_init__(self) -> None:
         """Hook for subclasses (credentials); the dataclass __init__ calls it."""
+
+    #: What this contender does with a scenario's `always:` (always_keys.py), said in the run's record: the default
+    #: is go2rtc's, which has no such feature - its viewers keep the last picture, frozen, and that is its row.
+    always_mode: ClassVar[str] = "none: no always-available streams; the viewers keep the last picture, frozen"
 
     #: Why X01 has no attack on a listener this server does not have (hostile_listeners says None).
     hostile_unsupported: ClassVar[dict[str, str]] = {}
@@ -111,6 +128,11 @@ class Server:
         base = f"camera_{camera}" + ("_sub" if sub else "")
         return base if want == "copy" else f"{base}_{want}"
 
+    @property
+    def in_lab(self) -> bool:
+        """True when viewers come from the netem lab's namespace (`viewer_host` is not loopback)."""
+        return self.viewer_host != "127.0.0.1"
+
     def whep_url(self, stream: str) -> str:
         raise NotImplementedError
 
@@ -144,6 +166,8 @@ class Server:
         "rtmp-ingest": "the adapter has no RTMP",
         "rtmp-play": "the adapter has no RTMP",
         "flv": "the adapter has no HTTP-FLV",
+        "whip-ingest": "the adapter has no WHIP",
+        "whip-page": "the adapter has no publish page",
     }
 
     @classmethod
@@ -159,8 +183,50 @@ class Server:
         """The HTTP-FLV address of `stream`, or None (its credentials: auth_header)."""
         return None
 
+    # -- cameras pulled over WebRTC (pull_keys.py) ---------------------------------
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        """Why this contender cannot read a camera server's WebRTC in this `dialect` (`whep`, `ws`) from this
+        `upstream` (`go2rtc`, `mediamtx`), or None. 'Unsupported by the reference' is said with its cause."""
+        return f"the {cls.name} adapter has no WebRTC source"
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """The source line that makes this contender pull camera-server stream `stream` over WebRTC: the
+        signalling is at `host:port` (the camera server's API for a go2rtc upstream, its WebRTC HTTP listener for
+        a MediaMTX one). Only asked when `pull_unsupported` is None."""
+        raise NotImplementedError(f"{cls.name} has no WebRTC source")
+
+    # -- a Home Assistant camera as the source (hass_keys.py) -------------------
+    @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        """Why this contender cannot read a Home Assistant camera that speaks `protocol` (`current`, `legacy`) in `mode`
+        (`webrtc`, `mjpeg`, `hls`, `snapshot`), or None. 'Unsupported by the reference' is said with its cause."""
+        return f"the {cls.name} adapter has no Home Assistant source"
+
+    @classmethod
+    def hass_source(cls, url: str, mode: str) -> str:
+        """The source line of the stand-in's camera `url` (`hass://host:port?entity_id=...&token=...`) for this contender."""
+        return url
+
     def ingest_url(self, protocol: str, stream: str) -> str | None:
+        if protocol == "whip":
+            return self.publish_url(stream)
         return self.rtmp_url(stream) if protocol == "rtmp" else None
+
+    # -- WHIP and the browser as a camera (whip_keys.py) -------------------------
+    def publish_url(self, stream: str) -> str | None:
+        """Where a WHIP publisher POSTs its offer for `stream` (the stream must exist: no source, a publisher's), or None."""
+        return None
+
+    def publish_page(self, stream: str) -> dict | None:
+        """The server's OWN publish page for `stream`, as {driver, url} (clients/whip_publisher.mjs drives it), or None."""
+        return None
+
+    def publish_ready(self) -> bool:
+        """True once a WHIP POST would reach its handler. A server can answer its API before its WebRTC part is
+        up (go2rtc's route exists only after its WebRTC listener opened, 3-5 s later on a busy machine)."""
+        return self.healthy()
 
     # -- lifecycle -----------------------------------------------------------
     def config_text(self, wants: set[str]) -> str:
@@ -216,6 +282,19 @@ class Server:
         (`audio=opus`); HTTP status (only when supported)."""
         raise NotImplementedError
 
+    # -- recording (F19B1, PLAN-F19-REC.md) -----------------------------------
+    def record_dir(self) -> Path:
+        """Where this run's recordings go: one path segment (`record.dir`, default `rec`)
+        under the run's own working directory - never a scenario's own choice of parent."""
+        name = (self.record or {}).get("dir") or "rec"
+        return self.workdir / name
+
+    def record_pids(self) -> list[int]:
+        """Process ids of a contender's OWN recording helpers, beside its main process tree
+        (sample.py's TreeSampler folds them in too): empty unless an adapter records with a
+        process of its own (servers/ffmpeg_seg.py: one ffmpeg -f segment per camera)."""
+        return []
+
     # -- helpers -------------------------------------------------------------
     def request(self, method: str, url: str, body: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: float = 5) -> tuple[int, bytes]:
@@ -238,8 +317,11 @@ class Server:
             "tested_adapter": self.tested,
             "provenance": self.provenance,
             "ports": {"api": self.api_port, "rtsp": self.rtsp_port, "webrtc": self.webrtc_port,
-                      **({"rtmp": self.rtmp_port} if self.rtmp else {})},
+                      **({"rtmp": self.rtmp_port} if self.rtmp else {}),
+                      **({"playback": self.playback_port} if self.record or self.playback else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
+            "record": self.record,
+            **({"always": {"mode": self.always_mode, "streams": self.always["streams"]}} if self.always else {}),
         }
 
     def streams_info(self) -> object:

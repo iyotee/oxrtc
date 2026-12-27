@@ -1,0 +1,17 @@
+id: RM01A
+title: One RTMP publisher with AAC sound, one WebRTC viewer - H.264 1080p25
+measures: [first-frame, latency, cpu, rss, delivery]
+status: ready
+notes: >
+  RM01 with AAC sound in the FLV. go2rtc's FLV reader takes AAC; MediaMTX takes it too; neither converts AAC to Opus,
+  so the viewer's browser receives the picture only from them. The picture rows (first frame, latency, delivery, CPU)
+  are compared on this run; a sound row would compare a contender that drops the sound with one that does not, so
+  none is scored here: where oxrtc's native audio reaches the viewer is RM01P's business.
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: aac}
+ingest:
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: aac}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

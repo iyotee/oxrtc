@@ -75,7 +75,9 @@ pub fn new_hub(factory: Arc<Factory>) -> Arc<Hub> {
     drivers.register(factory);
     let limits = Limits {
         idle_grace: Duration::from_secs(60),
-        probe_timeout: Duration::from_secs(30),
+        // The real-path tests wait for FFmpeg's first bytes (libx265 on a PC that
+        // other builds keep busy takes over 30 s to give them): a bound, not a measure.
+        probe_timeout: Duration::from_secs(180),
         connect_timeout: Duration::from_secs(30),
         stall_timeout: Duration::from_secs(60),
         ..Limits::default()
@@ -108,6 +110,8 @@ pub async fn next_frame(sub: &mut Subscription) -> (Arc<Frame>, tokio::time::Ins
 pub struct Stub {
     pub seen: Arc<Mutex<Vec<usize>>>,
     pub dating: Dating,
+    /// What `RawReader::paced` answers.
+    pub paced: bool,
     pub held: usize,
     pub fail_at: Option<usize>,
     pub announced: bool,
@@ -122,6 +126,7 @@ impl Stub {
         Self {
             seen: Arc::default(),
             dating: Dating::Arrival,
+            paced: false,
             held: 0,
             fail_at: None,
             announced: false,
@@ -168,6 +173,10 @@ impl RawReader for Stub {
 
     fn dating(&self) -> Dating {
         self.dating
+    }
+
+    fn paced(&self) -> bool {
+        self.paced
     }
 }
 

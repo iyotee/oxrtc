@@ -142,7 +142,7 @@ pub(crate) fn redact_stream_keys(text: &str, within: Within) -> String {
 
 /// `text` with the value of every option named like a secret (`#key=`,
 /// `#password=`...) replaced by `***`.
-pub(crate) fn redact_secret_options(text: &str, within: Within) -> String {
+pub(crate) fn redact_secret_options(text: &str, within: Within, extra: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(hash) = rest.find('#') {
@@ -150,10 +150,10 @@ pub(crate) fn redact_secret_options(text: &str, within: Within) -> String {
         out.push_str(head);
         rest = tail;
         let Some((name, value)) = tail.split_once('=') else { continue };
-        if !is_secret(name) {
+        if !is_secret(name, extra) {
             continue;
         }
-        let end = value.find(|c| within.ends_url(c)).unwrap_or(value.len());
+        let end = json_end(value).unwrap_or_else(|| value.find(|c| within.ends_url(c)).unwrap_or(value.len()));
         out.push_str(name);
         out.push_str("=***");
         rest = value.get(end..).unwrap_or_default();
@@ -162,8 +162,72 @@ pub(crate) fn redact_secret_options(text: &str, within: Within) -> String {
     out
 }
 
-fn is_secret(name: &str) -> bool {
-    SECRET_KEYS.iter().any(|secret| name.eq_ignore_ascii_case(secret))
+/// Where an option value that is a JSON array or object ends (`#ice_servers=
+/// [{"urls": ...}]`): its closing bracket, past quoted text, which holds spaces
+/// and quotes that would end a URL. To the end of the text when it is not
+/// closed, hiding too much rather than too little. `None` for a value that
+/// is not one.
+fn json_end(value: &str) -> Option<usize> {
+    if !value.starts_with(['[', '{']) {
+        return None;
+    }
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (at, c) in value.char_indices() {
+        match (quoted, escaped, c) {
+            (true, true, _) => escaped = false,
+            (true, false, '\\') => escaped = true,
+            (true, false, '"') => quoted = false,
+            (true, false, _) => {}
+            (false, _, '"') => quoted = true,
+            (false, _, '[' | '{') => depth += 1,
+            (false, _, ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(at + c.len_utf8());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(value.len())
+}
+
+fn is_secret(name: &str, extra: &[&str]) -> bool {
+    SECRET_KEYS.iter().chain(extra).any(|secret| name.eq_ignore_ascii_case(secret))
+}
+
+/// The keys of a pulled WebRTC source that are secrets besides
+/// [`SECRET_KEYS`] (`token` is one of them already): the ICE servers' own
+/// credentials in `#ice_servers=`, and what a presigned signalling address
+/// carries in its query (Amazon Kinesis: `X-Amz-Signature`,
+/// `X-Amz-Credential`, `X-Amz-Security-Token`; others: `access_token`,
+/// `signature`). Hidden only in text that names a source of one of these
+/// schemes: the same key under `http:` stays visible (F28's C-REDACT).
+pub(crate) const SECRET_KEYS_BY_SCHEME: [(&str, &[&str]); 3] =
+    [("webrtc", &WEBRTC_SECRET_KEYS), ("whep", &WEBRTC_SECRET_KEYS), ("wheps", &WEBRTC_SECRET_KEYS)];
+
+const WEBRTC_SECRET_KEYS: [&str; 6] =
+    ["ice_servers", "x-amz-signature", "x-amz-credential", "x-amz-security-token", "access_token", "signature"];
+
+/// The extra secret keys of the schemes `text` names: a scheme at the start
+/// of a word followed by its colon (`webrtc:`, `whep://`), whichever case.
+pub(crate) fn extra_secret_keys(text: &str) -> &'static [&'static str] {
+    let lower = text.to_ascii_lowercase();
+    for (scheme, keys) in SECRET_KEYS_BY_SCHEME {
+        let needle = format!("{scheme}:");
+        let mut from = 0;
+        while let Some(at) = lower.get(from..).and_then(|rest| rest.find(&needle)).map(|n| from + n) {
+            let word_start = lower
+                .get(..at)
+                .and_then(|head| head.chars().next_back())
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+            if word_start {
+                return keys;
+            }
+            from = at + needle.len();
+        }
+    }
+    &[]
 }
 
 /// The pieces of `spec` that a message must not repeat on their own (a server
@@ -190,9 +254,10 @@ pub fn secrets_of(spec: &SourceSpec) -> Vec<String> {
         found.push(address);
         found.extend(address.split(['/', '\\', '?', '&', '=', ':', '@']));
     }
+    let extra = extra_secret_keys(base);
     let query = base.split_once('?').map_or("", |(_, query)| query);
     for (name, value) in query.split('&').filter_map(|pair| pair.split_once('=')).chain(spec.fragments()) {
-        if is_secret(name) {
+        if is_secret(name, extra) {
             found.push(value);
         }
     }
@@ -213,3 +278,7 @@ pub fn scrub(message: &str, spec: &SourceSpec) -> String {
 #[cfg(test)]
 #[path = "secrets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "secrets_webrtc_tests.rs"]
+mod webrtc_tests;

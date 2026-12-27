@@ -80,6 +80,42 @@ class SourceRate(unittest.TestCase):
         self.assertEqual(row.per_run["oxrtc"][0], (None, "no source rate"))
 
 
+class SaturatedStart(unittest.TestCase):
+    """A run that began on a machine another job had saturated measured the other job (P1 BENCHFIX review)."""
+
+    def test_a_run_that_began_on_a_saturated_machine_gives_no_figure(self):
+        # P1 BENCHFIX's sessions: the quiet-machine hook's acquire timed out after 30 minutes behind other
+        # lanes' compilers and the run went on; RC5 default's MediaMTX r6 began at 100 % CPU and its three
+        # recorders read 0.0, 1.1 and 0.07 a second, which went into the mean (camera_2: 11.9 +/- 5.6) while
+        # oxrtc's r6, begun at 100 % too, was an error and left out. The same rule now holds for both.
+        run = real_run("RC5", {"camera_1": {"reachable": True, "recorder_fps": 0.0}})
+        run["background"] = {"machine_cpu_pct": 100.0}
+        value, reason = tables.camera_value("camera_1", "recorder_fps")(run)
+        self.assertIsNone(value)
+        self.assertIn("saturated", reason)
+        self.assertIn("100", reason)
+
+    def test_a_busy_but_not_saturated_machine_keeps_its_figure(self):
+        # Round 2 had no run beginning above 60 %: the line is 90, between the two.
+        run = real_run("RC5", {"camera_1": {"reachable": True, "recorder_fps": 14.3}})
+        run["background"] = {"machine_cpu_pct": 65.0}
+        self.assertEqual(tables.camera_value("camera_1", "recorder_fps")(run), (14.3, None))
+        run["background"] = {"machine_cpu_pct": 89.9}
+        self.assertEqual(tables.camera_value("camera_1", "recorder_fps")(run), (14.3, None))
+        run["background"] = {"machine_cpu_pct": 90.0}
+        self.assertIsNone(tables.camera_value("camera_1", "recorder_fps")(run)[0])
+
+    def test_a_run_without_a_background_reading_is_kept(self):
+        run = real_run("RC5", {"camera_1": {"reachable": True, "recorder_fps": 14.3}})
+        self.assertEqual(tables.camera_value("camera_1", "recorder_fps")(run), (14.3, None))
+
+    def test_the_source_rate_is_not_read_from_a_saturated_run(self):
+        good = real_run("RC1", {"camera_1": {"recorder_fps": 14.3}})
+        bad = real_run("RC1", {"camera_1": {"recorder_fps": 30.0}})
+        bad["background"] = {"machine_cpu_pct": 99.0}
+        self.assertEqual(tables.source_rates({"oxrtc": [good], "go2rtc": [bad]}), {"camera_1": 14.3})
+
+
 class Scoreboard(unittest.TestCase):
     def test_the_tables_open_with_the_scoreboard_and_each_row_names_the_mode(self):
         won = tables.Row(table="synthetic", scenario="L01", camera="", label="latency", unit="ms", lower=True,

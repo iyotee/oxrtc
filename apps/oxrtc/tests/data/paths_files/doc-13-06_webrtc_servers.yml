@@ -1,0 +1,3 @@
+paths:
+  proxied:
+    source: whep://host:port/mystream/whep

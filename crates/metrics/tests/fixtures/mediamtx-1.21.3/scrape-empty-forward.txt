@@ -1,0 +1,4 @@
+# Forward destinations
+forward_dests 0
+forward_dests_outbound_bytes 0
+

@@ -1,0 +1,38 @@
+{
+  "id": "cap-query-ignored-by-name",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M7"
+  ],
+  "note": "The query is not part of the name; an exact entry is selected with a query on the URL.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1?x=1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "cam1",
+      "captures": [
+        "DESCRIBE /cam1",
+        "SETUP /cam1/trackID=0"
+      ]
+    },
+    "cam1?": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "cam1"
+    }
+  }
+}

@@ -1,0 +1,201 @@
+//! A WebRTC **client**: the engine behind [`oxrtc_core::PeerConnector`]
+//! (F29-WEBRTCSRC, stream wpeer, D111), what a pulled source (WHEP, go2rtc's
+//! WebSocket, a vendor's signalling) is built on.
+//!
+//! One session is one `Rtc` of str0m in a full ICE role, one UDP socket of
+//! its own (never the server's shared one) and one task ([`io`]); the
+//! handle a driver holds ([`session`]) only sends it messages. Either role of
+//! the SDP exchange is the same session: it offers ([`PeerSession::offer`],
+//! then the answer) or answers.
+//!
+//! - [`limits`]: at most `webrtc.max_pull_sessions` sessions, a place given
+//!   back the moment the handle is dropped.
+//! - [`offer`]: what an SDP may hold before str0m reads it (64 KiB, eight
+//!   media lines), the codecs an offer lists, candidate lines.
+//! - [`codecs`]: the one table between the core's codecs and str0m's.
+//! - [`engine`]: the `Rtc`, the SDP exchange and what its events mean.
+//! - [`frames`] and [`params`]: from str0m's access units to the stream's
+//!   frames; the tracks come from the first keyframe's parameter sets.
+//!
+//! Not here yet (the plan's next steps): STUN and TURN, address filters and
+//! the admission of the peer's candidates (WP3), ICE over TCP (WP4), sound
+//! sent to the peer and a data channel (WP5), RTCP feedback beyond the first
+//! picture's request (WP2).
+
+pub(crate) mod admit;
+pub(crate) mod codecs;
+mod engine;
+pub(crate) mod frames;
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) mod fuzz;
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) mod fuzz_admit;
+mod io;
+pub(crate) mod keyframe;
+mod limits;
+mod offer;
+mod params;
+pub(crate) mod session;
+pub(crate) mod stats;
+pub(crate) mod timing;
+
+#[cfg(test)]
+mod test_support;
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
+
+use oxrtc_core::peer::{DEFAULT_MAX_PULL_SESSIONS, MAX_CANDIDATES_PER_SESSION};
+use oxrtc_core::{CancellationToken, LocalCandidate, PeerConfig, PeerConnector, PeerError, PeerSession, ProducerSink};
+use tokio::sync::{mpsc, watch};
+
+use self::engine::Engine;
+use self::limits::Slots;
+use self::session::{COMMAND_QUEUE, ClientSession, Shared};
+use crate::candidates::host_candidates;
+use crate::socket::bind_udp;
+
+/// The connector of pulled sessions.
+#[derive(Debug, Clone)]
+pub struct WebRtcClient {
+    slots: Arc<Slots>,
+}
+
+impl Default for WebRtcClient {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_PULL_SESSIONS)
+    }
+}
+
+impl WebRtcClient {
+    /// A connector of at most `max_sessions` sessions at once
+    /// (`webrtc.max_pull_sessions`).
+    pub fn new(max_sessions: usize) -> Self {
+        Self { slots: Slots::new(max_sessions) }
+    }
+
+    /// Sessions open now.
+    pub fn live(&self) -> usize {
+        self.slots.live()
+    }
+
+    /// The most sessions this connector opens at once.
+    pub fn max_sessions(&self) -> usize {
+        self.slots.max()
+    }
+}
+
+/// Binds the session's socket: any free port, or one of `webrtc.pull_udp_ports`;
+/// on IPv6 when `webrtc.pull_networks` names `udp6` and not `udp4`.
+fn bind(config: &PeerConfig) -> Result<(tokio::net::UdpSocket, SocketAddr), PeerError> {
+    let unreachable = |e: std::io::Error| PeerError::Unreachable(format!("no UDP socket for the session: {e}"));
+    let names = &config.address_filters.networks;
+    let has = |wanted: &str| names.iter().any(|n| n.eq_ignore_ascii_case(wanted));
+    let ip: std::net::IpAddr =
+        if has("udp6") && !has("udp4") { std::net::Ipv6Addr::UNSPECIFIED.into() } else { Ipv4Addr::UNSPECIFIED.into() };
+    let (low, high) = config.udp_ports.unwrap_or((0, 0));
+    let span = u32::from(high.saturating_sub(low)) + 1;
+    let start = fastrand_u32() % span;
+    let mut last = None;
+    for step in 0..span {
+        let port = if config.udp_ports.is_some() { low + u16::try_from((start + step) % span).unwrap_or(0) } else { 0 };
+        match bind_udp(SocketAddr::new(ip, port)) {
+            Ok(socket) => {
+                let bound = socket.local_addr().map_err(unreachable)?;
+                return Ok((socket, bound));
+            }
+            Err(error) => last = Some(error),
+        }
+    }
+    let error = last.unwrap_or_else(|| std::io::Error::other("no port"));
+    Err(match config.udp_ports {
+        Some((low, high)) => PeerError::Unreachable(format!(
+            "no free UDP port from {low} to {high} for the session (webrtc.pull_udp_ports): {error}"
+        )),
+        None => unreachable(error),
+    })
+}
+
+fn fastrand_u32() -> u32 {
+    let mut bytes = [0u8; 4];
+    // An unseeded start is only a worse spread over the range.
+    let _ = getrandom::fill(&mut bytes);
+    u32::from_le_bytes(bytes)
+}
+
+/// The host candidates of a session bound to `bound`: the interfaces' (loopback
+/// by `webrtc.pull_loopback`, else only when the signalling host is loopback,
+/// as go2rtc cannot pull over loopback, D111), narrowed to the interfaces,
+/// addresses and networks the filters name (go2rtc's vocabulary, D188).
+fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Vec<SocketAddr>, PeerError> {
+    let filters = &config.address_filters;
+    let wanted = crate::filters::Filters {
+        interfaces: (!filters.interfaces.is_empty()).then(|| filters.interfaces.clone()),
+        ips: (!filters.ips.is_empty()).then(|| filters.ips.clone()),
+        networks: networks(&filters.networks),
+        loopback: Some(filters.loopback.unwrap_or(filters.allow_loopback)),
+        ..crate::filters::Filters::default()
+    };
+    let mut hosts = host_candidates(bound, &[], &wanted);
+    if !filters.ips.is_empty() {
+        hosts.retain(|a| filters.ips.contains(&a.ip()));
+    }
+    hosts.retain(|a| wanted.network(false, a.ip()));
+    if hosts.is_empty() {
+        return Err(PeerError::Unsupported(
+            "no local address to gather a candidate from (check webrtc.pull_interfaces, pull_ips, pull_networks, pull_loopback and the interfaces)"
+                .to_owned(),
+        ));
+    }
+    Ok(hosts)
+}
+
+/// The network types of `webrtc.pull_networks`, as the shared filters hold
+/// them; unknown names were refused when the configuration was read.
+fn networks(names: &[String]) -> Option<Vec<crate::filters::Network>> {
+    (!names.is_empty()).then(|| names.iter().filter_map(|n| crate::filters::Network::parse(n)).collect())
+}
+
+impl PeerConnector for WebRtcClient {
+    fn open(
+        &self,
+        config: PeerConfig,
+        sink: ProducerSink,
+        cancel: CancellationToken,
+    ) -> Result<Box<dyn PeerSession>, PeerError> {
+        let slot = self.slots.reserve()?;
+        let (socket, bound) = bind(&config)?;
+        let hosts = hosts(bound, &config)?;
+        let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
+        let (candidates_tx, candidates) = mpsc::channel::<LocalCandidate>(MAX_CANDIDATES_PER_SESSION + 1);
+        let (connected_tx, connected) = watch::channel(None);
+        let (ended_tx, ended) = watch::channel(None);
+        let shared = Arc::new(Shared::default());
+        let cancel = cancel.child_token();
+        let requests = sink.keyframe_requests();
+        let engine = Engine::new(config, sink, hosts.clone(), candidates_tx, connected_tx, shared.clone());
+        tokio::spawn(io::run(io::Task {
+            engine,
+            commands,
+            socket,
+            hosts,
+            requests,
+            cancel: cancel.clone(),
+            ended: ended_tx,
+        }));
+        Ok(Box::new(ClientSession {
+            _slot: slot,
+            commands: commands_tx,
+            candidates: Mutex::new(Some(candidates)),
+            connected,
+            ended,
+            shared,
+            cancel,
+            remote_candidates: AtomicUsize::new(0),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod hosts_tests;

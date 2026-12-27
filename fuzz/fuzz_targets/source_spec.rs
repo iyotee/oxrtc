@@ -2,7 +2,8 @@
 //! options of a camera source read from it (`#transport`, `#media`,
 //! `#backchannel`, `rtspx://`), a consumer query (`?video=h264&audio`, from
 //! `DESCRIBE` URLs and the API), and the name a client chooses to publish under
-//! (D80).
+//! (D80), and the options of a pulled WebRTC source (`webrtc:`, `whep://`,
+//! `wheps://`, F29 WH1).
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -10,6 +11,9 @@ use oxrtc_core::{PublishPolicy, RESERVED_PREFIX, SourceSpec, Want, validate_publ
 
 fuzz_target!(|data: &[u8]| {
     if let Err(broken) = oxrtc_rtsp_client::fuzzing::camera_source(data) {
+        panic!("{broken}");
+    }
+    if let Err(broken) = oxrtc_webrtc::fuzzing::pull_source(data) {
         panic!("{broken}");
     }
     let Ok(text) = std::str::from_utf8(data) else { return };

@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::paths::PathError;
 use crate::play_url::{host_of, is_private_host};
 
 /// The longest input accepted, in bytes: a URL or a path.
@@ -244,36 +245,13 @@ impl PlayInput {
 
 /// The canonical path `text` names, inside the policy.
 fn resolve(text: &str, policy: &InputPolicy) -> Result<PathBuf, InputError> {
-    let given = Path::new(text);
     if policy.any_path {
-        return std::fs::canonicalize(given).map(plain).map_err(|_| InputError::NotFound);
+        return std::fs::canonicalize(text).map(crate::paths::plain).map_err(|_| InputError::NotFound);
     }
-    let dirs: Vec<PathBuf> =
-        policy.media_dirs.iter().filter_map(|dir| std::fs::canonicalize(dir).ok().map(plain)).collect();
-    let candidates: Vec<PathBuf> =
-        if given.is_absolute() { vec![given.to_owned()] } else { dirs.iter().map(|dir| dir.join(given)).collect() };
-    let mut found = None;
-    for candidate in candidates {
-        if let Ok(real) = std::fs::canonicalize(&candidate).map(plain) {
-            found = Some(real);
-            break;
-        }
-    }
-    let real = found.ok_or(if dirs.is_empty() { InputError::OutsideMediaDirs } else { InputError::NotFound })?;
-    if dirs.iter().any(|dir| real.starts_with(dir)) { Ok(real) } else { Err(InputError::OutsideMediaDirs) }
-}
-
-/// A canonical path without Windows' `\\?\` prefix, which FFmpeg's file
-/// protocol does not read as the path it names.
-pub(crate) fn plain(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{unc}"));
-    }
-    match text.strip_prefix(r"\\?\") {
-        Some(drive) if drive.as_bytes().get(1) == Some(&b':') => PathBuf::from(drive),
-        _ => path,
-    }
+    crate::paths::resolve_under(text, &policy.media_dirs).map_err(|error| match error {
+        PathError::NotFound => InputError::NotFound,
+        _ => InputError::OutsideMediaDirs,
+    })
 }
 
 #[cfg(test)]

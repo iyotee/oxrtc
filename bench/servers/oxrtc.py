@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from pathlib import Path
 
+import always_keys
 from servers import oxrtc_probe
 from servers.go2rtc import Go2rtc
 
@@ -70,6 +72,15 @@ RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 FFMPEG_TEMPLATES_ENV = "OXRTC_BENCH_FFMPEG_TEMPLATES"
 
 
+# `OXRTC_BENCH_ALWAYS_AVAILABLE=0` runs oxrtc WITHOUT the `always_available:` section a scenario with `always:` asks
+# for (AA01's "oxrtc without the section": its viewers then keep the last picture, as go2rtc's do).
+ALWAYS_ENV = "OXRTC_BENCH_ALWAYS_AVAILABLE"
+# `OXRTC_BENCH_ALWAYS_AFTER_MS=<ms>` and `OXRTC_BENCH_ALWAYS_CONNECT_MS=<ms>` run oxrtc with those
+# `always_available.after_ms` / `connect_ms` (F24B5's sweep of the defaults); they override the scenario's.
+ALWAYS_AFTER_ENV = "OXRTC_BENCH_ALWAYS_AFTER_MS"
+ALWAYS_CONNECT_ENV = "OXRTC_BENCH_ALWAYS_CONNECT_MS"
+
+
 class Oxrtc(Go2rtc):
     serves_dash = True
     mjpeg_needs_source = False
@@ -77,15 +88,28 @@ class Oxrtc(Go2rtc):
     binary_name = "oxrtc"
     tested = True
     provenance = "docs/COMPATIBILITY.md and docs/DECISIONS.md (D1, D6, D7); run 2026-11-14"
+    always_mode = "always_available: the camera's streams, the text and timing defaults, a mid-grey background"
 
     def __post_init__(self) -> None:
         self.username = "bench"
         self.password = secrets.token_urlsafe(18)
 
     @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        return None  # both protocols and every mode: what the binary lacks is asked of it (`lacks`: hass-source)
+
+    @classmethod
+    def hass_source(cls, url: str, mode: str) -> str:
+        return f"{url}#mode={mode}"
+
+    @classmethod
     def lacks(cls, feature: str) -> str | None:
         """Asked of the binary itself (oxrtc_probe.py): F10's parts land one at a time."""
-        return oxrtc_probe.missing(cls).get(feature) if cls.available() else None
+        if not cls.available():
+            return None
+        if feature in ("record", "playback"):  # asked over RTSP: a binary with no RTMP listener may well record
+            return oxrtc_probe.record_missing(cls).get(feature)
+        return oxrtc_probe.missing(cls).get(feature)
 
     def config(self, wants: set[str]) -> dict:
         config = super().config(wants)
@@ -107,12 +131,22 @@ class Oxrtc(Go2rtc):
         if self.options.get("max_consumers"):
             # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
             config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
+        if self.options.get("rtsp_publish"):
+            config["rtsp"]["publish"] = self.options["rtsp_publish"]  # the record probe publishes over RTSP
         if self.options.get("rtsp_connections"):
             # The total (D83, 256 by default) and one address's share: the readers all come from loopback.
             config["rtsp"].update(max_connections=int(self.options["rtsp_connections"]),
                                   max_connections_per_ip=int(self.options["rtsp_connections"]))
         if self.rtmp:
             config["rtmp"].update(max_connections=BENCH_MAX_RTMP, max_connections_per_ip=BENCH_MAX_RTMP)
+        if self.options.get("onvif_iface"):
+            # OV03: discovery is pinned to the fixture's interface (the Hyper-V one: nothing is probed on the owner's
+            # LAN), and the responder, when asked, is on it too with its own device listener (OVC1, OVD2).
+            iface = self.options["onvif_iface"]
+            config["wsd"] = {"interfaces": [iface]}
+            if self.options.get("onvif_responder"):
+                config["onvif"] = {"listen": f"{iface}:{self.options['onvif_responder']}",
+                                   "discovery": {"enabled": True, "interfaces": [iface], "hello": False}}
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
@@ -129,7 +163,45 @@ class Oxrtc(Go2rtc):
             config.setdefault("ffmpeg", {})["rtsp"] = os.environ[RTSP_INPUT_ENV]
         if os.environ.get(FFMPEG_TEMPLATES_ENV):
             config.setdefault("ffmpeg", {}).update(json.loads(os.environ[FFMPEG_TEMPLATES_ENV]))
+        if self.record:
+            # `record:` (3.3 of PLAN-F19-REC.md): the record crate's settings (crates/record/src/section.rs),
+            # not yet read by App::config (W2) - unknown to the binary today, harmless (config.rs denies no
+            # unknown field), and ready for when it is.
+            rec = self.record
+            config["record"] = {
+                "enabled": True,
+                "streams": ([self.stream(c.index) for c in self.cameras] if self.layout == "plain" and self.cameras else "*"),
+                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
+                "format": rec["format"],
+                "part_ms": rec["part_ms"],
+                "segment_seconds": rec["segment_s"],
+                "delete_after_seconds": rec["delete_after_s"],
+            }
+        elif self.playback:
+            # playback of a tree built ahead of the run (REC2): where to read it, and nothing recorded
+            config["record"] = {"enabled": False,
+                                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())}
+        if self.always and os.environ.get(ALWAYS_ENV) != "0":
+            config["always_available"] = self.always_section()
+        if self.record or self.playback:
+            config["playback"] = {"listen": f"127.0.0.1:{self.playback_port}"}
         return config
+
+    def always_section(self) -> dict:
+        """oxrtc's `always_available:` for this run's `always:` (F24, PLAN-F24-ALWAYS.md 3.5): the named streams, the
+        text, the clock and every other default as the binary has them, but the background a mid-grey, so that the
+        probes read a slate (framecode.classify) and not a dark picture."""
+        always = self.always or {}
+        section: dict = {"streams": list(always["streams"]), "background": always_keys.GREY}
+        for key, env in (("after_ms", ALWAYS_AFTER_ENV), ("connect_ms", ALWAYS_CONNECT_ENV)):
+            value = os.environ.get(env) or always.get(key)
+            if value is not None:
+                section[key] = int(value)
+        if always.get("hold"):
+            section["hold"] = True
+        if always.get("file"):
+            section["file"] = Path(always["file"]).as_posix()
+        return section
 
     def version(self) -> str | None:
         from common import binary_version

@@ -1,0 +1,13 @@
+{
+  "id": "val-re2-repeat-1000-accepted",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4"
+  ],
+  "note": "A repeat count of 1000, Go's limit, is accepted.",
+  "file": "paths:\n  ~^x{1000}$: {}\n",
+  "validate": {
+    "accepted": true
+  }
+}

@@ -1,0 +1,3 @@
+paths:
+  a:
+    recordMaxPartSize: 1.5G

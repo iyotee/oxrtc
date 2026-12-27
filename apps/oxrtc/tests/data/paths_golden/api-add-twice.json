@@ -1,0 +1,22 @@
+{
+  "id": "api-add-twice",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "Adding a name that exists is 400 with the message.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 400,
+      "status": "error",
+      "error": "path already exists"
+    }
+  ]
+}

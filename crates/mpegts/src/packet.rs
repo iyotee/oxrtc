@@ -14,6 +14,9 @@ pub(crate) struct Marks {
     pub pcr: Option<u64>,
     /// `random_access_indicator`: a decoder can start at this PES.
     pub random_access: bool,
+    /// `discontinuity_indicator`: the clock reference (and the times behind
+    /// it) jumps here, a source that restarted.
+    pub discontinuity: bool,
 }
 
 /// One PID's packets and continuity counter.
@@ -64,6 +67,18 @@ impl Pid {
         out.resize(start + PACKET_SIZE, 0xFF);
     }
 
+    /// A packet that carries only a clock reference: an adaptation field of
+    /// 183 bytes, no payload. Its continuity counter repeats the last
+    /// payload packet's and does not advance (13818-1, 2.4.3.3).
+    pub(crate) fn pcr_only(&mut self, out: &mut Vec<u8>, pcr: u64, discontinuity: bool) {
+        let last = self.counter.wrapping_sub(1) & 0x0F;
+        out.extend_from_slice(&[0x47, ((self.pid >> 8) & 0x1F) as u8, (self.pid & 0xFF) as u8, 0x20 | last]);
+        out.push((PACKET_SIZE - 5) as u8);
+        out.push((u8::from(discontinuity) << 7) | 0x10);
+        out.extend_from_slice(&pcr_bytes(pcr));
+        out.resize(out.len() + PACKET_SIZE - 12, 0xFF);
+    }
+
     /// A PES cut into packets: the first with `payload_unit_start_indicator`
     /// and `marks`, the last filled by stuffing.
     pub(crate) fn pes(&mut self, out: &mut Vec<u8>, payload: &[u8], marks: Marks) {
@@ -72,8 +87,10 @@ impl Pid {
         while first || !rest.is_empty() {
             // The adaptation field after its length byte.
             let mut field: Vec<u8> = Vec::new();
-            if first && (marks.pcr.is_some() || marks.random_access) {
-                let flags = (u8::from(marks.random_access) << 6) | (u8::from(marks.pcr.is_some()) << 4);
+            if first && (marks.pcr.is_some() || marks.random_access || marks.discontinuity) {
+                let flags = (u8::from(marks.discontinuity) << 7)
+                    | (u8::from(marks.random_access) << 6)
+                    | (u8::from(marks.pcr.is_some()) << 4);
                 field.push(flags);
                 if let Some(pcr) = marks.pcr {
                     field.extend_from_slice(&pcr_bytes(pcr));
@@ -109,9 +126,39 @@ impl Pid {
     }
 }
 
+/// A null packet (PID `0x1FFF`): padding of a constant bit rate stream.
+pub(crate) fn null(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+    out.resize(out.len() + PACKET_SIZE - 4, 0xFF);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pcr_only_packet_is_a_field_with_no_payload_and_no_new_count() {
+        let mut pid = Pid::new(0x100);
+        let mut out = Vec::new();
+        pid.pes(&mut out, &[7; 10], Marks::default());
+        pid.pcr_only(&mut out, 0x1_0000_0001, true);
+        pid.pcr_only(&mut out, 0x1_0000_0002, false);
+        pid.pes(&mut out, &[7; 10], Marks::default());
+        let packets: Vec<&[u8]> = out.chunks(PACKET_SIZE).collect();
+        assert_eq!(packets.len(), 4);
+        assert_eq!(packets[1][3], 0x20, "an adaptation field only, the count of the packet before it");
+        assert_eq!(packets[2][3], 0x20);
+        assert_eq!(packets[3][3], 0x31, "the payload goes on from the last count");
+        assert_eq!((packets[1][4], packets[1][5], packets[2][5]), (183, 0x90, 0x10), "the flags");
+        assert!(packets[1][12..].iter().all(|b| *b == 0xFF));
+    }
+
+    #[test]
+    fn a_null_packet_is_the_padding_pid() {
+        let mut out = Vec::new();
+        null(&mut out);
+        assert_eq!((out.len(), &out[..4]), (PACKET_SIZE, &[0x47, 0x1F, 0xFF, 0x10][..]));
+    }
 
     fn packets(payload_len: usize, marks: Marks) -> Vec<u8> {
         let mut pid = Pid::new(0x100);
@@ -122,7 +169,7 @@ mod tests {
 
     #[test]
     fn every_size_fills_whole_packets_with_its_payload() {
-        for marks in [Marks::default(), Marks { pcr: Some(12_345), random_access: true }] {
+        for marks in [Marks::default(), Marks { pcr: Some(12_345), random_access: true, discontinuity: false }] {
             for len in [1, 2, 3, 170, 175, 176, 177, 182, 183, 184, 185, 366, 367, 368, 1000] {
                 let out = packets(len, marks);
                 assert_eq!(out.len() % PACKET_SIZE, 0, "{len}");
@@ -143,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_pcr_and_random_access_are_in_the_first_packet() {
-        let out = packets(400, Marks { pcr: Some(0x1_2345_6789), random_access: true });
+        let out = packets(400, Marks { pcr: Some(0x1_2345_6789), random_access: true, discontinuity: false });
         assert_eq!(out[3] & 0x30, 0x30);
         assert_eq!(out[4], 7);
         assert_eq!(out[5], 0x50);

@@ -166,6 +166,15 @@ impl Sessions {
         }
     }
 
+    /// Closes every session (the credential that granted them changed, F22RL3);
+    /// how many there were.
+    pub(crate) fn clear(&self) -> usize {
+        let mut open = self.lock();
+        let count = open.len();
+        open.clear();
+        count
+    }
+
     /// Sessions open now (expired ones not counted).
     pub(crate) fn len(&self, now: Instant) -> usize {
         let mut open = self.lock();

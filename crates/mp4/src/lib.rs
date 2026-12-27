@@ -28,12 +28,17 @@
 //! sample, so that a jitter in the source never leaves a gap a browser stops at
 //! ([`timing`]).
 //!
+//! [`read`] is the other way: the production reader of a recording (an init
+//! segment into tracks, a scan of the parts into each sample's place, a torn
+//! last part dropped), written apart from the writer (D156).
+//!
 //! Everything is bounded and nothing panics on input: a frame the box format
 //! cannot carry is refused with an [`Mp4Error`], never truncated.
 #![forbid(unsafe_code)]
 
 mod aac;
 mod boxes;
+mod entries;
 mod error;
 mod flac;
 mod fragment;
@@ -41,11 +46,16 @@ mod h264;
 mod h265;
 mod init;
 mod opus;
+mod patch;
 mod timing;
 mod track;
 mod writer;
 
+pub mod read;
+
+pub use entries::carries;
 pub use error::Mp4Error;
+pub use patch::{pixel_aspect, rotate, turn_is_supported};
 pub use track::{codec_string, picture_size, supported};
 pub use writer::{Fragment, Fragmenting, HevcEntry, Options, Span, Writer};
 
@@ -72,3 +82,8 @@ pub mod reader;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+/// The harness of the fuzz target `mp4_scan`: the production reader on any bytes.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing_read;

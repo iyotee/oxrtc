@@ -1,0 +1,7 @@
+paths:
+  mypath:
+    forward:
+      # Use an hashtag to separate the URL from the stream key.
+      # "rtmp://ingest.global-contribute.live-video.net/app" was the URL Twitch was reporting last time this documentation was updated. Check that it is still correct.
+      # Also replace rtmp:// with rtmps:// in order to enable encryption in-transit.
+      - dest: rtmps://ingest.global-contribute.live-video.net/app#streamKey

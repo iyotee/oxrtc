@@ -1,0 +1,80 @@
+{
+  "id": "life-paths-never-forgotten",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M6"
+  ],
+  "note": "After the reader left and sourceOnDemandCloseAfter passed, the path is still listed (a leak MediaMTX has).",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n    sourceOnDemandCloseAfter: 2s\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "~^cam(\\d+)$",
+          "ready": true,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 1
+        }
+      ]
+    },
+    {
+      "do": "release",
+      "id": "r1"
+    },
+    {
+      "do": "wait",
+      "seconds": 5
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "~^cam(\\d+)$",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    },
+    {
+      "do": "wait",
+      "seconds": 3
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "~^cam(\\d+)$",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

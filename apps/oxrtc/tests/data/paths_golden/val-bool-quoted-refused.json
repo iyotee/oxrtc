@@ -1,0 +1,14 @@
+{
+  "id": "val-bool-quoted-refused",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M3"
+  ],
+  "note": "A quoted \"yes\" is a string, not a boolean.",
+  "file": "paths:\n  a: {sourceOnDemand: \"yes\"}\n",
+  "validate": {
+    "accepted": false,
+    "message": "json: cannot unmarshal string into Go value of type bool"
+  }
+}

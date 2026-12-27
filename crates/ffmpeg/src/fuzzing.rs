@@ -24,7 +24,7 @@ fn media_dir() -> Result<&'static Path, String> {
             }
             Ok(())
         })();
-        made.map(|()| crate::play_input::plain(std::fs::canonicalize(&dir).unwrap_or(dir)))
+        made.map(|()| crate::paths::plain(std::fs::canonicalize(&dir).unwrap_or(dir)))
             .map_err(|e| format!("the harness's directory: {e}"))
     })
     .as_ref()
@@ -205,6 +205,67 @@ pub fn play_input(data: &[u8]) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// The two readers of FFmpeg's text a hardware probe has: `ffmpeg -encoders`
+/// and the error output of a failed run (its first byte says whether a line
+/// with a credential is put in front of it).
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn encoder_listing(data: &[u8]) -> Result<(), String> {
+    crate::hardware::fuzz::listing_bytes(data)
+}
+
+/// The readers of what `ffmpeg -version`, `-decoders`, `-filters`, `-hwaccels`,
+/// `-devices` and `-protocols` print, and the flags the answer decides (its
+/// first byte says which listing the rest is given as): never a panic, the same
+/// answer twice, every name a short word of the text, the sets bounded, a
+/// listing the sum of its lines, the burst flag added once and only before a `-re`.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn caps_listing(data: &[u8]) -> Result<(), String> {
+    crate::caps::fuzz::listing_bytes(data)
+}
+
+/// The reader of a source's `#drawtext=` value (its first byte the flags, bit 0
+/// allowing fontconfig): read or refused without a panic, the same way twice; what
+/// is accepted is a filter with no free `,` `;` `[` `]`, only options of the table,
+/// a font of the list, and which reads back as itself.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn drawtext_value(data: &[u8]) -> Result<(), String> {
+    crate::filters::drawtext::fuzz::drawtext_bytes(data)
+}
+
+/// The checker of inline `#raw=` and `#input=` arguments (its first byte the
+/// flags: bit 0 reads an input template, bit 1 gives it a font): read or
+/// refused without a panic, the same way twice; what is accepted is options
+/// of the table with values of their kinds, no path, no second input, and it
+/// reads back as itself.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn rawargs_text(data: &[u8]) -> Result<(), String> {
+    crate::rawargs::fuzz::rawargs_bytes(data)
+}
+
+/// The check of the file an `ffmpeg:` source reads (its first byte the flags:
+/// bit 0 reads the text by Windows' rules): refused, or a regular file under
+/// the root handed over as `file:` and its canonical path, never an option, no
+/// `..` left, the same answer twice, and resolved to itself a second time.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn paths_text(data: &[u8]) -> Result<(), String> {
+    crate::paths_fuzz::paths_bytes(data)
 }
 
 #[cfg(test)]

@@ -1,0 +1,5 @@
+paths:
+  proxied:
+    source: moqt://user:pass@host:port/path
+    # Transport protocol used to pull the stream. available values are "quic", "webtransport".
+    moqTransport: quic

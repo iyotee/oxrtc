@@ -1,0 +1,7 @@
+paths:
+  a:
+    alwaysAvailable: yes
+    alwaysAvailableTracks:
+      - codec: G711
+        sampleRate: 4000
+        channelCount: 1

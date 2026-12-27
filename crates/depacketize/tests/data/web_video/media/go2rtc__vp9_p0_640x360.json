@@ -1,0 +1,64 @@
+{
+ "streams_api": [
+  {
+   "id": 3,
+   "format_name": "rtsp",
+   "protocol": "rtsp+tcp",
+   "remote_addr": "127.0.0.1:59565",
+   "sdp": "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\na=tool:libavformat 62.3.100\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 VP9/90000\r\na=control:streamid=0\r\n",
+   "user_agent": "Lavf62.3.100",
+   "medias": [
+    "video, recvonly, VP9"
+   ],
+   "receivers": [
+    {
+     "id": 4,
+     "codec": {
+      "codec_name": "vp9",
+      "codec_type": "video"
+     },
+     "bytes": 30467,
+     "packets": 28
+    }
+   ],
+   "bytes_recv": 30831
+  }
+ ],
+ "mse": [],
+ "mse_only_these_three": [
+  {
+   "kind": "text",
+   "at_s": 0.0,
+   "text": "{\"type\":\"error\",\"value\":\"mse: streams: codecs not matched: video:VP9 =\\u003e video:H264, video:H265, audio:AAC\"}\n",
+   "bytes": 113
+  }
+ ],
+ "stream_mp4": {
+  "status": 500,
+  "type": "text/plain; charset=utf-8",
+  "text": "streams: codecs not matched: video:VP9 => video:H264, video:H265, audio:AAC\n",
+  "ms": 47,
+  "error": null
+ },
+ "stream_mp4_codecs": {
+  "status": 500,
+  "type": "text/plain; charset=utf-8",
+  "text": "streams: codecs not matched: video:VP9 => video:H264, video:H265, audio:AAC, audio:PCMA, audio:PCMU, audio:S16B, audio:S16L, audio:OPUS, audio:MPA\n",
+  "ms": 0,
+  "error": null
+ },
+ "stream_m3u8": {
+  "status": 200,
+  "text": null,
+  "ms": 16,
+  "error": null
+ },
+ "frame_jpeg": {
+  "status": 200,
+  "type": null,
+  "bytes": 0,
+  "text": null,
+  "ms": 0,
+  "error": null
+ }
+}

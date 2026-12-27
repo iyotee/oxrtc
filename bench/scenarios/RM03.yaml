@@ -1,0 +1,20 @@
+id: RM03
+title: Fifty RTMP publishers, fifty RTSP readers - H.264 1080p25, no sound
+measures: [cpu, rss, delivery, capacity]
+status: ready
+notes: >
+  Scale on the publishing side, as B04 on the viewing side: fifty cameras each push to the contender and an RTSP reader
+  reads each stream (readers, not browsers: the client side of B05 saturates the machine and is not what this row
+  measures). The server tree's RSS and CPU per publication, the packets the readers received, and how many
+  publications the server took: `partial: true` lets a contender that refuses some publishers still run (the rest are
+  counted: publications shown and publications refused), where any other scenario treats an absent picture as an error.
+  Fifty FFmpeg publishers and fifty readers load the machine: read the whole-machine CPU beside the server's, as B05's
+  notes say, and do not trust a difference with the machine near saturation (work.SATURATED_PCT).
+duration_s: 60
+cameras:
+  count: 50
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: none}
+ingest:
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: none, partial: true}
+rtsp:
+  - {cameras: all, per_camera: 1}

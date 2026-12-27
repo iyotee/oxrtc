@@ -1,0 +1,5 @@
+paths:
+  proxied:
+    source: rtsp://user:pass@host:port/path
+    rtspTransport: tcp
+    rtspDemuxMpegts: true

@@ -1,0 +1,54 @@
+{
+  "id": "sel-all-others-between",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "all_others written between a plain name and a pattern; the plain name and the pattern still come first.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n  ~^camera/(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "cam1",
+      "captures": [
+        "DESCRIBE /cam1",
+        "SETUP /cam1/trackID=0"
+      ]
+    },
+    "camera/2": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^camera/(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    },
+    "other": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}

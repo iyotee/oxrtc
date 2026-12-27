@@ -1,0 +1,1 @@
+webrtc:wss://host/api/ws?src=gate#ice_servers=[{"urls":["stun:s.example.net:3478"]},{"urls":"turn:t.example.net","username":"u","credential":"c"}]#client_id=viewer-7#codecs=h264,opus

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 971b16d1c57e3f7367c67c9534ca6fb24867a4f7dc5952aa035d8c8b4ce4bd32 # shrinks to key = "recordMaxPartSize", value = "\"1024T\""

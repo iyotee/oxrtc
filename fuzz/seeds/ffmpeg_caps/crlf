@@ -1,0 +1,5 @@
+Devices:
+ D. = Demuxing supported
+ --
+ D  dshow  DirectShow capture
+ D  video4linux2,v4l2 Video4Linux2

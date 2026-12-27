@@ -258,6 +258,32 @@ fn a_fragment_is_closed_before_its_bounds() {
 }
 
 #[test]
+fn a_smaller_byte_bound_closes_the_fragment_before_it_is_passed() {
+    let mut w = writer(Fragmenting::Duration(Duration::from_secs(3600))).with_max_fragment_bytes(100);
+    // Samples of about 55 bytes: a second one would pass 100.
+    assert_eq!(w.push(0, &video(0, true)).unwrap(), None);
+    let first = w.push(0, &video(3600, false)).unwrap().unwrap();
+    assert_eq!(first.samples, 1);
+    // One larger than the bound goes alone.
+    let large = Frame::new(0, 7200, false, nal(0x41, 400));
+    assert_eq!(w.push(0, &large).unwrap().unwrap().samples, 1);
+    assert_eq!(w.flush().unwrap().unwrap().samples, 1);
+}
+
+#[test]
+fn a_fragment_ends_where_its_latest_sample_of_any_track_does() {
+    let mut w = writer(Fragmenting::GroupOfPictures);
+    w.push(0, &video(0, true)).unwrap();
+    w.push(0, &video(3600, false)).unwrap();
+    // The sound goes on past the picture: 1024 samples of 48 kHz from 66.7 ms.
+    w.push(1, &sound(3200)).unwrap();
+    let fragment = w.flush().unwrap().unwrap();
+    assert_eq!(fragment.span.track, 0);
+    assert_eq!(fragment.span.start() + fragment.span.duration(), Duration::from_millis(80));
+    assert_eq!(fragment.end, Duration::from_millis(88));
+}
+
+#[test]
 fn a_writer_holds_one_to_eight_tracks() {
     assert_eq!(Writer::new(&[], Options::default()).unwrap_err(), Mp4Error::TrackCount { count: 0 });
     let nine = vec![aac(); 9];

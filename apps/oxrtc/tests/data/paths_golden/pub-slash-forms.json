@@ -1,0 +1,44 @@
+{
+  "id": "pub-slash-forms",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "Publishing names with a trailing or double slash.",
+  "file": "paths:\n  all_others: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "publish",
+      "id": "p1",
+      "name": "live/x/",
+      "steps": {
+        "announce": 400
+      }
+    },
+    {
+      "do": "publish",
+      "id": "p2",
+      "name": "live//x",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    },
+    {
+      "do": "publish",
+      "id": "p3",
+      "name": "live/ok",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    }
+  ]
+}

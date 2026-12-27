@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use oxrtc_core::frame::{NalUnits, avcc_to_annex_b, h264_nal_type, h265_nal_type};
 use oxrtc_core::{Codec, CodecParams, Frame, MediaKind, TrackInfo};
-use str0m::format::{Codec as RtcCodec, PayloadParams};
+use str0m::format::PayloadParams;
 use str0m::media::{Frequency, MediaTime, Mid, Pt};
 
 /// A negotiated sending media line.
@@ -23,23 +23,12 @@ pub(crate) struct Output {
     pub(crate) params: Vec<PayloadParams>,
 }
 
-fn rtc_codec(codec: Codec) -> Option<RtcCodec> {
-    Some(match codec {
-        Codec::H264 => RtcCodec::H264,
-        Codec::H265 => RtcCodec::H265,
-        Codec::Opus => RtcCodec::Opus,
-        Codec::Pcma => RtcCodec::PCMA,
-        Codec::Pcmu => RtcCodec::PCMU,
-        _ => return None,
-    })
-}
-
 /// The payload type to send `track` with on one of `outputs`. For H.264, a
 /// non-interleaved type (packetization-mode 1) of the stream's own profile is
 /// preferred; G.711 is only sent at 8 kHz.
 pub(crate) fn choose(outputs: &[Output], track: &TrackInfo) -> Option<(Mid, Pt)> {
-    let wanted = rtc_codec(track.codec)?;
-    if matches!(track.codec, Codec::Pcma | Codec::Pcmu) && track.clock_rate != 8000 {
+    let wanted = crate::codecs::rtc_codec(track.codec)?;
+    if !crate::codecs::sendable(track) {
         return None;
     }
     let profile = match &track.params {

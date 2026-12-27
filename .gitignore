@@ -11,6 +11,8 @@ target/
 # private keys and certificates (api.tls_cert, tls_key) never enter the repository;
 # a test generates its own or carries it as text in its source
 *.pem
+# the public halves of the JWT test keys (F20X2): scripts/auth_jwt_fixtures.py discards the private keys
+!/crates/auth/tests/fixtures/jwt/*.pem
 *.key
 *.crt
 *.cer
@@ -25,3 +27,6 @@ target/
 id_rsa
 id_ecdsa
 id_ed25519
+# the Home Assistant rig (scripts/hass): its state, logs, tokens and recordings
+/scripts/hass/.rig/
+__pycache__/

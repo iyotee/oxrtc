@@ -1,0 +1,75 @@
+{
+ "auth": {
+  "type": "auth_ok"
+ },
+ "ha_version": "2026.11.3",
+ "steps": [
+  {
+   "name": "camera/stream hls cam1",
+   "received": [
+    {
+     "dt_ms": 2,
+     "message": {
+      "id": 1,
+      "result": {
+       "url": "/api/hls/<entity-token>/master_playlist.m3u8"
+      },
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.cam1",
+    "format": "hls",
+    "id": 1,
+    "type": "camera/stream"
+   }
+  },
+  {
+   "name": "camera/stream cam2",
+   "received": [
+    {
+     "dt_ms": 3,
+     "message": {
+      "id": 2,
+      "result": {
+       "url": "/api/hls/<entity-token>/master_playlist.m3u8"
+      },
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.cam2",
+    "format": "hls",
+    "id": 2,
+    "type": "camera/stream"
+   }
+  },
+  {
+   "name": "camera/stream missing",
+   "received": [
+    {
+     "dt_ms": 2,
+     "message": {
+      "error": {
+       "code": "start_stream_failed",
+       "message": "Camera not found"
+      },
+      "id": 3,
+      "success": false,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.nothere",
+    "format": "hls",
+    "id": 3,
+    "type": "camera/stream"
+   }
+  }
+ ]
+}

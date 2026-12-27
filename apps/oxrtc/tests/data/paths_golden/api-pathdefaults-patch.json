@@ -1,0 +1,37 @@
+{
+  "id": "api-pathdefaults-patch",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "A pathDefaults change is read back, and applies to a path added afterwards.",
+  "file": "paths:\n  cam1: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "maxReaders": 7
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "name": "n3",
+      "maxReaders": 7
+    }
+  ]
+}

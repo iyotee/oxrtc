@@ -5,9 +5,8 @@ use bytes::Bytes;
 use oxrtc_core::frame::validate_avcc;
 use oxrtc_core::{Codec, CodecParams, MediaKind, TrackInfo};
 
-use crate::boxes::{audio_entry, visual_entry};
 use crate::flac::{Framer, Pcm};
-use crate::{Mp4Error, aac, flac, h264, h265, opus};
+use crate::{Mp4Error, h264, h265, opus};
 
 /// How a frame of the track becomes a sample.
 #[derive(Debug, Clone)]
@@ -65,83 +64,9 @@ pub fn picture_size(track: &TrackInfo) -> Option<(u32, u32)> {
     }
 }
 
-fn dimension(value: u32) -> Result<u16, Mp4Error> {
-    u16::try_from(value).map_err(|_| Mp4Error::invalid("picture size", "over 65535 pixels"))
-}
-
 impl Track {
     pub(crate) fn new(info: &TrackInfo, id: u32, hevc: crate::HevcEntry) -> Result<Self, Mp4Error> {
-        if info.codec.kind() != info.kind {
-            return Err(Mp4Error::invalid("track", "a codec of the other kind"));
-        }
-        let es_id = u16::try_from(id).unwrap_or(0);
-        let audio = |kind: &[u8; 4], rate: u32, config: Vec<u8>, codec: &str, packing: Packing| {
-            Ok(Self {
-                kind: MediaKind::Audio,
-                timescale: rate,
-                width: 0,
-                height: 0,
-                entry: audio_entry(kind, info.channels, rate, &config)?,
-                codec: codec.to_owned(),
-                packing,
-            })
-        };
-        if info.clock_rate == 0 {
-            return Err(Mp4Error::invalid("track", "a clock rate of 0"));
-        }
-        match (info.codec, &info.params) {
-            (Codec::H264, CodecParams::H264 { sps, pps }) => {
-                let parsed = h264::parse_sps(sps)?;
-                let config = h264::avcc(sps, pps, &parsed)?;
-                let (width, height) = (dimension(parsed.width)?, dimension(parsed.height)?);
-                Ok(Self {
-                    kind: MediaKind::Video,
-                    timescale: info.clock_rate,
-                    width,
-                    height,
-                    entry: visual_entry(b"avc1", width, height, &config)?,
-                    codec: h264::codec_string(&parsed),
-                    packing: Packing::Nal,
-                })
-            }
-            (Codec::H265, CodecParams::H265 { vps, sps, pps }) => {
-                let parsed = h265::parse_sps(sps)?;
-                let config = h265::hvcc(vps, sps, pps, &parsed, hevc == crate::HevcEntry::Hvc1)?;
-                let (width, height) = (dimension(parsed.width)?, dimension(parsed.height)?);
-                let (tag, kind) = match hevc {
-                    crate::HevcEntry::Hvc1 => ("hvc1", b"hvc1"),
-                    crate::HevcEntry::Hev1 => ("hev1", b"hev1"),
-                };
-                Ok(Self {
-                    kind: MediaKind::Video,
-                    timescale: info.clock_rate,
-                    width,
-                    height,
-                    entry: visual_entry(kind, width, height, &config)?,
-                    codec: h265::codec_string(tag, &parsed.ptl),
-                    packing: Packing::Nal,
-                })
-            }
-            (Codec::H264, _) => Err(Mp4Error::MissingConfig("H.264 SPS and PPS")),
-            (Codec::H265, _) => Err(Mp4Error::MissingConfig("H.265 VPS, SPS and PPS")),
-            (Codec::Aac, CodecParams::Aac { config }) => {
-                let parsed = aac::parse(config)?;
-                let packing = Packing::Aac { frame: aac::frame_duration(&parsed, info.clock_rate) };
-                audio(b"mp4a", info.clock_rate, aac::esds(config, es_id)?, &aac::codec_string(&parsed), packing)
-            }
-            (Codec::Aac, _) => Err(Mp4Error::MissingConfig("AAC AudioSpecificConfig")),
-            (Codec::Opus, _) if info.clock_rate != opus::RATE => {
-                Err(Mp4Error::Unsupported("Opus at a clock other than 48 kHz"))
-            }
-            (Codec::Opus, _) => audio(b"Opus", opus::RATE, opus::dops(info.channels)?, "opus", Packing::Opus),
-            (Codec::Pcma | Codec::Pcmu | Codec::L16, _) => {
-                let pcm = Pcm::of(info.codec).ok_or(Mp4Error::Unsupported("this PCM coding"))?;
-                let framer = Framer::new(info.channels, info.clock_rate)?;
-                let config = flac::dfla(info.channels, info.clock_rate)?;
-                audio(b"fLaC", info.clock_rate, config, "flac", Packing::Flac { pcm, framer, channels: info.channels })
-            }
-            (Codec::Jpeg, _) => Err(Mp4Error::Unsupported("Motion JPEG")),
-        }
+        crate::entries::entry(info, id, hevc)
     }
 
     /// The sample a frame becomes, and its length when its content says it.

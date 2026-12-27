@@ -1,0 +1,517 @@
+{
+ "server": "mediamtx",
+ "steps": [
+  {
+   "step": "server-start",
+   "t": 0.0
+  },
+  {
+   "step": "publisher-started",
+   "t": 1.765
+  },
+  {
+   "step": "rtsp-read",
+   "t": 4.1,
+   "code": 0
+  },
+  {
+   "step": "rtmp-read",
+   "t": 10.24,
+   "code": 0
+  },
+  {
+   "step": "hls-read-1",
+   "t": 15.995,
+   "code": 0
+  },
+  {
+   "step": "hls-read-2",
+   "t": 19.382,
+   "code": 0
+  },
+  {
+   "step": "demand-read",
+   "t": 20.963,
+   "code": 0
+  },
+  {
+   "step": "timeout-read",
+   "t": 29.881,
+   "code": 3486501640
+  },
+  {
+   "step": "publisher-stop",
+   "t": 34.546
+  },
+  {
+   "step": "done",
+   "t": 35.278
+  }
+ ],
+ "events": [
+  {
+   "event": "stream.created",
+   "stream": "cam",
+   "type": "",
+   "t": 0.205
+  },
+  {
+   "event": "stream.available",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 2.505
+  },
+  {
+   "event": "stream.online",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 2.515
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 2.525
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 4.235
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 4.265
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 9.695
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 9.785
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtmpConn",
+   "t": 11.155
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "rtmpConn",
+   "t": 11.155
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtmpConn",
+   "t": 15.245
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "cam",
+   "type": "rtmpConn",
+   "t": 15.255
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "hlsSession",
+   "t": 16.055
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "hlsSession",
+   "t": 19.485
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 21.135
+  },
+  {
+   "event": "stream.demand",
+   "stream": "re7",
+   "type": "",
+   "t": 21.185
+  },
+  {
+   "event": "stream.available",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 23.445
+  },
+  {
+   "event": "stream.online",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 23.445
+  },
+  {
+   "event": "reader.started",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 23.445
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 23.455
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 26.655
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 26.655
+  },
+  {
+   "event": "stream.undemand",
+   "stream": "re7",
+   "type": "",
+   "t": 28.675
+  },
+  {
+   "event": "stream.offline",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 28.755
+  },
+  {
+   "event": "stream.unavailable",
+   "stream": "re7",
+   "type": "rtspSession",
+   "t": 28.875
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 28.955
+  },
+  {
+   "event": "stream.demand",
+   "stream": "to9",
+   "type": "",
+   "t": 30.395
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 30.405
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 33.335
+  },
+  {
+   "event": "stream.undemand",
+   "stream": "to9",
+   "type": "",
+   "t": 33.345
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "t": 34.585
+  },
+  {
+   "event": "stream.unavailable",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 34.585
+  },
+  {
+   "event": "stream.offline",
+   "stream": "cam",
+   "type": "rtspSession",
+   "t": 34.605
+  }
+ ],
+ "rows": [
+  {
+   "event": "stream.created",
+   "stream": "cam",
+   "type": "",
+   "order": 1,
+   "gap": 0.0,
+   "at": 0.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 2,
+   "gap": 2320.0,
+   "at": 2320.0
+  },
+  {
+   "event": "stream.available",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 3,
+   "gap": 0.0,
+   "at": 2300.0
+  },
+  {
+   "event": "stream.online",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 4,
+   "gap": 10.0,
+   "at": 2310.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 5,
+   "gap": 1720.0,
+   "at": 4030.0
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 6,
+   "gap": 30.0,
+   "at": 4060.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 7,
+   "gap": 5430.0,
+   "at": 9490.0
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 8,
+   "gap": 90.0,
+   "at": 9580.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtmpConn",
+   "order": 9,
+   "gap": 1370.0,
+   "at": 10950.0
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "rtmpConn",
+   "order": 10,
+   "gap": 0.0,
+   "at": 10950.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtmpConn",
+   "order": 11,
+   "gap": 4090.0,
+   "at": 15040.0
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "cam",
+   "type": "rtmpConn",
+   "order": 12,
+   "gap": 10.0,
+   "at": 15050.0
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "hlsSession",
+   "order": 13,
+   "gap": 800.0,
+   "at": 15850.0
+  },
+  {
+   "event": "reader.started",
+   "stream": "cam",
+   "type": "hlsSession",
+   "order": 14,
+   "gap": 3430.0,
+   "at": 19280.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 15,
+   "gap": 1650.0,
+   "at": 20930.0
+  },
+  {
+   "event": "stream.demand",
+   "stream": "re7",
+   "type": "",
+   "order": 16,
+   "gap": 50.0,
+   "at": 20980.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 17,
+   "gap": 2270.0,
+   "at": 23250.0
+  },
+  {
+   "event": "reader.started",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 18,
+   "gap": 0.0,
+   "at": 23240.0
+  },
+  {
+   "event": "stream.available",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 19,
+   "gap": 0.0,
+   "at": 23240.0
+  },
+  {
+   "event": "stream.online",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 20,
+   "gap": 0.0,
+   "at": 23240.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 21,
+   "gap": 3210.0,
+   "at": 26450.0
+  },
+  {
+   "event": "reader.stopped",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 22,
+   "gap": 0.0,
+   "at": 26450.0
+  },
+  {
+   "event": "stream.offline",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 23,
+   "gap": 2100.0,
+   "at": 28550.0
+  },
+  {
+   "event": "stream.undemand",
+   "stream": "re7",
+   "type": "",
+   "order": 24,
+   "gap": 0.0,
+   "at": 28470.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 25,
+   "gap": 280.0,
+   "at": 28750.0
+  },
+  {
+   "event": "stream.unavailable",
+   "stream": "re7",
+   "type": "rtspSession",
+   "order": 26,
+   "gap": 0.0,
+   "at": 28670.0
+  },
+  {
+   "event": "connection.opened",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 27,
+   "gap": 1530.0,
+   "at": 30200.0
+  },
+  {
+   "event": "stream.demand",
+   "stream": "to9",
+   "type": "",
+   "order": 28,
+   "gap": 0.0,
+   "at": 30190.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 29,
+   "gap": 2940.0,
+   "at": 33130.0
+  },
+  {
+   "event": "stream.undemand",
+   "stream": "to9",
+   "type": "",
+   "order": 30,
+   "gap": 10.0,
+   "at": 33140.0
+  },
+  {
+   "event": "connection.closed",
+   "stream": "",
+   "type": "rtspConn",
+   "order": 31,
+   "gap": 1240.0,
+   "at": 34380.0
+  },
+  {
+   "event": "stream.offline",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 32,
+   "gap": 20.0,
+   "at": 34400.0
+  },
+  {
+   "event": "stream.unavailable",
+   "stream": "cam",
+   "type": "rtspSession",
+   "order": 33,
+   "gap": 0.0,
+   "at": 34380.0
+  }
+ ]
+}

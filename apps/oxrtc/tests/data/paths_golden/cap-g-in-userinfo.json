@@ -1,0 +1,28 @@
+{
+  "id": "cap-g-in-userinfo",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "A capture in the password of a source URL; the file's verdict.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://u:$G1@127.0.0.2:9/x\n    sourceOnDemand: true\n    sourceOnDemandStartTimeout: 2s\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "log": [
+        "[path cam1] [RTSP source] dial tcp 127.0.0.2:9: connectex: Aucune connexion n’a pu être établie car l’ordinateur cible l’a expressément refusée.",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'cam1' has timed out"
+      ]
+    }
+  }
+}

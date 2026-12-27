@@ -1,0 +1,323 @@
+{
+ "format": 1,
+ "clip": "eac3_st",
+ "note": "E-AC-3 stereo",
+ "ffmpeg_codec": "eac3",
+ "stream": {
+  "index": 0,
+  "codec_name": "eac3",
+  "codec_long_name": "ATSC A/52B (AC-3, E-AC-3)",
+  "codec_type": "audio",
+  "codec_tag_string": "[0][0][0][0]",
+  "codec_tag": "0x0000",
+  "sample_fmt": "fltp",
+  "sample_rate": "48000",
+  "channels": 2,
+  "channel_layout": "stereo",
+  "bits_per_sample": 0,
+  "initial_padding": 0,
+  "dmix_mode": "0",
+  "ltrt_cmixlev": "0.000000",
+  "ltrt_surmixlev": "0.000000",
+  "loro_cmixlev": "0.000000",
+  "loro_surmixlev": "0.000000",
+  "r_frame_rate": "0/0",
+  "avg_frame_rate": "0/0",
+  "time_base": "1/90000",
+  "start_pts": 0,
+  "start_time": "0.000000",
+  "duration_ts": 92160,
+  "duration": "1.024000",
+  "bit_rate": "192000"
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 0,
+   "pkt_dts": 0,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.000000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 2880,
+   "pkt_dts": 2880,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.032000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 5760,
+   "pkt_dts": 5760,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.064000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 8640,
+   "pkt_dts": 8640,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.096000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 11520,
+   "pkt_dts": 11520,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.128000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 14400,
+   "pkt_dts": 14400,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.160000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 17280,
+   "pkt_dts": 17280,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.192000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 20160,
+   "pkt_dts": 20160,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.224000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 23040,
+   "pkt_dts": 23040,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.256000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 25920,
+   "pkt_dts": 25920,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.288000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 28800,
+   "pkt_dts": 28800,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.320000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 31680,
+   "pkt_dts": 31680,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.352000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 34560,
+   "pkt_dts": 34560,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.384000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 37440,
+   "pkt_dts": 37440,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.416000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 40320,
+   "pkt_dts": 40320,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.448000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 43200,
+   "pkt_dts": 43200,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.480000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 46080,
+   "pkt_dts": 46080,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.512000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 48960,
+   "pkt_dts": 48960,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.544000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 51840,
+   "pkt_dts": 51840,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.576000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 54720,
+   "pkt_dts": 54720,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.608000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 57600,
+   "pkt_dts": 57600,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.640000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 60480,
+   "pkt_dts": 60480,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.672000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 63360,
+   "pkt_dts": 63360,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.704000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 66240,
+   "pkt_dts": 66240,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.736000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 69120,
+   "pkt_dts": 69120,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.768000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 72000,
+   "pkt_dts": 72000,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.800000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 74880,
+   "pkt_dts": 74880,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.832000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 77760,
+   "pkt_dts": 77760,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.864000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 80640,
+   "pkt_dts": 80640,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.896000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 83520,
+   "pkt_dts": 83520,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.928000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 86400,
+   "pkt_dts": 86400,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.960000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "768",
+   "pts": 89280,
+   "pkt_dts": 89280,
+   "nb_samples": 1536,
+   "channels": 2,
+   "pts_time": "0.992000"
+  }
+ ]
+}

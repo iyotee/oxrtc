@@ -1,0 +1,29 @@
+{
+  "id": "cap-named-group",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4",
+    "M7"
+  ],
+  "note": "A named group counts as a group by number.",
+  "file": "paths:\n  ~^cam(?P<n>\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam2": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(?P<n>\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    }
+  }
+}

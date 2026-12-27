@@ -1,0 +1,14 @@
+{
+  "id": "val-unknown-key-defaults",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "An unknown key under pathDefaults is refused too.",
+  "file": "pathDefaults:\n  bogus: 1\n",
+  "validate": {
+    "accepted": false,
+    "message": "json: unknown field \"pathDefaults.bogus\""
+  }
+}

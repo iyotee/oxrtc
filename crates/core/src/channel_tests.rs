@@ -111,6 +111,33 @@ fn a_disabled_cache_says_nothing() {
     assert!(!logs.text().contains(OVERFLOW), "{}", logs.text());
 }
 
+#[test]
+fn the_cache_is_resized_while_the_source_runs() {
+    let limits = Limits { gop_cache_bytes: 2000, ..Limits::default() };
+    let channel = Channel::new(&limits, Instant::now(), "cam".into());
+    channel.set_tracks(vec![TrackInfo::video(Codec::H264)]).unwrap();
+    let mut at = 0;
+    group(&channel, &mut at, 300, 2);
+    assert_eq!(channel.gop().len(), 3);
+    // Larger: the group held stays, the next one may be bigger.
+    channel.set_gop_cache_bytes(5000);
+    assert_eq!(channel.gop_cache_limit(), 5000);
+    assert_eq!(channel.gop().len(), 3);
+    group(&channel, &mut at, 1000, 3);
+    assert_eq!(channel.gop().len(), 4);
+    // Smaller than the group held: a new consumer would start from a cache the
+    // setting forbids, so it is dropped at once and the next keyframe refills it.
+    channel.set_gop_cache_bytes(500);
+    assert!(channel.gop().is_empty());
+    group(&channel, &mut at, 100, 2);
+    assert_eq!(channel.gop().len(), 3);
+    // Off: nothing is cached from now on.
+    channel.set_gop_cache_bytes(0);
+    assert!(channel.gop().is_empty());
+    group(&channel, &mut at, 100, 2);
+    assert!(channel.gop().is_empty());
+}
+
 /// A source that cuts a frame itself (R11) still shows it to the operator:
 /// the source's `rejected` counts it, as it counts a frame `publish` refuses.
 #[test]

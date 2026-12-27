@@ -25,6 +25,8 @@
 #![forbid(unsafe_code)]
 
 mod bodies;
+mod client;
+mod cookies;
 mod driver;
 mod eof;
 mod fetch;
@@ -33,6 +35,9 @@ mod fetch;
 #[doc(hidden)]
 pub mod fuzzing;
 mod multipart;
+mod pool;
+mod ranges;
+mod reply;
 mod target;
 
 use std::sync::Arc;
@@ -43,8 +48,13 @@ use oxrtc_core::spec::MAX_TIMEOUT_SECS;
 use oxrtc_core::{FactoryCtx, SourceDriver, SourceFactory, SourceSpec, SpecError};
 
 pub use bodies::{Bodies, Body};
+pub use client::{Client, Request, Stats, UrlCheck};
+pub use cookies::{MAX_COOKIE_BYTES, MAX_COOKIES};
 pub use driver::MAX_PICTURE_BYTES;
 pub use fetch::{MAX_HEAD_BYTES, MAX_REDIRECTS};
+pub use pool::{Budget, GLOBAL, PER_ORIGIN, PER_SOURCE};
+pub use ranges::{ByteRange, ContentRange, parse_content_range};
+pub use reply::{Head, Kind, Reply};
 pub use target::{DEFAULT_INTERVAL, INTERVAL_MS};
 
 use crate::driver::HttpDriver;
@@ -106,6 +116,54 @@ impl HttpFactory {
     #[must_use]
     pub fn bodies(&self) -> Bodies {
         Bodies { user_agent: self.user_agent.clone(), tls: self.tls.clone() }
+    }
+}
+
+/// How a [`Client`] is set up besides what its source's URL says.
+#[derive(Debug, Clone)]
+pub struct ClientOptions {
+    /// The connection budget shared by every source of the process.
+    pub budget: Budget,
+    /// Time to connect and to receive a response head.
+    pub header_timeout: Duration,
+}
+
+impl Default for ClientOptions {
+    fn default() -> Self {
+        Self { budget: Budget::default(), header_timeout: Duration::from_secs(10) }
+    }
+}
+
+impl HttpFactory {
+    /// A client for the many URLs one source reads (an HLS playlist, its
+    /// segments and keys): this factory's `User-Agent` and trusted roots, the
+    /// source's credentials, `#header=` values, `#insecure`, `#fingerprint`,
+    /// and `#timeout=N` as the longest silence in a body. `check` sees every
+    /// URL before it is requested, redirects included.
+    ///
+    /// # Errors
+    ///
+    /// The source's options are not valid for an HTTP source.
+    pub fn client(
+        &self,
+        spec: &SourceSpec,
+        options: ClientOptions,
+        check: Option<UrlCheck>,
+    ) -> Result<Client, SpecError> {
+        let target = target::parse(spec, self.default_stall_timeout)?;
+        let config = client::ClientConfig {
+            home: target.url.clone(),
+            user_agent: self.user_agent.clone(),
+            tls: self.tls.clone(),
+            insecure: target.insecure,
+            pin: target.pin.map(|pin| *pin.as_bytes()),
+            headers: target.headers.clone(),
+            budget: options.budget,
+            header_timeout: options.header_timeout,
+            stall_timeout: target.stall_timeout,
+            check,
+        };
+        Client::new(config, target.creds).map_err(|e| SpecError::Invalid(e.to_string()))
     }
 }
 

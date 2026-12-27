@@ -316,7 +316,7 @@ impl Ingest {
                 None => id,
             }
         };
-        let slot = Slot::new(spec, driver, self.hub.limits(), self.hub.epoch());
+        let slot = Slot::new(spec, driver, self.hub.limits_cell(), self.hub.epoch());
         slot.begin_publishing(PublisherInfo { id: id.clone(), transient, since: Instant::now() });
         let mut next = listed.to_vec();
         match place.and_then(|at| next.get_mut(at)) {
@@ -375,7 +375,7 @@ impl Ingest {
                 stream.replace_sources(rest);
             }
         } else {
-            let idle = Slot::new(slot.spec.clone(), slot.driver(), self.hub.limits(), self.hub.epoch());
+            let idle = Slot::new(slot.spec.clone(), slot.driver(), self.hub.limits_cell(), self.hub.epoch());
             let next: Vec<Source> = listed
                 .iter()
                 .map(|source| match source {

@@ -170,3 +170,68 @@ pub fn formats() -> Vec<(&'static str, Vec<u8>)> {
         ("junk_mjpeg", junk_then_mjpeg()),
     ]
 }
+
+/// The pieces the sniffer's rules look for (start codes, NAL headers, sync bytes,
+/// markers, boundary and header lines, signatures): what a property test strings
+/// together at random.
+pub fn tokens() -> Vec<Vec<u8>> {
+    let t = |s: &[u8]| s.to_vec();
+    let mut v = vec![
+        t(&[0, 0, 1]),
+        t(&[0, 0, 0, 1]),
+        t(&[0]),
+        t(&[0x67, 0x42, 0x00, 0x1f, 0xe9]),
+        t(&[0x68, 0xce, 0x3c, 0x80]),
+        t(&[0x65, 0x88, 0x84, 0x00]),
+        t(&[0x41, 0x9a, 0x24]),
+        t(&[0x09, 0xf0]),
+        t(&[0x06, 0x05]),
+        t(&[0x40, 0x01, 0x0c, 0x01]),
+        t(&[0x42, 0x01, 0x01]),
+        t(&[0x44, 0x01]),
+        t(&[0x26, 0x01]),
+        t(&[0x6e, 0xc0]),
+        t(&[0x47]),
+        t(&[0x47, 0x40, 0x00, 0x10]),
+        t(&[0xff]),
+        t(&[0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc]),
+        t(&[0xff, 0xf9, 0x50, 0x80, 0x01, 0x7f, 0xfc]),
+        t(&[0xff, 0xd8]),
+        t(&[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F']),
+        t(&[0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0, 0]),
+        t(&[0xff, 0xdb]),
+        t(&[0xff, 0xc0]),
+        t(b"--"),
+        t(b"-"),
+        t(b"--b\r\n"),
+        t(b"--my b\r\n"),
+        t(b"--b\n"),
+        t(b"Content-Type: image/jpeg\r\n"),
+        t(b"Content-Length: 12\r\n"),
+        t(b"X-Timestamp: 1\r\n"),
+        t(b"X_Id: 7\r\n"),
+        t(b"\r\n"),
+        t(b"\n"),
+        t(b"\r"),
+        t(b" "),
+        t(b":"),
+        t(b"RIFF"),
+        t(b"WAVE"),
+        t(b"YUV4MPEG2"),
+        t(b"FLV\x01\x05\0\0\0\x09"),
+        t(b"FLV"),
+        t(b"HTTP/1.1 200"),
+        t(b"GET /"),
+        t(b"SSH-2"),
+        t(b"<html"),
+        t(b"{\""),
+        t(b"ftyp"),
+        t(&[0x1a, 0x45, 0xdf, 0xa3]),
+    ];
+    // a transport packet's worth of filler between sync bytes, on the three strides
+    for stride in [188usize, 192, 204] {
+        v.push(vec![0x11; stride - 4]);
+        v.push(vec![0x47, 0x40, 0x00, 0x10]);
+    }
+    v
+}

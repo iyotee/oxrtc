@@ -1,0 +1,66 @@
+{
+  "id": "cap-mtx-path",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "$MTX_PATH is NOT expanded in a source (MediaMTX 1.21.3 asks the camera for the literal text): it is a hook variable only. The plan said otherwise.",
+  "file": "paths:\n  ~^(a/b|cam1|x)$:\n    source: rtsp://{camera}/$MTX_PATH\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^(a/b|cam1|x)$",
+      "captures": [
+        "DESCRIBE /$MTX_PATH"
+      ],
+      "log": [
+        "[path cam1] [RTSP source] bad status code: 400 (Bad Request)",
+        "[path cam1] [RTSP source] bad status code: 400 (Bad Request)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'cam1' has timed out"
+      ]
+    },
+    "a/b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^(a/b|cam1|x)$",
+      "captures": [
+        "DESCRIBE /$MTX_PATH"
+      ],
+      "log": [
+        "[path a/b] [RTSP source] bad status code: 400 (Bad Request)",
+        "[path a/b] [RTSP source] bad status code: 400 (Bad Request)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'a/b' has timed out"
+      ]
+    },
+    "x": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^(a/b|cam1|x)$",
+      "captures": [
+        "DESCRIBE /$MTX_PATH"
+      ],
+      "log": [
+        "[path x] [RTSP source] bad status code: 400 (Bad Request)",
+        "[path x] [RTSP source] bad status code: 400 (Bad Request)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'x' has timed out"
+      ]
+    }
+  }
+}

@@ -1,0 +1,100 @@
+# Redirect and fallback (M13), publishing a name, and what a second publisher does.
+cases:
+  - id: redir-local-path
+    facts: [M13]
+    note: "source: redirect with a path answers a DESCRIBE with 302 (the plan said 301) and an absolute Location."
+    paths:
+      old: {source: redirect, sourceRedirect: /cam1}
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: [old, cam1]
+
+  - id: redir-url
+    facts: [M13]
+    note: A redirect to an RTSP URL on another host.
+    paths:
+      old: {source: redirect, sourceRedirect: "rtsp://other.example:8554/live"}
+    names: [old]
+
+  - id: redir-fallback-deprecated
+    facts: [M13]
+    note: The deprecated fallback on a path whose source is down; the file's verdict and the answer.
+    paths:
+      cam1:
+        source: "rtsp://{camera}/nothere"
+        sourceOnDemand: true
+        sourceOnDemandStartTimeout: 2s
+        fallback: /x
+      x: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: [cam1]
+
+  - id: redir-pattern
+    facts: [M13]
+    note: A capture in the path destination of a redirect is refused at load.
+    paths:
+      '~^old/(.+)$': {source: redirect, sourceRedirect: "/$G1"}
+    names: [old/cam1, old/x]
+
+  - id: redir-pattern-url
+    facts: [M13]
+    note: A capture in the URL of a redirect (a path destination refuses a capture at load; a URL does not).
+    paths:
+      '~^old/(.+)$': {source: redirect, sourceRedirect: "rtsp://other.example:8554/$G1"}
+    names: [old/cam1]
+
+  - id: redir-chain
+    facts: [M13]
+    note: A redirect to a path that is itself a redirect is not followed by the server.
+    paths:
+      a: {source: redirect, sourceRedirect: /b}
+      b: {source: redirect, sourceRedirect: /cam1}
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: [a, b]
+
+  - id: pub-not-configured
+    facts: [M1]
+    note: A publisher on a name that is not configured is refused like a reader.
+    paths:
+      live: {}
+    actions:
+      - {do: publish, id: p1, name: zzz}
+      - {do: publish, id: p2, name: live}
+
+  - id: pub-override-default
+    facts: [M1]
+    note: A second publisher replaces the first by default (overridePublisher).
+    paths:
+      '~^live/(.+)$': {}
+    actions:
+      - {do: publish, id: p1, name: live/x}
+      - {do: publish, id: p2, name: live/x}
+      - {do: alive, ids: [p1, p2]}
+      - {do: paths}
+
+  - id: pub-override-no
+    facts: [M1]
+    note: With overridePublisher false the second publisher is refused and the first stays.
+    paths:
+      '~^live/(.+)$': {overridePublisher: false}
+    actions:
+      - {do: publish, id: p1, name: live/x}
+      - {do: publish, id: p2, name: live/x}
+      - {do: alive, ids: [p1, p2]}
+
+  - id: pub-slash-forms
+    facts: [M1]
+    note: Publishing names with a trailing or double slash.
+    paths:
+      all_others: {}
+    actions:
+      - {do: publish, id: p1, name: "live/x/"}
+      - {do: publish, id: p2, name: "live//x"}
+      - {do: publish, id: p3, name: "live/ok"}
+
+  - id: pub-then-read
+    facts: [M1, M5]
+    note: A reader of a pattern path served by a publisher gets the publisher's picture.
+    paths:
+      '~^live/(.+)$': {}
+    actions:
+      - {do: publish, id: p1, name: live/x}
+      - {do: read, name: live/x, play: false}

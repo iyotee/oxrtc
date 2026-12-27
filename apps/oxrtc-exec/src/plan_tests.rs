@@ -13,6 +13,7 @@ fn full() -> Plan {
         read: vec!["/usr".into(), "/etc/hosts".into()],
         write: vec!["/dev/null".into()],
         connect: vec!["/run/nscd".into()],
+        devices: vec!["/dev/video0".into(), "/dev/snd".into()],
         program: Some("/usr/bin/ffmpeg".into()),
         args: os(&["-i", "rtsp://user:pass@cam/live", "--", "--read", "-f", "rtsp"]),
     }
@@ -40,6 +41,10 @@ fn the_command_line_reads_as_written() {
         "/dev/null",
         "--connect",
         "/run/nscd",
+        "--device",
+        "/dev/video0",
+        "--device",
+        "/dev/snd",
         "--",
         "/usr/bin/ffmpeg",
         "-i",
@@ -134,6 +139,7 @@ proptest! {
             read: read.into_iter().map(PathBuf::from).collect(),
             write: write.into_iter().map(PathBuf::from).collect(),
             connect: Vec::new(),
+            devices: Vec::new(),
             program: program.map(PathBuf::from),
             args: if has_program { args.into_iter().map(OsString::from).collect() } else { Vec::new() },
         };

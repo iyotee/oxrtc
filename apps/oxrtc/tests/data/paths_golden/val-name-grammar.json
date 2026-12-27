@@ -1,0 +1,15 @@
+{
+  "id": "val-name-grammar",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M2"
+  ],
+  "note": "A configured name must itself be a valid path name; the refusals are recorded one file each.",
+  "file": "paths:\n  \"a b\": {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid path name 'a b': can contain only alphanumeric characters, underscore, dot, minus, slash"
+  }
+}

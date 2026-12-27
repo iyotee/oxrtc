@@ -1,0 +1,21 @@
+id: RM01
+title: One RTMP publisher, one WebRTC viewer - H.264 1080p25, no sound
+measures: [first-frame, latency, cpu, rss, delivery]
+status: ready
+notes: >
+  A camera that PUSHES: one FFmpeg (`-re -c copy -f flv`, the camera's own file with its frame code and flash) publishes
+  to the contender's RTMP listener (go2rtc `rtmp.listen`, MediaMTX `rtmp`, oxrtc `rtmp.listen`), and a headless Edge
+  views the stream by WebRTC as in L01. The viewer connects once the publication shows at the server's RTSP output (the harness waits for it), so
+  the time until the first picture exists is the harness's `ingest_first_frame_ms` (publisher start -> first keyframe at the output, the
+  FFmpeg start included for every contender) and the viewer's own first frame. Latency is read by the frame code against
+  the emitter's clock off the camera server, which the same FFmpeg feeds (as L01). CPU and RSS are the server tree's;
+  work per delivered frame comes from the same run. No sound: the one variant on which every contender carries the
+  same thing. RM01A adds AAC, RM01P A-law.
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: none}
+ingest:
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: none}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

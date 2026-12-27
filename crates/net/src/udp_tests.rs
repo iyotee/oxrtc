@@ -211,10 +211,19 @@ async fn a_buffer_over_the_limit_is_refused() {
 
 #[test]
 fn a_smaller_grant_than_the_ask_is_short() {
-    assert!(rcvbuf_is_short(4096, 212_992));
-    assert!(!rcvbuf_is_short(4096, 4096 * 1024));
-    assert!(!rcvbuf_is_short(4096, 8192 * 1024));
-    assert!(!rcvbuf_is_short(0, 1));
+    // Where the size is reported as it is held (Windows, macOS).
+    assert!(is_short(4096, 212_992, false));
+    assert!(!is_short(4096, 4096 * 1024, false));
+    assert!(!is_short(4096, 8192 * 1024, false));
+    assert!(!is_short(0, 1, false));
+    // On Linux the size reported is twice what is held: an ask of 4 MiB under
+    // an rmem_max of 2 MiB comes back as 4 MiB and holds 2 (it was not seen
+    // as short while the figure was taken as it came).
+    assert!(is_short(4096, 4096 * 1024, true));
+    assert!(is_short(4096, 212_992, true));
+    assert!(!is_short(4096, 8192 * 1024, true));
+    assert_eq!((held(8192, true), held(8192, false)), (4096, 8192));
+    assert_eq!(rcvbuf_is_short(4096, 4096 * 1024), cfg!(target_os = "linux"));
 }
 
 /// Sends `count` datagrams of 1400 bytes (20 Mbit/s for a second is about

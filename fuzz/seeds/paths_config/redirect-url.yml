@@ -1,0 +1,4 @@
+paths:
+  a:
+    source: redirect
+    sourceRedirect: rtsp://h/b

@@ -1,0 +1,7 @@
+api:
+  listen: :1984
+paths:
+  all_others:
+  cam1:
+    source: rtsp://h/x
+    record: yes

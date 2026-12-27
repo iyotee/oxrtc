@@ -120,9 +120,20 @@ impl Gaps {
         // holds the picture back while the sound it interleaves with is
         // missing). The gap is opened again for what comes next - the frames
         // written in it stay where they are - so that the late track is
-        // written at its own times, not piled onto its last frame.
+        // written at its own times, not piled onto its last frame. "Well
+        // inside" is not a distance from the end (FFmpeg held the pictures
+        // 1.0 s behind the sound's return in two runs of ten, against a bound
+        // of 1 s: the pictures at 1.00 s were not inside, and 50 of them were
+        // written on one instant): a frame that goes on from its own track's
+        // last one, a few steps after it, and comes before the frame that
+        // closed the gap, shows the source was not silent there.
+        let continues = self
+            .tracks
+            .get(track)
+            .is_some_and(|t| t.steps.last().is_some_and(|last| at.saturating_sub(last) <= t.steps.step() * GAP_STEPS));
         if let Some((end, before)) = self.hole
-            && at + over < end
+            && at < end
+            && (continues || at + over < end)
         {
             self.shift = before;
             self.hole = None;
@@ -264,6 +275,62 @@ mod tests {
         assert_eq!(gaps.place(0, ms(69 * 40 + 5000)), ms(69 * 40 + 40));
         // The sound a little behind the picture that closed it keeps it closed.
         assert_eq!(gaps.place(1, ms(69 * 40 + 4990)), ms(2790));
+        assert_eq!(gaps.shift(), ms(4960));
+    }
+
+    /// The pictures held back on the wire by about the bound itself (FFmpeg
+    /// held them 0.96 to 1.01 s behind the sound's return in the real path,
+    /// apps/oxrtc/tests/hls.rs, and the CI of 2026-12-08 wrote 50 of them on
+    /// one instant on two runners): the sound's frame closes what looks like
+    /// a stall, and the first picture after it is just over the bound from it.
+    /// Whatever the lag, no picture is written before the one that precedes
+    /// it, and the pictures keep their own times.
+    #[test]
+    fn pictures_held_back_by_about_the_bound_keep_their_times() {
+        for lag in (0..=4000u64).step_by(10) {
+            for jitter in [0, 3, 7] {
+                // (arrival, track, source time): the sound 1 ms after the
+                // picture clock, none from 4 to 6 s.
+                let mut events: Vec<(u64, usize, u64)> =
+                    (0..300u64).map(|n| (n * 40 + lag + jitter, 0, n * 40)).collect();
+                events.extend(
+                    (0..)
+                        .map(|n| n * 64)
+                        .take_while(|at| *at < 12_000)
+                        .filter(|at| !(4000..6000).contains(at))
+                        .map(|at| (at, 1, at + 1)),
+                );
+                events.sort_by_key(|e| (e.0, e.1));
+                let mut gaps = Gaps::new(Some(Duration::from_secs(1)));
+                let mut pictures = Vec::new();
+                for (_, track, at) in events {
+                    let placed = gaps.place(track, ms(at));
+                    if track == 0 {
+                        pictures.push((at, placed));
+                    }
+                }
+                for w in pictures.windows(2) {
+                    assert_eq!(w[1].1 - w[0].1, ms(40), "lag {lag} ms, jitter {jitter}: {w:?}");
+                }
+                assert_eq!(gaps.shift(), Duration::ZERO, "lag {lag} ms, jitter {jitter}");
+            }
+        }
+    }
+
+    /// A frame that comes after a real stall, a few ms before the frame that
+    /// closed it, is that track's first since the stall and no proof that the
+    /// source went on: the gap stays closed (the continuing frame is the test).
+    #[test]
+    fn a_first_frame_after_a_stall_just_before_the_closing_one_leaves_it_closed() {
+        let mut gaps = Gaps::new(Some(Duration::from_secs(1)));
+        for n in 0..10u64 {
+            gaps.place(0, ms(n * 40));
+            gaps.place(1, ms(n * 40 + 5));
+        }
+        assert_eq!(gaps.place(1, ms(365 + 5000)), ms(405), "the sound after 5 s: closed");
+        assert_eq!(gaps.place(0, ms(5350)), ms(390), "the picture 15 ms before it: its first since the stall");
+        assert_eq!(gaps.shift(), ms(4960), "the gap stays closed");
+        assert_eq!(gaps.place(0, ms(5390)), ms(430), "and the next pictures follow");
         assert_eq!(gaps.shift(), ms(4960));
     }
 }

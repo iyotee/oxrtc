@@ -84,7 +84,7 @@ async fn refused_when_a_wanted_media_is_missing() {
     assert!(eventually(Duration::from_secs(2), || preload_consumers(&api, "pair") == 0).await);
 
     for (uri, status) in [
-        ("/api/preload?src=cam&audio=vp9", StatusCode::BAD_REQUEST),
+        ("/api/preload?src=cam&audio=vp7", StatusCode::BAD_REQUEST),
         ("/api/preload?src=cam&audio=h264", StatusCode::BAD_REQUEST),
         ("/api/preload", StatusCode::BAD_REQUEST),
     ] {

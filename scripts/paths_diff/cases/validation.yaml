@@ -1,0 +1,191 @@
+# Files MediaMTX refuses and accepts (M2, M3, M4, M11), and the words of each refusal. No gateway runs for these.
+cases:
+  - id: val-regex-static-source-needs-on-demand
+    facts: [M2]
+    note: A pattern with a static source and no sourceOnDemand is refused.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1"}
+
+  - id: val-regex-always-available
+    facts: [M2]
+    note: alwaysAvailable on a pattern is refused.
+    paths:
+      '~^cam(\d+)$': {alwaysAvailable: true}
+
+  - id: val-regex-run-on-init
+    facts: [M2]
+    note: runOnInit on a pattern is refused.
+    paths:
+      '~^cam(\d+)$': {runOnInit: echo}
+
+  - id: val-all-others-run-on-init
+    facts: [M2]
+    note: runOnInit on all_others is refused with the same rule.
+    paths:
+      all_others: {runOnInit: echo}
+
+  - id: val-bad-regex
+    facts: [M2]
+    note: A pattern that does not compile is refused with the pattern in the message.
+    paths:
+      '~^cam((\d+$': {}
+
+  - id: val-bool-words
+    facts: [M3]
+    note: "yes, no, on, off, true and false in any case are booleans."
+    config_raw: |
+      paths:
+        a: {source: "rtsp://127.0.0.2:9/a", sourceOnDemand: YES}
+        b: {source: "rtsp://127.0.0.2:9/b", sourceOnDemand: Off}
+        c: {source: "rtsp://127.0.0.2:9/c", sourceOnDemand: True}
+
+  - id: val-bool-y-refused
+    facts: [M3]
+    note: "`y` is not a boolean."
+    config_raw: |
+      paths:
+        a: {sourceOnDemand: y}
+
+  - id: val-bool-one-refused
+    facts: [M3]
+    note: "`1` is not a boolean."
+    config_raw: |
+      paths:
+        a: {sourceOnDemand: 1}
+
+  - id: val-bool-quoted-refused
+    facts: [M3]
+    note: A quoted "yes" is a string, not a boolean.
+    config_raw: |
+      paths:
+        a: {sourceOnDemand: "yes"}
+
+  - id: val-bool-maybe-refused
+    facts: [M3]
+    note: Any other word is refused with Go's message.
+    config_raw: |
+      paths:
+        a: {sourceOnDemand: maybe}
+
+  - id: val-duration-day-unit
+    facts: [M3]
+    note: A duration accepts the unit `d` and minutes and hours.
+    config_raw: |
+      paths:
+        a: {sourceOnDemandCloseAfter: 1d}
+        b: {sourceOnDemandCloseAfter: 90m}
+        c: {sourceOnDemandCloseAfter: 10s}
+
+  - id: val-duration-bare-number-refused
+    facts: [M3]
+    note: A bare number is not a duration.
+    config_raw: |
+      paths:
+        a: {sourceOnDemandCloseAfter: 10}
+
+  - id: val-size-units
+    facts: [M3]
+    note: Sizes such as 50M and 3GB are accepted.
+    config_raw: |
+      pathDefaults:
+        recordMaxPartSize: 50M
+      paths:
+        a: {recordMaxPartSize: 3GB}
+
+  - id: val-empty-entry
+    facts: [M3]
+    note: An entry with no value is a path with every default.
+    config_raw: |
+      paths:
+        all_others:
+        cam1:
+
+  - id: val-re2-unicode-class
+    facts: [M4]
+    note: Go's RE2 accepts a Unicode class.
+    paths:
+      '~^\p{Greek}+$': {}
+
+  - id: val-re2-end-of-text-refused
+    facts: [M4]
+    note: "`\\Z` is not RE2."
+    paths:
+      '~^cam\Z': {}
+
+  - id: val-re2-lookahead-refused
+    facts: [M4]
+    note: Look-ahead is not RE2.
+    paths:
+      '~^cam(?=1)': {}
+
+  - id: val-re2-backreference-refused
+    facts: [M4]
+    note: A back-reference is not RE2.
+    paths:
+      '~^(a)\1$': {}
+
+  - id: val-re2-repeat-1000-accepted
+    facts: [M4]
+    note: A repeat count of 1000, Go's limit, is accepted.
+    paths:
+      '~^x{1000}$': {}
+
+  - id: val-re2-repeat-1001-refused
+    facts: [M4]
+    note: A repeat count above 1000 is refused.
+    paths:
+      '~^y{1001}$': {}
+
+  - id: val-re2-repeat-reversed
+    facts: [M4]
+    note: A reversed repeat range is refused.
+    paths:
+      '~^a{2,1}$': {}
+
+  - id: val-re2-named-group
+    facts: [M4]
+    note: "`(?P<n>..)` is accepted."
+    paths:
+      '~^(?P<n>cam)$': {}
+
+  - id: val-unknown-key
+    facts: [M2]
+    note: An unknown key under a path is refused naming it.
+    config_raw: |
+      paths:
+        a: {maxReader: 1}
+
+  - id: val-unknown-key-defaults
+    facts: [M2]
+    note: An unknown key under pathDefaults is refused too.
+    config_raw: |
+      pathDefaults:
+        bogus: 1
+
+  - id: val-name-grammar
+    facts: [M1, M2]
+    note: A configured name must itself be a valid path name; the refusals are recorded one file each.
+    config_raw: |
+      paths:
+        "a b": {}
+
+  - id: val-name-leading-slash
+    facts: [M1, M2]
+    note: A configured name with a leading slash.
+    config_raw: |
+      paths:
+        "/cam1": {}
+
+  - id: val-name-trailing-slash
+    facts: [M1, M2]
+    note: A configured name with a trailing slash.
+    config_raw: |
+      paths:
+        "cam1/": {}
+
+  - id: val-name-uppercase-nested
+    facts: [M1, M2]
+    note: Upper case and nested names are fine.
+    config_raw: |
+      paths:
+        "Live/Cam_1.a-b": {}

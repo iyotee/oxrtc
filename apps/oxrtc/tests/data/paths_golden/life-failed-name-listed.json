@@ -1,0 +1,50 @@
+{
+  "id": "life-failed-name-listed",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M6"
+  ],
+  "note": "A name whose source never worked is listed too, after its reader gave up.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/nothere/$G1\n    sourceOnDemand: true\n    sourceOnDemandStartTimeout: 2s\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam9": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /nothere/9"
+      ],
+      "log": [
+        "[path cam9] [RTSP source] bad status code: 404 (Not Found)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'cam9' has timed out"
+      ]
+    }
+  },
+  "actions": [
+    {
+      "do": "wait",
+      "seconds": 4
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "cam9",
+          "conf_name": "~^cam(\\d+)$",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

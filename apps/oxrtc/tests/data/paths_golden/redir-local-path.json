@@ -1,0 +1,38 @@
+{
+  "id": "redir-local-path",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M13"
+  ],
+  "note": "source: redirect with a path answers a DESCRIBE with 302 (the plan said 301) and an absolute Location.",
+  "file": "paths:\n  old:\n    source: redirect\n    sourceRedirect: /cam1\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "old": {
+      "outcome": {
+        "class": "redirect",
+        "describe": {
+          "status": 302,
+          "location": "rtsp://127.0.0.1:*/cam1"
+        }
+      },
+      "conf_name": "old"
+    },
+    "cam1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "cam1",
+      "captures": [
+        "DESCRIBE /cam1",
+        "SETUP /cam1/trackID=0"
+      ]
+    }
+  }
+}

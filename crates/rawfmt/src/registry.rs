@@ -42,7 +42,13 @@ impl Registry {
     /// RAWF7 are registered here as they land. FLV and the rest are left to
     /// the crates that read them (`register`, from the binary).
     pub fn builtin() -> Self {
-        Self::empty()
+        let mut registry = Self::empty();
+        registry.register(Format::H264.family(), crate::bitstream::factory());
+        registry.register(Format::H265.family(), crate::bitstream::factory());
+        registry.register(Format::Adts.family(), crate::adts::factory());
+        registry.register(Format::Wav.family(), crate::wav_source::factory());
+        registry.register("pcm", crate::pcm::factory());
+        registry
     }
 
     /// Registers the reader of a format family (`Format::family`), replacing

@@ -1,0 +1,1 @@
+rtsp://camera.example/live#transport=wss://tun:nel@gateway.example/rtspoverwebsocket?k=1#insecure

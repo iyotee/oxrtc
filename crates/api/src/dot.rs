@@ -84,7 +84,8 @@ pub(crate) fn graph(streams: &[StreamSnapshot]) -> String {
             let _ = writeln!(out, "{host} -> {producer} [label={}];", quoted(&human_bytes(source.bytes)));
             for (index, track) in source.tracks.iter().enumerate() {
                 let node = id();
-                let mut title = format!("codec_name={}\nclock_rate={}", track.codec.as_str(), track.clock_rate);
+                let mut title =
+                    format!("codec_name={}\nclock_rate={}", crate::ffname::ffmpeg_name(track), track.clock_rate);
                 if track.kind == MediaKind::Audio && track.channels != 0 {
                     let _ = write!(title, "\nchannels={}", track.channels);
                 }
@@ -93,7 +94,7 @@ pub(crate) fn graph(streams: &[StreamSnapshot]) -> String {
                 let _ = writeln!(
                     out,
                     "{node} [group=node, label={}, title={}];",
-                    quoted(track.codec.as_str()),
+                    quoted(&crate::ffname::ffmpeg_name(track)),
                     quoted(&title)
                 );
             }

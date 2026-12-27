@@ -1,0 +1,38 @@
+{
+ "status": 200,
+ "response": {
+  "name": "av1",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:45.6864064+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:45.6864064+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:45.6864064+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "f2dd8036-df54-4022-9507-ba9d8340c7c0"
+  },
+  "tracks": [
+   "AV1"
+  ],
+  "tracks2": [
+   {
+    "codec": "AV1",
+    "codecProps": {
+     "width": 0,
+     "height": 0,
+     "profile": 0,
+     "level": 0,
+     "tier": 0
+    }
+   }
+  ],
+  "readers": [],
+  "inboundBytes": 3945,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 3945,
+  "bytesSent": 0
+ }
+}

@@ -262,3 +262,21 @@ fn the_end_of_the_input_only_settles_what_was_waiting() {
         }
     }
 }
+
+/// Found by a review probe that strung the sniffer's own tokens at random: the
+/// verdict was given and taken back when four bytes at offset 4 spelled an MP4
+/// box type (a JPEG told at its fourth byte became "none" at its eighth; a WAVE
+/// whose size field spells "free" was "none" until its twelfth byte said WAVE).
+#[test]
+fn bytes_that_spell_a_box_type_never_take_back_a_verdict() {
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xc0];
+    jpeg.extend_from_slice(b"ftyp");
+    jpeg.extend_from_slice(&[0x47, 0x40, 0x00, 0x10, 0x7b, 0x22]);
+    assert_eq!(settled(&jpeg), is(Format::Mjpeg));
+    for tag in ["ftyp", "moov", "mdat", "free", "wide", "skip"] {
+        let mut wav = b"RIFF".to_vec();
+        wav.extend_from_slice(tag.as_bytes());
+        wav.extend_from_slice(&samples::wav()[8..]);
+        assert_eq!(settled(&wav), is(Format::Wav), "{tag}");
+    }
+}

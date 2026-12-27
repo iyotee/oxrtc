@@ -1,0 +1,10 @@
+id: ZREC_SMOKE
+title: F19B1 smoke only - not a published scenario (REC1-5 land in F19B2)
+measures: [record]
+status: ready
+smoke_only: true
+duration_s: 15
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "10", gop: 10}
+record: {segment_s: 5, part_ms: 200}

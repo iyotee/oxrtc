@@ -10,6 +10,13 @@ use jiff::Zoned;
 /// `strftime` for hours, minutes, seconds and milliseconds (cut, not rounded).
 const FORMAT: &str = "%H:%M:%S%.3f";
 
+/// The instant now and the local zone's offset: what a log line's time is
+/// made from (`oxrtc_logsink::time`).
+pub fn instant() -> oxrtc_logsink::time::Stamp {
+    let now = Zoned::now();
+    oxrtc_logsink::time::Stamp { unix_nanos: now.timestamp().as_nanosecond(), offset_seconds: now.offset().seconds() }
+}
+
 /// The local time now, as `HH:MM:SS.mmm`. Where the system names no time zone
 /// (a bare container), it is UTC.
 pub fn now() -> String {

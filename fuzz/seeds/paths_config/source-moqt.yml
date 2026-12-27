@@ -1,0 +1,3 @@
+paths:
+  a:
+    source: moqt://h:4443/x

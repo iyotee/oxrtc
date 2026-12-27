@@ -1,0 +1,50 @@
+{
+ "status": 200,
+ "response": {
+  "name": "h264_aac",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:45.8879661+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:45.8879661+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:45.8879661+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "9b5896be-64e7-4ff0-8233-465b09bca827"
+  },
+  "tracks": [
+   "H264",
+   "MPEG-4 Audio"
+  ],
+  "tracks2": [
+   {
+    "codec": "H264",
+    "codecProps": {
+     "width": 640,
+     "height": 360,
+     "profile": "Baseline",
+     "level": "3"
+    }
+   },
+   {
+    "codec": "MPEG-4 Audio",
+    "codecProps": {
+     "sampleRate": 44100,
+     "channelCount": 2
+    }
+   }
+  ],
+  "readers": [
+   {
+    "type": "rtspSession",
+    "id": "2938634c-e60c-4fce-bde7-8a66a25ef139"
+   }
+  ],
+  "inboundBytes": 430099,
+  "outboundBytes": 363185,
+  "inboundFramesInError": 0,
+  "bytesReceived": 430099,
+  "bytesSent": 363185
+ }
+}

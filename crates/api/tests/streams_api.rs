@@ -105,7 +105,7 @@ async fn a_probe_opens_the_stream_lists_itself_and_lets_go() {
     assert!(eventually(Duration::from_secs(2), || stream.snapshot().consumers.is_empty()).await);
     // Unknown stream, and a query that is not one.
     assert_eq!(api.call(Method::GET, "/api/streams?src=nope&video=all").await.status, StatusCode::NOT_FOUND);
-    assert_eq!(api.call(Method::GET, "/api/streams?src=cam&video=vp9").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(api.call(Method::GET, "/api/streams?src=cam&video=vp7").await.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -162,9 +162,10 @@ async fn post_answers_what_go2rtc_answers() {
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:a").await.status, StatusCode::OK);
     for (uri, status) in [
         ("/api/streams?src=cam", StatusCode::BAD_REQUEST),
-        ("/api/streams?dst=cam", StatusCode::BAD_REQUEST),
+        // go2rtc 1.9.15, measured: no `src` is an empty one, which stops a playback (`200`).
+        ("/api/streams?dst=cam", StatusCode::OK),
         ("/api/streams?src=rtsp://x/y&dst=nope", StatusCode::NOT_FOUND),
-        // A sound played to the camera (F12); a push no driver takes
+        // A sound played to the camera (F12C2: `501` with no audio player in this API); a push no driver takes
         // (`publish.rs` has the ones that start).
         ("/api/streams?src=ffmpeg:song.mp3&dst=cam", StatusCode::NOT_IMPLEMENTED),
         ("/api/streams?src=cam&dst=rtmp://example/live", StatusCode::BAD_REQUEST),
@@ -183,7 +184,7 @@ async fn stream_changes_are_refused_when_the_file_says_so() {
     for (method, uri) in [
         (Method::PUT, "/api/streams?name=x&src=fake:a"),
         (Method::PATCH, "/api/streams?name=x&src=fake:a"),
-        (Method::POST, "/api/streams?src=fake:a&dst=cam"),
+        (Method::POST, "/api/streams?src=cam&dst=rtmp://127.0.0.1:1/live/x"),
         (Method::DELETE, "/api/streams?src=cam"),
     ] {
         let reply = api.call(method.clone(), uri).await;

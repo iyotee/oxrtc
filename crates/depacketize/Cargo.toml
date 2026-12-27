@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 oxrtc-core.workspace = true
+oxrtc-codec.workspace = true
 bytes.workspace = true
 # Pinned exactly: the depacketizer entry points used (codec::Depacketizer,
 # testutil::DepacketizeBuf, rtp::PacketMeta) are public but doc(hidden).
@@ -16,6 +17,7 @@ retina = "=0.4.22"
 
 [dev-dependencies]
 proptest.workspace = true
+serde_json = "1"
 
 [lints]
 workspace = true

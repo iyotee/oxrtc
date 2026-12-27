@@ -1,0 +1,21 @@
+id: PW2
+title: Publishing by WHIP - ten browser cameras, ten WebRTC viewers, ten RTSP readers
+measures: [cpu, rss, delivery]
+status: ready
+notes: >
+  B04's method with the cameras publishing: one Edge holds ten publishers (one camera, one microphone, ten
+  RTCPeerConnections, each posting its own offer to `camera_1` ... `camera_10`), one WHEP viewer an Edge picture
+  each (the first decodes the frame code), one RTSP reader a camera (the recorder's way in). Server tree CPU and RSS,
+  the pictures delivered, the viewers' frames dropped and freezes, as B04. Ten publishers at 2500 kbit/s are one
+  Edge's work: the machine's CPU beside the server's is a row, as in B04, and tells whether the publisher side
+  saturated before the server did.
+duration_s: 120
+cameras:
+  count: 10
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2500k, audio: opus}
+ingest:
+  - {protocol: whip, client: edge, codec: h264, bitrate_kbps: 2500, cameras: all, audio: opus}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}
+rtsp:
+  - {cameras: all, per_camera: 1}

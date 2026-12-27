@@ -67,7 +67,7 @@ async fn a_source_s_detail_is_polled_into_its_snapshot() {
         protocol: Some("rtsp+tcp".into()),
         transport: Some("tcp".into()),
         lost: 2,
-        jitter_ms: 3,
+        jitter_us: 3_000,
         ..SourceDetail::default()
     })));
     let hub = hub(&said);
@@ -80,7 +80,7 @@ async fn a_source_s_detail_is_polled_into_its_snapshot() {
     assert_eq!(detail.protocol.as_deref(), Some("rtsp+tcp"));
     assert_eq!(detail.transport.as_deref(), Some("tcp"));
     assert!(detail.packets >= 40, "{detail:?}");
-    assert_eq!((detail.lost, detail.jitter_ms), (2, 3));
+    assert_eq!((detail.lost, detail.jitter_us), (2, 3_000));
     // The driver stops reporting: the snapshot follows at once.
     *said.lock().unwrap() = None;
     assert_eq!(stream.snapshot().sources[0].detail, None);

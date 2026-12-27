@@ -9,6 +9,7 @@ machine; a sweep by name would cut them.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import platform
 import random
@@ -27,8 +28,13 @@ RESULTS = BENCH / "results"
 
 DEFAULT_BINARIES = {
     "ffmpeg": ("OXRTC_FFMPEG", "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe"),
+    # A build with the `whip` muxer (WHIPQ2); this machine's FFmpeg has none. Named by the environment only:
+    # never searched for on PATH, never a default path.
+    "ffmpeg_whip": ("OXRTC_FFMPEG_WHIP", "ffmpeg-whip-is-not-installed"),
     "ffprobe": ("OXRTC_FFPROBE", "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe"),
     "go2rtc": ("OXRTC_GO2RTC", str(REPO.parent / "bench-bin" / "go2rtc-1.9.15" / ("go2rtc.exe" if os.name == "nt" else "go2rtc"))),
+    # The stand-in Home Assistant (cargo build --release --examples -p oxrtc-hass --features fake): hass_run.py's Home Assistant.
+    "fake_ha": ("OXRTC_FAKE_HA", str(REPO / "target" / "release" / "examples" / ("fake_ha.exe" if os.name == "nt" else "fake_ha"))),
     "oxrtc": ("OXRTC_BIN", str(REPO / "target" / "release" / ("oxrtc.exe" if os.name == "nt" else "oxrtc"))),
     "mediamtx": ("OXRTC_MEDIAMTX", "mediamtx.exe" if os.name == "nt" else "mediamtx"),
     "rust2rtc_gpl": ("OXRTC_RUST2RTC_GPL", "rust2rtc.exe" if os.name == "nt" else "rust2rtc"),
@@ -69,8 +75,8 @@ def free_port() -> int:
     raise RuntimeError("no free port found")
 
 
-def free_udp_port() -> int:
-    """A port free for both TCP and UDP (WebRTC listeners use both).
+def free_udp_port(host: str = "127.0.0.1") -> int:
+    """A port free for both TCP and UDP (WebRTC listeners use both), on `host`.
 
     Candidates are drawn at random, not from the OS's ephemeral counter: on
     Windows, Hyper-V/WSL reserve whole TCP ranges (WinError 10013), and the
@@ -84,8 +90,8 @@ def free_udp_port() -> int:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp, \
                     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                tcp.bind(("127.0.0.1", port))
-                udp.bind(("127.0.0.1", port))
+                tcp.bind((host, port))
+                udp.bind((host, port))
         except OSError as err:
             last = err
             continue
@@ -192,6 +198,65 @@ def contain(popen: subprocess.Popen) -> _Job | None:
     return _Job.create(popen.pid)
 
 
+#: An address nobody owns (RFC 5737 TEST-NET-1): connecting a UDP socket to it sends nothing and makes the
+#: system name the interface of its default route.
+_ROUTE_PROBE = ("192.0.2.1", 9)
+#: The environment variable that names the address to use (a machine with several, or a probe that picks wrong).
+LAN_ADDRESS_ENV = "OXRTC_BENCH_LAN_ADDRESS"
+
+
+def _usable_lan(address: str | None) -> bool:
+    """True for a unicast IPv4 address a peer on another interface can be reached at: not loopback,
+    unspecified, link-local (169.254/16), multicast or the broadcast."""
+    try:
+        ip = ipaddress.IPv4Address(address or "")
+    except ValueError:
+        return False
+    return not (ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast or ip.is_reserved)
+
+
+def _route_address() -> str | None:
+    """The address of the interface the default route leaves by (no packet is sent), or None without a route."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(_ROUTE_PROBE)
+            return sock.getsockname()[0]
+        except OSError:
+            return None
+
+
+def _interface_addresses() -> list[str]:
+    return [a.address for addrs in psutil.net_if_addrs().values() for a in addrs if a.family == socket.AF_INET]
+
+
+def lan_address(route=_route_address, interfaces=_interface_addresses, environ=None) -> str | None:
+    """The PC's address on its LAN, or None when it has none.
+
+    go2rtc 1.9.15's WebRTC client does not connect over 127.0.0.1 (measured 2026-12-01: its producer started,
+    delivered nothing and was retried 30 s later), so every contender of a pulled scenario (`camera_source:
+    whep`) reaches the camera server's WebRTC listener at this address. In order: `OXRTC_BENCH_LAN_ADDRESS`
+    when it is set (taken as it is when usable, None when it is not: a mistyped choice is not silently
+    replaced), the interface of the default route, then the first private address among the interfaces.
+    `route`, `interfaces` and `environ` are the seams of the tests (a fake interface).
+    """
+    chosen = (os.environ if environ is None else environ).get(LAN_ADDRESS_ENV)
+    if chosen:
+        return chosen if _usable_lan(chosen) else None
+    found = route()
+    if _usable_lan(found):
+        return found
+    for address in interfaces():
+        if _usable_lan(address) and ipaddress.IPv4Address(address).is_private:
+            return address
+    return None
+
+
+def lan_label(address: str) -> str:
+    """An address with its last octet stripped (`192.168.1.x`): what a published record says of the network,
+    never the machine's own address."""
+    return ".".join(address.split(".")[:3] + ["x"])
+
+
 @dataclass
 class Child:
     """A process the bench started, stopped only through this handle."""
@@ -203,6 +268,8 @@ class Child:
     popen: subprocess.Popen | None = field(default=None, repr=False)
     #: True when the OS kills the child's whole tree if this process dies (Windows job).
     contained: bool = False
+    #: Keep a pipe on its standard input (a program that serves until its input closes: the stand-in Home Assistant).
+    stdin_pipe: bool = False
 
     def start(self) -> "Child":
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +278,7 @@ class Child:
         try:
             self.popen = subprocess.Popen(  # noqa: S603 - argument vector, no shell
                 self.argv,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if self.stdin_pipe else subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 cwd=self.cwd,
@@ -252,6 +319,11 @@ class Child:
         if self.popen is None or getattr(self, "_stopped", True):
             return
         self._stopped = True
+        if self.stdin_pipe and self.popen.stdin is not None:
+            try:
+                self.popen.stdin.close()  # what a program that serves until its input closes waits for
+            except OSError:
+                pass
         procs: list[psutil.Process] = []
         if self._job is not None:
             self._job.close()

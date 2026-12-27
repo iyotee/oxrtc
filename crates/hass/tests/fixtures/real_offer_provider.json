@@ -1,0 +1,106 @@
+{
+ "auth": {
+  "type": "auth_ok"
+ },
+ "ha_version": "2026.11.3",
+ "steps": [
+  {
+   "name": "offer camera.cam1",
+   "received": [
+    {
+     "dt_ms": 3,
+     "message": {
+      "id": 1,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    },
+    {
+     "dt_ms": 3,
+     "message": {
+      "event": {
+       "session_id": "01M9T9N0VYREQ22AJK0T1SH80K",
+       "type": "session"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 2823,
+     "message": {
+      "event": {
+       "answer": "v=0\r\no=- 2441221400614057583 1797252615 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=msid-semantic:WMS *\r\na=fingerprint:sha-256 39:BC:5F:84:69:9F:BF:52:CB:94:45:60:45:E0:98:CC:C6:85:0E:6C:44:77:79:32:15:31:B1:01:CD:1C:18:DF\r\na=group:BUNDLE 0 1 2\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:0\r\na=ice-ufrag:EiIhjULYKceWhzQk\r\na=ice-pwd:iyCqLWbMgcHisLbjMJbPlgmhxpAGHRtt\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\na=rtcp-fb:102 nack\r\na=rtcp-fb:102 nack pli\r\na=ssrc:3519018768 cname:go2rtc\r\na=ssrc:3519018768 msid:go2rtc go2rtc-video\r\na=ssrc:3519018768 mslabel:go2rtc\r\na=ssrc:3519018768 label:go2rtc-video\r\na=msid:go2rtc go2rtc-video\r\na=sendonly\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 8\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:1\r\na=ice-ufrag:EiIhjULYKceWhzQk\r\na=ice-pwd:iyCqLWbMgcHisLbjMJbPlgmhxpAGHRtt\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:8 PCMA/8000\r\na=ssrc:4259901383 cname:go2rtc\r\na=ssrc:4259901383 msid:go2rtc go2rtc-audio\r\na=ssrc:4259901383 mslabel:go2rtc\r\na=ssrc:4259901383 label:go2rtc-audio\r\na=msid:go2rtc go2rtc-audio\r\na=sendonly\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:2\r\na=sendrecv\r\na=sctp-port:5000\r\na=max-message-size:1073741823\r\na=ice-ufrag:EiIhjULYKceWhzQk\r\na=ice-pwd:iyCqLWbMgcHisLbjMJbPlgmhxpAGHRtt\r\n",
+       "type": "answer"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 2823,
+     "message": {
+      "event": {
+       "candidate": {
+        "candidate": "candidate:375738803 1 tcp 1671430142 127.0.0.1 38845 typ host tcptype passive",
+        "sdpMLineIndex": 0
+       },
+       "type": "candidate"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 2823,
+     "message": {
+      "event": {
+       "candidate": {
+        "candidate": "candidate:2878742611 1 udp 2130706429 127.0.0.1 38845 typ host",
+        "sdpMLineIndex": 0
+       },
+       "type": "candidate"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 2864,
+     "message": {
+      "event": {
+       "candidate": {
+        "candidate": "candidate:1546788644 1 udp 1694498815 198.51.100.1 34887 typ srflx raddr 198.51.100.2 rport 53349 ufrag EiIhjULYKceWhzQk generation 0",
+        "sdpMLineIndex": 0
+       },
+       "type": "candidate"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 2868,
+     "message": {
+      "event": {
+       "candidate": {
+        "candidate": "candidate:1546788644 1 udp 1694498815 198.51.100.1 34818 typ srflx raddr 198.51.100.2 rport 53348 ufrag EiIhjULYKceWhzQk generation 0",
+        "sdpMLineIndex": 0
+       },
+       "type": "candidate"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.cam1",
+    "id": 1,
+    "offer": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0 1 2\na=msid-semantic: WMS\nm=video 9 UDP/TLS/RTP/SAVPF 102\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=ice-options:trickle\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:0\na=recvonly\na=rtcp-mux\na=rtpmap:102 H264/90000\na=rtcp-fb:102 nack\na=rtcp-fb:102 nack pli\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\nm=audio 9 UDP/TLS/RTP/SAVPF 111 8\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:1\na=recvonly\na=rtcp-mux\na=rtpmap:111 opus/48000/2\na=fmtp:111 minptime=10;useinbandfec=1\na=rtpmap:8 PCMA/8000\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:2\na=sctp-port:5000\na=max-message-size:262144\n",
+    "type": "camera/webrtc/offer"
+   }
+  }
+ ]
+}

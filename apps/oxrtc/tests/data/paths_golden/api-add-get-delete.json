@@ -1,0 +1,53 @@
+{
+  "id": "api-add-get-delete",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "add, get, replace and delete one path; a second delete is 404.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "name": "new1",
+      "source": "rtsp://127.0.0.1:*/x",
+      "sourceOnDemand": true,
+      "maxReaders": 0
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "name": "new1",
+      "source": "publisher",
+      "sourceOnDemand": false,
+      "maxReaders": 2
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    },
+    {
+      "do": "api",
+      "http": 404,
+      "status": "error",
+      "error": "path not found"
+    }
+  ]
+}

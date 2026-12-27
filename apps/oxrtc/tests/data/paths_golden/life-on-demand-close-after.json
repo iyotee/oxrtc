@@ -1,0 +1,51 @@
+{
+  "id": "life-on-demand-close-after",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M5",
+    "M6"
+  ],
+  "note": "sourceOnDemandCloseAfter closes the source, not the path.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n    sourceOnDemandCloseAfter: 2s\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "release",
+      "id": "r1"
+    },
+    {
+      "do": "wait",
+      "seconds": 5
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "cam1",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

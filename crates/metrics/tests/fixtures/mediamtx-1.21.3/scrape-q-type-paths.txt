@@ -1,0 +1,14 @@
+# Paths
+paths{name="cam",state="ready"} 1
+paths_readers{name="cam",readerType="hlsSession",state="ready"} 1
+paths_readers{name="cam",readerType="rtmpConn",state="ready"} 1
+paths_readers{name="cam",readerType="rtspSession",state="ready"} 1
+paths_readers{name="cam",readerType="srtConn",state="ready"} 1
+paths_inbound_bytes{name="cam",state="ready"} 1193417
+paths_outbound_bytes{name="cam",state="ready"} 3943982
+paths_inbound_frames_in_error{name="cam",state="ready"} 0
+
+# Paths (deprecated)
+paths_bytes_received{name="cam",state="ready"} 1193417
+paths_bytes_sent{name="cam",state="ready"} 3943982
+

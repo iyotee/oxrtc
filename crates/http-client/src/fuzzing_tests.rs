@@ -100,3 +100,93 @@ proptest! {
         prop_assert_eq!(multipart_bytes(&data), Ok(()));
     }
 }
+
+/// What an origin might say, close enough to a real answer to get past the
+/// head: a status, headers (lengths, ranges, cookies), a body that is cut,
+/// extended or chunked wrongly.
+fn answer() -> impl Strategy<Value = Vec<u8>> {
+    let head = (
+        prop::sample::select(vec![
+            "200 OK",
+            "206 Partial Content",
+            "304 Not Modified",
+            "404 X",
+            "416 X",
+            "302 Found",
+            "500 X",
+        ]),
+        prop::sample::select(vec![
+            "Content-Length: 5",
+            "Content-Length: 9999999999",
+            "Content-Length: 5\r\nContent-Length: 6",
+            "Transfer-Encoding: chunked",
+            "Content-Range: bytes 2-5/10",
+            "Content-Range: bytes */10\r\nContent-Length: 0",
+            "Content-Range: bytes 9-2/10",
+            "Set-Cookie: a=1; Path=/; Max-Age=5",
+            "Set-Cookie: s=1; Secure; Domain=example",
+            "Location: /elsewhere\r\nContent-Length: 0",
+            "",
+        ]),
+        prop::collection::vec(any::<u8>(), 0..64),
+        prop::sample::select(vec!["", "3\r\nabc\r\n0\r\n\r\n", "FFFFFFFFFFFFFFFFF\r\nx", "zz\r\n", "5\r\n12345\r\n"]),
+    );
+    head.prop_map(|(status, header, body, chunked)| {
+        let mut out = format!("HTTP/1.1 {status}\r\n{header}\r\n\r\n").into_bytes();
+        out.extend_from_slice(chunked.as_bytes());
+        out.extend_from_slice(&body);
+        out
+    })
+}
+
+#[test]
+fn the_hls_harness_reads_a_valid_answer() {
+    let mut data = vec![3, 1, 0];
+    data.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n12345");
+    hls_http_head_bytes(&data).unwrap();
+    let mut chunked = vec![0, 2, 1];
+    chunked.extend_from_slice(
+        b"HTTP/1.1 206 X\r\nTransfer-Encoding: chunked\r\nContent-Range: bytes 2-5/10\r\n\r\n4\r\n2345\r\n0\r\n\r\n",
+    );
+    hls_http_head_bytes(&chunked).unwrap();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases() / 10))]
+
+    #[test]
+    fn any_bytes_keep_the_hls_readers_bounds(data in prop::collection::vec(any::<u8>(), 0..400)) {
+        prop_assert_eq!(hls_http_head_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn answers_close_to_real_ones_keep_the_hls_readers_bounds(
+        head in (any::<u8>(), any::<u8>(), any::<u8>()),
+        wire in answer(),
+    ) {
+        let mut data = vec![head.0, head.1, head.2];
+        data.extend_from_slice(&wire);
+        prop_assert_eq!(hls_http_head_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn text_lines_keep_the_jar_and_the_range_parser_bounds(lines in prop::collection::vec("[ -~]{0,80}", 0..40)) {
+        let mut data = vec![0, 0, 0];
+        data.extend_from_slice(lines.join("\n").as_bytes());
+        prop_assert_eq!(hls_http_head_bytes(&data), Ok(()));
+    }
+}
+
+/// Every seed of `fuzz/seeds/hls_http_head/` passes the harness.
+#[test]
+fn hls_seeds_replay() {
+    let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/hls_http_head");
+    let mut replayed = 0;
+    for entry in std::fs::read_dir(&seeds).unwrap() {
+        let path = entry.unwrap().path();
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(hls_http_head_bytes(&data), Ok(()), "{}", path.display());
+        replayed += 1;
+    }
+    assert!(replayed >= 7, "only {replayed} seeds under {}", seeds.display());
+}

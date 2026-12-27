@@ -8,14 +8,16 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use oxrtc_core::{BoxFuture, CancellationToken, Start};
+use oxrtc_core::{CancellationToken, Start};
 use tokio::time::Instant;
 
 use super::WsLimits;
 use super::media::{Media, Sent};
 use super::message::{self, Dialect, Incoming, Outgoing};
+use super::publish::{self, Answering, Refused, Role};
 use crate::ApiState;
-use crate::backend::{AnswerError, Answered, ResourceError};
+use crate::backend::{Answered, ResourceError};
+use crate::{MicAnswer, TalkState};
 
 /// RFC 6455's close codes this server sends.
 const GOING_AWAY: u16 = 1001;
@@ -32,6 +34,8 @@ pub(crate) struct Context {
     pub(crate) state: ApiState,
     /// The upgrade's `src`.
     pub(crate) src: Option<String>,
+    /// The upgrade's `dst`: the stream whose publisher this socket is (WHIPR2).
+    pub(crate) dst: Option<String>,
     /// The upgrade's `name`: the stream a `src` that is a source sets.
     pub(crate) name: Option<String>,
     pub(crate) remote: Option<SocketAddr>,
@@ -52,11 +56,10 @@ impl Context {
     }
 }
 
-type Answering = BoxFuture<'static, Result<Answered, AnswerError>>;
-
 /// An offer being answered.
 struct InFlight {
     answer: Answering,
+    role: Role,
     dialect: Dialect,
     stream: String,
 }
@@ -72,8 +75,12 @@ enum End {
 struct Socket {
     ws: WebSocket,
     context: Context,
-    /// The session the last answer made, which later candidates go to.
-    session: Option<String>,
+    /// The session the last answer made, which later candidates go to, and
+    /// the backend it belongs to.
+    session: Option<(String, Role)>,
+    /// The microphone line the last answer made, followed so that the page
+    /// is told each change (oxrtc only, F12B2).
+    talk: Option<tokio::sync::watch::Receiver<TalkState>>,
     /// Candidates that came before their session's answer.
     early: Vec<String>,
     /// Sessions asked for so far.
@@ -87,8 +94,17 @@ struct Socket {
 /// Serves one socket until it closes, the server stops, or a bound is passed.
 pub(crate) async fn run(ws: WebSocket, context: Context) {
     let now = Instant::now();
-    let mut socket =
-        Socket { ws, context, session: None, early: Vec::new(), offers: 0, window: now, in_window: 0, heard: now };
+    let mut socket = Socket {
+        ws,
+        context,
+        session: None,
+        talk: None,
+        early: Vec::new(),
+        offers: 0,
+        window: now,
+        in_window: 0,
+        heard: now,
+    };
     let mut in_flight: Option<InFlight> = None;
     // Beside the socket, as the offer in flight: a branch of the loop polls
     // it while others use the socket. Dropped when the socket ends, which
@@ -99,7 +115,7 @@ pub(crate) async fn run(ws: WebSocket, context: Context) {
     if let Some(left) = in_flight {
         // The answer can no longer be delivered: its session is ended as
         // soon as it exists, rather than waiting out its connection timeout.
-        abandon(socket.context.state.clone(), left.answer);
+        abandon(socket.context.state.clone(), left.answer, left.role);
     }
     if let End::Close(code, reason) = end {
         let frame = CloseFrame { code, reason: reason.into() };
@@ -108,20 +124,34 @@ pub(crate) async fn run(ws: WebSocket, context: Context) {
     }
 }
 
-fn abandon(state: ApiState, answer: Answering) {
-    let Some(answerer) = state.answerer.clone() else { return };
+fn abandon(state: ApiState, answer: Answering, role: Role) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     runtime.spawn(async move {
         if let Ok(answered) = answer.await {
             tracing::debug!("api: websocket closed before its answer; its session is ended");
-            let _ = answerer.close(answered.resource).await;
+            if let Some(closing) = publish::close(&state, role, answered.resource) {
+                let _ = closing.await;
+            }
         }
     });
 }
 
-async fn answering(in_flight: &mut Option<InFlight>) -> Result<Answered, AnswerError> {
+async fn answering(in_flight: &mut Option<InFlight>) -> Result<Answered, Refused> {
     match in_flight {
         Some(flight) => flight.answer.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The next state of the microphone line the socket follows: `None` once the
+/// line's session is gone (the sender dropped), never while it is not
+/// followed.
+async fn talking(talk: &mut Option<tokio::sync::watch::Receiver<TalkState>>) -> Option<TalkState> {
+    match talk {
+        Some(state) => match state.changed().await {
+            Ok(()) => Some(state.borrow_and_update().clone()),
+            Err(_) => None,
+        },
         None => std::future::pending().await,
     }
 }
@@ -157,6 +187,16 @@ impl Socket {
                 step = streaming(media) => {
                     if let Err(end) = self.streamed(step, media).await {
                         return end;
+                    }
+                }
+                told = talking(&mut self.talk) => {
+                    match told {
+                        Some(state) => {
+                            if let Err(end) = self.send(Outgoing::Talk(state)).await {
+                                return end;
+                            }
+                        }
+                        None => self.talk = None,
                     }
                 }
                 answered = answering(in_flight) => {
@@ -195,7 +235,7 @@ impl Socket {
             return Err(End::Close(INVALID, "not a message"));
         };
         match incoming {
-            Incoming::Offer { sdp, dialect } => self.offer(sdp, dialect, in_flight).await,
+            Incoming::Offer { sdp, dialect, ice_servers } => self.offer(sdp, dialect, ice_servers, in_flight).await,
             Incoming::BadOffer { dialect, reason } => {
                 self.send(Outgoing::Error { about: dialect.offer_type(), reason: format!("bad offer: {reason}") }).await
             }
@@ -223,7 +263,13 @@ impl Socket {
         Ok(())
     }
 
-    async fn offer(&mut self, sdp: String, dialect: Dialect, in_flight: &mut Option<InFlight>) -> Result<(), End> {
+    async fn offer(
+        &mut self,
+        sdp: String,
+        dialect: Dialect,
+        ice_servers: bool,
+        in_flight: &mut Option<InFlight>,
+    ) -> Result<(), End> {
         let about = dialect.offer_type();
         let refuse = |reason: &str| Outgoing::Error { about, reason: reason.to_owned() };
         if in_flight.is_some() {
@@ -232,14 +278,16 @@ impl Socket {
         if self.offers >= self.context.limits.max_offers {
             return self.send(refuse("too many offers on one socket")).await;
         }
-        let Some(stream) = self.context.stream() else { return self.send(refuse("stream not found")).await };
-        let Some(answerer) = self.context.state.answerer.clone() else {
-            return self.send(refuse("webrtc is not enabled")).await;
+        let Some((role, stream)) = publish::target(&self.context) else {
+            return self.send(refuse("stream not found")).await;
+        };
+        let name = stream.name().to_owned();
+        let answer = match publish::begin(&self.context, role, stream, sdp, ice_servers) {
+            Ok(answer) => answer,
+            Err(reason) => return self.send(refuse(reason)).await,
         };
         self.offers += 1;
-        let name = stream.name().to_owned();
-        let answer = answerer.answer(stream, sdp, self.context.remote, self.context.user_agent.clone());
-        *in_flight = Some(InFlight { answer, dialect, stream: name });
+        *in_flight = Some(InFlight { answer, role, dialect, stream: name });
         Ok(())
     }
 
@@ -339,27 +387,25 @@ impl Socket {
 
     /// The offer's outcome: the answer and the server's candidates, then the
     /// client's candidates that came before it.
-    async fn answered(&mut self, answered: Result<Answered, AnswerError>, flight: InFlight) -> Result<(), End> {
-        let answered = match answered {
+    async fn answered(&mut self, answered: Result<Answered, Refused>, flight: InFlight) -> Result<(), End> {
+        let mut answered = match answered {
             Ok(answered) => answered,
             Err(error) => {
                 self.early.clear();
-                let fail = crate::routes::refused_offer(&self.context.state, &flight.stream, &error);
-                return self
-                    .send(Outgoing::Error { about: flight.dialect.offer_type(), reason: fail.message().to_owned() })
-                    .await;
+                let reason = publish::refusal(&self.context.state, &flight.stream, &error);
+                return self.send(Outgoing::Error { about: flight.dialect.offer_type(), reason }).await;
             }
         };
         let candidates = message::answer_candidates(&answered.sdp);
         let resource = answered.resource.clone();
         if let Err(end) = self.send(Outgoing::Answer { sdp: answered.sdp, dialect: flight.dialect }).await {
-            if let Some(answerer) = self.context.state.answerer.clone() {
-                let _ = answerer.close(resource).await;
+            if let Some(closing) = publish::close(&self.context.state, flight.role, resource) {
+                let _ = closing.await;
             }
             return Err(end);
         }
         tracing::debug!(stream = %flight.stream, "api: webrtc answered over websocket");
-        self.session = Some(resource);
+        self.session = Some((resource, flight.role));
         // The answer carries every candidate; go2rtc sends its own as
         // messages, and a client may read only those.
         for line in candidates {
@@ -367,6 +413,16 @@ impl Socket {
         }
         for line in std::mem::take(&mut self.early) {
             self.trickle(line).await?;
+        }
+        // The microphone line, last: the page is told what became of it and
+        // then each change (a page that sent none hears nothing of it).
+        if let Some(mut mic) = answered.mic.take() {
+            let first = mic.first();
+            self.talk = match mic {
+                MicAnswer::Accepted(state) => Some(state),
+                MicAnswer::Refused(_) => None,
+            };
+            self.send(Outgoing::Talk(first)).await?;
         }
         Ok(())
     }
@@ -389,10 +445,11 @@ impl Socket {
 
     /// Hands a candidate to the session, as a `PATCH` would.
     async fn trickle(&mut self, line: String) -> Result<(), End> {
-        let (Some(session), Some(answerer)) = (self.session.clone(), self.context.state.answerer.clone()) else {
+        let Some((session, role)) = self.session.clone() else { return Ok(()) };
+        let Some(trickling) = publish::trickle(&self.context.state, role, session, format!("a={line}\r\n")) else {
             return Ok(());
         };
-        match answerer.trickle(session, format!("a={line}\r\n")).await {
+        match trickling.await {
             // A session that ended takes nothing more; go2rtc says nothing.
             Ok(()) | Err(ResourceError::NotFound) => Ok(()),
             Err(ResourceError::Bad(reason) | ResourceError::Unsupported(reason)) => {

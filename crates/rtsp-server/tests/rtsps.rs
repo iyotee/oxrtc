@@ -216,12 +216,26 @@ async fn a_header_from_a_peer_that_is_not_trusted_is_not_read() {
 }
 
 #[tokio::test]
-async fn a_trusted_proxy_that_sends_no_header_is_closed() {
+async fn a_trusted_peer_that_sends_no_header_is_served_as_itself() {
+    // MediaMTX 1.21.3 (go-proxyproto's USE policy) takes the header when a trusted peer
+    // writes one and serves the peer as itself when it writes none: a program on the
+    // proxy's own host (openIVR's readers beside an nginx listed as 127.0.0.1) keeps working.
     let server = start(synthetic_hub(), proxied(&["127.0.0.1"])).await;
     let mut socket = TcpStream::connect(server.addr).await.unwrap();
     let answer = ask(&mut socket, OPTIONS).await;
-    assert!(answer.is_none_or(|a| !a.starts_with("RTSP/1.0 200")), "answered without a header");
-    // And one that sends nothing at all is cut at the header's deadline.
+    assert!(answer.is_some_and(|a| a.starts_with("RTSP/1.0 200")), "a trusted peer with no header was refused");
+    // It is counted under its own address, whose only slot is taken.
+    let mut second = TcpStream::connect(server.addr).await.unwrap();
+    assert!(ask(&mut second, OPTIONS).await.is_none(), "a second connection of the same address was served");
+}
+
+#[tokio::test]
+async fn a_trusted_peer_that_sends_a_bad_header_or_nothing_is_closed() {
+    let server = start(synthetic_hub(), proxied(&["127.0.0.1"])).await;
+    let (mut bad, answer) = through_proxy(server.addr, b"PROXY NOPE 1 2 3 4\r\n").await;
+    assert!(answer.is_none_or(|a| !a.starts_with("RTSP/1.0 200")), "a bad header was answered as RTSP");
+    assert!(bad.closed_after_the_answer().await);
+    // One that sends nothing at all is cut at the header's deadline.
     let mut silent = TcpStream::connect(server.addr).await.unwrap();
     let started = tokio::time::Instant::now();
     let read = tokio::time::timeout(Duration::from_secs(5), silent.read(&mut [0u8; 8])).await.unwrap();

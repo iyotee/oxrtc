@@ -1,0 +1,28 @@
+{
+  "id": "cap-g-in-port",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "A capture may stand in the port; the camera was reached on the port the name gave.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://127.0.0.1:$G1/camera/1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam{camera_port}": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/1",
+        "SETUP /camera/1/trackID=0"
+      ]
+    }
+  }
+}

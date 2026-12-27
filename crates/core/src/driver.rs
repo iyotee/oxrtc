@@ -186,17 +186,28 @@ pub trait SourceDriver: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<(), SourceError>>;
 }
 
+/// How many sources may be built one inside the other ([`FactoryCtx::child`]):
+/// a `hass:` camera that resolves to an `rtsp:` URL is one level. A chain of
+/// resolvers is refused past this, whatever it names.
+pub const MAX_CHILD_DEPTH: u8 = 3;
+
 /// What a factory may use to build a driver.
+///
+/// `Debug` shows the depth and how many sources are above it, never a spec:
+/// the chain is kept as hashes so that a resolved address with a password in
+/// it cannot reach a log through this type.
 #[derive(Debug, Clone)]
 pub struct FactoryCtx {
     pub(crate) hub: Weak<Hub>,
     pub(crate) stream: String,
+    depth: u8,
+    lineage: Vec<u64>,
 }
 
 impl FactoryCtx {
     /// A context for building a driver outside [`Hub::upsert`] (a factory's own tests).
     pub fn new(hub: Weak<Hub>, stream: impl Into<String>) -> Self {
-        Self { hub, stream: stream.into() }
+        Self { hub, stream: stream.into(), depth: 0, lineage: Vec::new() }
     }
 
     /// The hub, for sources that read other streams.
@@ -208,6 +219,57 @@ impl FactoryCtx {
     pub fn stream_name(&self) -> &str {
         &self.stream
     }
+
+    /// How many sources are built inside this one (0 for a source of a stream).
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// Builds the driver of another source, for a driver that resolves to a
+    /// normal address while it runs (contract C-CHILD): a Home Assistant camera
+    /// that is an `rtsp:` URL in a file, a vendor camera whose URL carries a
+    /// token that changes. The child is a source like any other - the same
+    /// factory, the same checks, `exec:` cannot come out of a file here because
+    /// no factory is registered for it - and the parent runs it with its own
+    /// sink and its own cancellation, so the child's failure is the parent's
+    /// and a cancelled parent cancels it. Call it at each run to follow a
+    /// changed address; the child is built without I/O.
+    ///
+    /// Refused: more than [`MAX_CHILD_DEPTH`] levels, a spec already being built
+    /// above this one (a cycle), a `stream:` or any other alias (the hub never
+    /// runs one), a scheme with no factory, and a hub that is gone. The errors
+    /// name the redacted spec, never its text.
+    pub fn child(&self, spec: &SourceSpec) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        if self.depth >= MAX_CHILD_DEPTH {
+            return Err(SpecError::Invalid(format!(
+                "sources nest more than {MAX_CHILD_DEPTH} deep: {} is one too many",
+                spec.redacted()
+            )));
+        }
+        let key = lineage_key(spec);
+        if self.lineage.contains(&key) {
+            return Err(SpecError::Invalid(format!("{} resolves to itself", spec.redacted())));
+        }
+        let hub = self.hub.upgrade().ok_or_else(|| SpecError::Invalid("the server is stopping".to_owned()))?;
+        let mut lineage = self.lineage.clone();
+        lineage.push(key);
+        let inner = Self { hub: self.hub.clone(), stream: self.stream.clone(), depth: self.depth + 1, lineage };
+        let driver = hub.drivers().build(spec, &inner)?;
+        if driver.alias().is_some() {
+            return Err(SpecError::Invalid(format!(
+                "{} reads another stream and cannot be the address of a source",
+                spec.redacted()
+            )));
+        }
+        Ok(driver)
+    }
+}
+
+fn lineage_key(spec: &SourceSpec) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    spec.expose().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Builds drivers for one or more schemes.

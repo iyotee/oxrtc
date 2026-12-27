@@ -1,0 +1,21 @@
+video/VP8 90000
+video/rtx 90000
+video/VP9 90000 profile-id=0
+video/VP9 90000 profile-id=2
+video/VP9 90000 profile-id=1
+video/VP9 90000 profile-id=3
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f
+video/AV1 90000 level-idx=5;profile=0;tier=0
+video/AV1 90000 level-idx=5;profile=1;tier=0
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f
+video/H264 90000 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=64001f
+video/red 90000
+video/ulpfec 90000
+video/flexfec-03 90000 repair-window=10000000

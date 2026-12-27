@@ -1,0 +1,4 @@
+paths:
+  a:
+    source: rtsp://h/x
+    sourceProtocol: tcp

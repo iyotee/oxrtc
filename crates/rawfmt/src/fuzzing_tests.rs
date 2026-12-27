@@ -71,6 +71,21 @@ proptest! {
         prop_assert_eq!(sniff_bytes(&named), Ok(()));
     }
 
+    /// The tokens the rules look for, strung in any order, cut at every byte:
+    /// a verdict given on a few bytes is not taken back by others that spell a
+    /// signature (found by a probe of this kind: a JPEG followed by `ftyp`).
+    #[test]
+    fn strings_of_the_rules_own_tokens_keep_the_sniffers_invariants(
+        picks in prop::collection::vec(0..samples::tokens().len(), 1..16)
+    ) {
+        let tokens = samples::tokens();
+        let mut data = vec![0u8];
+        for pick in picks {
+            data.extend_from_slice(tokens.get(pick).map_or(&[][..], |t| t));
+        }
+        prop_assert_eq!(sniff_bytes(&data), Ok(()));
+    }
+
     /// A long text a server answers with is never a format.
     #[test]
     fn long_ascii_text_is_not_a_format(text in "[ -~\\n]{200,2000}") {

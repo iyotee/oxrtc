@@ -28,7 +28,7 @@ fn drain(queue: &ConsumerQueue) -> Vec<Result<(bool, usize), u64>> {
     while let Some(Some(next)) = futures_util::FutureExt::now_or_never(queue.recv()) {
         out.push(next.map(|item| match item {
             Item::Frame(f) => (f.keyframe, f.data.len()),
-            Item::Tracks(_) => (false, 0),
+            Item::Tracks(_) | Item::Discontinuity => (false, 0),
         }));
     }
     out
@@ -153,7 +153,7 @@ fn tiny_frames_are_bounded_by_their_overhead() {
     for _ in 0..1_000_000 {
         queue.push(frame(0, true, 1), None, now);
     }
-    let (items, bytes) = queue.queued();
+    let (items, bytes) = queue.held();
     assert!(bytes <= 64 * 1024, "{bytes} bytes queued");
     assert!(items <= 64 * 1024 / ITEM_OVERHEAD, "{items} one-byte frames queued");
 }

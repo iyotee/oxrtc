@@ -1,0 +1,32 @@
+{
+  "id": "cap-g-whole-match",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "$G0 is not defined; the text stays literal in the request.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G0\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/$G0"
+      ],
+      "log": [
+        "[path cam1] [RTSP source] bad status code: 400 (Bad Request)",
+        "[path cam1] [RTSP source] bad status code: 400 (Bad Request)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'cam1' has timed out"
+      ]
+    }
+  }
+}

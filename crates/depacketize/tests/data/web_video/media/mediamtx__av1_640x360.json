@@ -1,0 +1,232 @@
+{
+ "lowLatency": {
+  "variant": "lowLatency",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "AV1"
+   ],
+   "tracks2": [
+    {
+     "codec": "AV1",
+     "codecProps": {
+      "width": 0,
+      "height": 0,
+      "profile": 0,
+      "level": 1,
+      "tier": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 200,
+   "text": "#EXTM3U\n#EXT-X-VERSION:10\n#EXT-X-INDEPENDENT-SEGMENTS\n\n#EXT-X-STREAM-INF:BANDWIDTH=300093,AVERAGE-BANDWIDTH=300093,CODECS=\"av01.0.01M.08.0.110.01.01.01.0\",RESOLUTION=640x360\nvideo1_stream.m3u8?session=b18d97bd-e493-4128-b406-fa619d9435ee\n"
+  },
+  "codecs": [
+   "av01.0.01M.08.0.110.01.01.01.0"
+  ],
+  "media": {
+   "status": 200,
+   "target_duration": "2",
+   "has_parts": true,
+   "version": "10"
+  },
+  "init": {
+   "status": 200,
+   "bytes": 660,
+   "sample_entries": [
+    {
+     "type": "av01",
+     "size": 131,
+     "width": 640,
+     "height": 360,
+     "children": [
+      {
+       "type": "av1C",
+       "size": 25,
+       "hex": "81010c000a0b0000000cc4ff6736be4010"
+      },
+      {
+       "type": "btrt",
+       "size": 20,
+       "hex": "00000000000f4240000f4240"
+      }
+     ]
+    }
+   ]
+  },
+  "segment": {
+   "status": 401,
+   "bytes": 46
+  },
+  "segment2": {
+   "status": 401,
+   "bytes": 46
+  }
+ },
+ "fmp4": {
+  "variant": "fmp4",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "AV1"
+   ],
+   "tracks2": [
+    {
+     "codec": "AV1",
+     "codecProps": {
+      "width": 0,
+      "height": 0,
+      "profile": 0,
+      "level": 1,
+      "tier": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 200,
+   "text": "#EXTM3U\n#EXT-X-VERSION:10\n#EXT-X-INDEPENDENT-SEGMENTS\n\n#EXT-X-STREAM-INF:BANDWIDTH=301984,AVERAGE-BANDWIDTH=300323,CODECS=\"av01.0.01M.08.0.110.01.01.01.0\",RESOLUTION=640x360\nvideo1_stream.m3u8?session=272fa682-4571-4a04-b809-4e6296b53392\n"
+  },
+  "codecs": [
+   "av01.0.01M.08.0.110.01.01.01.0"
+  ],
+  "media": {
+   "status": 200,
+   "target_duration": "2",
+   "has_parts": false,
+   "version": "10"
+  },
+  "init": {
+   "status": 200,
+   "bytes": 660,
+   "sample_entries": [
+    {
+     "type": "av01",
+     "size": 131,
+     "width": 640,
+     "height": 360,
+     "children": [
+      {
+       "type": "av1C",
+       "size": 25,
+       "hex": "81010c000a0b0000000cc4ff6736be4010"
+      },
+      {
+       "type": "btrt",
+       "size": 20,
+       "hex": "00000000000f4240000f4240"
+      }
+     ]
+    }
+   ]
+  },
+  "segment": {
+   "status": 200,
+   "bytes": 53643,
+   "ffprobe": {
+    "streams": [
+     {
+      "index": 0,
+      "codec_name": "av1",
+      "profile": "Main",
+      "codec_tag_string": "av01",
+      "width": 640,
+      "height": 360,
+      "level": 1
+     }
+    ],
+    "stderr": "[libaom-av1 @ 0000029d7a0f3680] Failed to decode frame: Unspecified internal error"
+   },
+   "frames_decoded": 0
+  },
+  "segment2": {
+   "status": 200,
+   "bytes": 75496,
+   "ffprobe": {
+    "streams": [
+     {
+      "index": 0,
+      "codec_name": "av1",
+      "profile": "Main",
+      "codec_tag_string": "av01",
+      "width": 640,
+      "height": 360,
+      "pix_fmt": "yuv420p",
+      "level": 1
+     }
+    ],
+    "stderr": ""
+   },
+   "frames_decoded": 50
+  }
+ },
+ "mpegts": {
+  "variant": "mpegts",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "AV1"
+   ],
+   "tracks2": [
+    {
+     "codec": "AV1",
+     "codecProps": {
+      "width": 0,
+      "height": 0,
+      "profile": 0,
+      "level": 1,
+      "tier": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 500,
+   "text": "{\"status\":\"error\",\"error\":\"muxer instance not available\"}"
+  }
+ },
+ "record": {
+  "files": [
+   "2026-12-14_09-39-09-362976.mp4",
+   "2026-12-14_09-42-41-218736.mp4"
+  ],
+  "bytes": 261306,
+  "sample_entries": [
+   {
+    "type": "av01",
+    "size": 131,
+    "width": 640,
+    "height": 360,
+    "children": [
+     {
+      "type": "av1C",
+      "size": 25,
+      "hex": "81010c000a0b0000000cc4ff6736be4010"
+     },
+     {
+      "type": "btrt",
+      "size": 20,
+      "hex": "00000000000f4240000f4240"
+     }
+    ]
+   }
+  ],
+  "ffprobe": {
+   "streams": [
+    {
+     "index": 0,
+     "codec_name": "av1",
+     "profile": "Main",
+     "codec_tag_string": "av01",
+     "width": 640,
+     "height": 360,
+     "pix_fmt": "yuv420p",
+     "level": 1
+    }
+   ],
+   "stderr": ""
+  }
+ }
+}

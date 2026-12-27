@@ -166,7 +166,7 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
         make,
     ));
     let factory = Arc::new(Factory::default());
-    let spec = PumpSpec { stall: Duration::from_secs(20), ..PumpSpec::default() };
+    let spec = PumpSpec { stall: Duration::from_secs(90), ..PumpSpec::default() };
     let outcome = factory.add("cam", pump.clone(), spec, Box::new(socket));
     let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "cam").await;

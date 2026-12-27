@@ -1,0 +1,3 @@
+paths:
+  a:
+    recordDeleteAfter: 30m

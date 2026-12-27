@@ -1,0 +1,222 @@
+{
+ "mediamtx": "1.21.3",
+ "request": "GET /cam1/index.m3u8, Authorization: Bearer",
+ "jwks_fetches": 1,
+ "cases": {
+  "good_RS256": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_RS384": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_RS512": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_PS256": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_PS384": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_PS512": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_ES256": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_ES384": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_ES512": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_EdDSA": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "good_HS256": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 5df26d39] failed to authenticate: token signature is invalid: key is of invalid type: HMAC verify expects []byte"
+  },
+  "good_HS384": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 65ee8d63] failed to authenticate: token signature is invalid: key is of invalid type: HMAC verify expects []byte"
+  },
+  "good_HS512": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session c77c35cc] failed to authenticate: token signature is invalid: key is of invalid type: HMAC verify expects []byte"
+  },
+  "aud_array": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "perms_as_string": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "no_sub": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "no_exp": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "typ_at_jwt": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "path_other": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session f6102f06] failed to authenticate: user doesn't have permission to perform action"
+  },
+  "expired": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 34cd3c72] failed to authenticate: token has invalid claims: token is expired"
+  },
+  "not_yet": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 3c9d06c1] failed to authenticate: token has invalid claims: token is not valid yet"
+  },
+  "wrong_iss": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session c1291e7f] failed to authenticate: token has invalid claims: token has invalid issuer"
+  },
+  "wrong_aud": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 7e41fb11] failed to authenticate: token has invalid claims: token has invalid audience"
+  },
+  "exp_string": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "no_permissions": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 1761628e] failed to authenticate: token is malformed: could not JSON decode claim: claim 'oxrtc_permissions' not found inside JWT"
+  },
+  "unknown_action": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 58cc80ee] failed to authenticate: token is malformed: could not JSON decode claim: json: cannot unmarshal array into Go value of type string"
+  },
+  "unknown_field": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 199475b4] failed to authenticate: token is malformed: could not JSON decode claim: json: cannot unmarshal array into Go value of type string"
+  },
+  "alg_none": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session f276c07c] failed to authenticate: token signature is invalid: token is unverifiable: 'none' signature type is not allowed"
+  },
+  "alg_none_upper": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 0da4d7bb] failed to authenticate: token is unverifiable: signing method (alg) is unavailable"
+  },
+  "hs256_with_rsa_public_key": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 9d9ed145] failed to authenticate: token signature is invalid: key is of invalid type: HMAC verify expects []byte"
+  },
+  "es256_der_signature": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session d239b667] failed to authenticate: token signature is invalid: crypto/ecdsa: verification error"
+  },
+  "es256_raw_signature": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "truncated_signature": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 9d62a2a5] failed to authenticate: token signature is invalid: crypto/rsa: verification error"
+  },
+  "flipped_signature": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session cc1c8cc3] failed to authenticate: token signature is invalid: crypto/rsa: verification error"
+  },
+  "kid_mismatch": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session df96de39] failed to authenticate: token is unverifiable: error while executing keyfunc: key not found: kid \"no-such-kid\""
+  },
+  "other_key_same_kid": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 93fedcbc] failed to authenticate: token signature is invalid: crypto/rsa: verification error"
+  },
+  "other_ed_key": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session a7fece25] failed to authenticate: token signature is invalid: ed25519: verification error"
+  },
+  "huge_kid": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session a99030c0] failed to authenticate: token is unverifiable: error while executing keyfunc: key not found: kid \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+  },
+  "crit_header": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "rs256_with_ed_kid": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session 52c1263d] failed to authenticate: token signature is invalid: key is of invalid type: RSA verify expects *rsa.PublicKey"
+  },
+  "dup_exp_last_wins_valid": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  },
+  "dup_exp_first_wins_valid": {
+   "status": 401,
+   "verdict": "deny",
+   "reason": "[HLS] [session afb54ce4] failed to authenticate: token has invalid claims: token is expired"
+  },
+  "rsa1024_token": {
+   "status": 404,
+   "verdict": "allow",
+   "reason": ""
+  }
+ }
+}

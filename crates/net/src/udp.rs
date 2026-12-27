@@ -128,11 +128,26 @@ fn domain(ip: IpAddr) -> Domain {
     if ip.is_ipv4() { Domain::IPV4 } else { Domain::IPV6 }
 }
 
-/// What the receive buffer asked for and granted say: the system gave less
-/// than asked (Linux caps it at `net.core.rmem_max` and counts twice what it
-/// grants for its bookkeeping, a figure already doubled here).
+/// What a receive buffer holds for data out of what the system reports: Linux
+/// reports twice what it holds (it doubles the value for its bookkeeping, and
+/// caps the ask at `net.core.rmem_max` before doubling), the others report it.
+fn rcvbuf_held(granted_bytes: usize) -> usize {
+    held(granted_bytes, cfg!(target_os = "linux"))
+}
+
+fn held(granted_bytes: usize, doubled: bool) -> usize {
+    if doubled { granted_bytes / 2 } else { granted_bytes }
+}
+
+/// Whether the system gave less than was asked: on Linux an ask of 4 MiB under
+/// an `rmem_max` of 2 MiB reports 4 MiB (2 MiB doubled), the size of the ask,
+/// and holds half of it.
 pub fn rcvbuf_is_short(requested_kib: usize, granted_bytes: usize) -> bool {
-    requested_kib != 0 && granted_bytes < requested_kib.saturating_mul(1024)
+    is_short(requested_kib, granted_bytes, cfg!(target_os = "linux"))
+}
+
+fn is_short(requested_kib: usize, granted_bytes: usize, doubled: bool) -> bool {
+    requested_kib != 0 && held(granted_bytes, doubled) < requested_kib.saturating_mul(1024)
 }
 
 impl UdpListener {
@@ -201,7 +216,7 @@ impl UdpListener {
             tracing::warn!(
                 port,
                 asked_kib = spec.rcvbuf_kib,
-                granted_kib = granted / 1024,
+                granted_kib = rcvbuf_held(granted) / 1024,
                 "udp: the system granted a smaller receive buffer than asked (Linux caps it at net.core.rmem_max)"
             );
         }

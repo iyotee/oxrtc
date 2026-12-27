@@ -47,6 +47,8 @@ pub(crate) async fn open(
     let name = if kind == Kind::Fmp4 { FMP4_KIND } else { TS_KIND };
     let stream_name = stream.name().to_owned();
     let idle = state.hls.limits.idle;
+    // The cutting is the configuration's (`hls.segment_ms`, `hls.part_ms`, `hls.segment_count`).
+    let settings = settings.cut_by(&state.hls.limits);
     let make = |id: String, permit: PerIpPermit| Session::new(id, kind, stream_name, permit, settings, idle);
     let opened = match asked.share.as_deref() {
         Some(key) => state.hls.join_or_open(key, remote, make),

@@ -1,0 +1,3 @@
+paths:
+  a:
+    source: srt://h:1?streamid=x

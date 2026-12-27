@@ -47,21 +47,17 @@ pub fn wish(list: &str) -> Wish {
         named = true;
         let (family, rest) = name.split_once('.').unwrap_or((name, ""));
         let family = family.to_ascii_lowercase();
-        match family.as_str() {
-            "avc1" | "avc3" => listed.push(Codec::H264),
-            "hvc1" | "hev1" => {
+        for codec in crate::codecs::from_mse(&family, rest) {
+            listed.push(codec);
+            // An H.265 entry also says which profile the browser plays.
+            if codec == Codec::H265 {
                 if family == "hvc1" {
                     hvc1 = true;
                 } else {
                     hev1 = true;
                 }
-                listed.push(Codec::H265);
                 receivers.push(HevcReceiver::from_codec_string(name).unwrap_or(HevcReceiver::ANY));
             }
-            "mp4a" if rest == "40" || rest.starts_with("40.") => listed.push(Codec::Aac),
-            "opus" => listed.push(Codec::Opus),
-            "flac" => listed.extend([Codec::Pcma, Codec::Pcmu, Codec::L16]),
-            _ => {}
         }
     }
     if !named {

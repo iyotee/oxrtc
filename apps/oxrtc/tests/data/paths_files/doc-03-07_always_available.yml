@@ -1,0 +1,4 @@
+paths:
+  mypath:
+    alwaysAvailable: true
+    alwaysAvailableFile: "./h264.mp4"

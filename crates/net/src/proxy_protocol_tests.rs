@@ -150,3 +150,57 @@ async fn read_header_gives_up_on_a_silent_peer_a_cut_one_and_a_non_proxy() {
         Err(ReadError::Refused(ProxyError::Malformed))
     ));
 }
+
+#[test]
+fn the_first_bytes_tell_a_header_from_a_peers_own_protocol() {
+    assert_eq!(begins_header(b""), None);
+    assert_eq!(begins_header(b"PRO"), None);
+    assert_eq!(begins_header(b"PROXY"), Some(true));
+    assert_eq!(begins_header(b"\r\n\r\n\0"), None);
+    assert_eq!(begins_header(&V2_SIGNATURE), Some(true));
+    // RTSP, TLS and anything else that is no prefix of a signature.
+    assert_eq!(begins_header(b"OPTIONS rtsp://x RTSP/1.0\r\n"), Some(false));
+    assert_eq!(begins_header(&[0x16, 0x03, 0x01]), Some(false));
+    assert_eq!(begins_header(b"PROXZ"), Some(false));
+    assert_eq!(begins_header(b"\r\n\r\nX"), Some(false));
+}
+
+async fn pair() -> (TcpStream, TcpStream) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    (server, client)
+}
+
+#[tokio::test]
+async fn peeking_takes_no_byte_and_waits_for_a_split_signature() {
+    let (server, mut client) = pair().await;
+    client.write_all(b"OPTIONS rtsp://x RTSP/1.0\r\n").await.unwrap();
+    assert!(!peek_header(&server, Duration::from_secs(2)).await.unwrap());
+    let (mut server, mut client) = pair().await;
+    let header = encode_v1(addr("203.0.113.7:50000"), addr("192.0.2.1:8554"));
+    client.write_all(&header[..3]).await.unwrap();
+    let rest = header[3..].to_vec();
+    let late = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        client.write_all(&rest).await.unwrap();
+        client
+    });
+    assert!(peek_header(&server, Duration::from_secs(2)).await.unwrap());
+    // The bytes are still all there for the reader.
+    let read = read_header(&mut server, Duration::from_secs(2)).await.unwrap();
+    assert_eq!(read, Header::Proxied(addr("203.0.113.7:50000")));
+    drop(late.await.unwrap());
+}
+
+#[tokio::test]
+async fn peeking_ends_at_the_timeout_and_at_a_close() {
+    let (server, client) = pair().await;
+    assert!(matches!(peek_header(&server, Duration::from_millis(100)).await, Err(ReadError::Timeout)));
+    drop(client);
+    assert!(matches!(peek_header(&server, Duration::from_secs(2)).await, Err(ReadError::Io(_))));
+    // A part of a signature and then nothing is cut at the timeout as well.
+    let (server, mut client) = pair().await;
+    client.write_all(b"PRO").await.unwrap();
+    assert!(matches!(peek_header(&server, Duration::from_millis(150)).await, Err(ReadError::Timeout)));
+}

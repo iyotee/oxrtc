@@ -1,0 +1,38 @@
+{
+  "id": "pub-then-read",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M5"
+  ],
+  "note": "A reader of a pattern path served by a publisher gets the publisher's picture.",
+  "file": "paths:\n  ~^live/(.+)$: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "publish",
+      "id": "p1",
+      "name": "live/x",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    },
+    {
+      "do": "read",
+      "name": "live/x",
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^live/(.+)$"
+    }
+  ]
+}

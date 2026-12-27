@@ -1,0 +1,21 @@
+id: PW4
+title: The browser as a camera - each server's own publish page, H.264 and Opus
+measures: [connect, first-frame, latency, cpu, rss]
+status: ready
+notes: >
+  Edge's fake camera (the same file) published by each contender's OWN page, driven as a person would: go2rtc's
+  `webrtc.html?dst=...&media=camera+microphone` (over /api/ws), MediaMTX's `/<name>/publish` (its form: the camera
+  and microphone chosen, H264 chosen in its codec list, 2500 kbit/s, 25 a second, 1280x720, the publish button
+  pressed), oxrtc's go2rtc-compatible `webrtc.html` once it serves one. The video codec is pinned to H.264 on every
+  page (whip_hooks.js sets the codec preference before an offer; MediaMTX's page also lists it) and held to the same
+  rate, so that rows compare the server and its page, not the codec: MediaMTX's own page preselects AV1 in Edge.
+  Connect time is from the page's own offer (it posts when it likes) to the connection. PW4U is the same
+  unpinned.
+duration_s: 90
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2500k, audio: opus}
+ingest:
+  - {protocol: whip, client: page, codec: h264, bitrate_kbps: 2500, cameras: all, audio: opus}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

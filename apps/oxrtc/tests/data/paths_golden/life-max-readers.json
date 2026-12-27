@@ -1,0 +1,67 @@
+{
+  "id": "life-max-readers",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M8"
+  ],
+  "note": "The second reader of a path with maxReaders 1 is refused.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n    maxReaders: 1\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "read",
+      "name": "cam1",
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 200
+        },
+        "setup": 400
+      },
+      "conf_name": "cam1",
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: maximum reader count reached"
+      ]
+    },
+    {
+      "do": "alive",
+      "alive": {
+        "r1": true
+      }
+    },
+    {
+      "do": "release",
+      "id": "r1"
+    },
+    {
+      "do": "read",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      },
+      "conf_name": "cam1"
+    }
+  ]
+}

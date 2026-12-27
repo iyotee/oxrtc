@@ -14,6 +14,8 @@ fuzzing = []
 
 [dependencies]
 oxrtc-core.workspace = true
+# The LATM reader (one parser of the StreamMuxConfig, fuzzed there).
+oxrtc-codec.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
 

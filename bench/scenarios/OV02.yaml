@@ -1,0 +1,27 @@
+id: OV02
+title: ONVIF device under load - 1, 64 and 256 streams, 1, 16 and 128 requests in flight, with a correctness gate
+measures: [rps, latency, cpu, rss, errors, correctness]
+status: ready
+notes: >
+  PLAN-F18-ONVIF.md OVD3. The server serves 1, 64 and 256 configured streams as an ONVIF device (`/onvif/device_service`
+  and the Media services: go2rtc answers every sub-URL of /onvif/ on its API port; oxrtc the standard paths) and the SOAP
+  load client (bench/clients/onvif_client.py) calls it with GetProfiles, GetStreamUri, GetSnapshotUri and
+  GetDeviceInformation at 1, 16 and 128 requests in flight for 30 s each: requests a second, p50 and p99, errors by kind,
+  the tree's CPU and RSS, and the memory the load left behind. A correctness gate counts the answers that are wrong:
+  go2rtc 1.9.15 answers a GetStreamUri of a profile that does not exist with a made-up address, and a Media2 request with
+  the Media1 body; every sampled answer is also read by onvif-zeep-async 4.3.0's deserializer (OXRTC_ZEEP_PYTHON names the
+  interpreter that has it; a gate that did not run is said so, never a pass). Throughput of wrong answers is not
+  throughput. The credential rides every request (oxrtc checks it, go2rtc asks for none): a real client sends it.
+  MediaMTX: "unsupported by the reference", it has no ONVIF.
+duration_s: 360
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: onvif_device
+  calibrate: []
+onvif:
+  streams: [1, 64, 256]
+  concurrency: [1, 16, 128]
+  seconds: 30
+  auth: wsse

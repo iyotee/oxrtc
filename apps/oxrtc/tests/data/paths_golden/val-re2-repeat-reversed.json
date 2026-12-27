@@ -1,0 +1,14 @@
+{
+  "id": "val-re2-repeat-reversed",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4"
+  ],
+  "note": "A reversed repeat range is refused.",
+  "file": "paths:\n  ~^a{2,1}$: {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid regular expression: ^a{2,1}$"
+  }
+}

@@ -50,7 +50,7 @@ pub(crate) fn parse_sps(nal: &[u8]) -> Result<Sps, Mp4Error> {
             let lists = if chroma_format == 3 { 12 } else { 8 };
             for i in 0..lists {
                 if r.bit().map_err(bad)? {
-                    skip_scaling_list(&mut r, if i < 6 { 16 } else { 64 }).map_err(bad)?;
+                    r.skip_scaling_list(if i < 6 { 16 } else { 64 }).map_err(bad)?;
                 }
             }
         }
@@ -116,20 +116,6 @@ pub(crate) fn parse_sps(nal: &[u8]) -> Result<Sps, Mp4Error> {
         width,
         height,
     })
-}
-
-fn skip_scaling_list(r: &mut BitReader<'_>, size: usize) -> Result<(), Exhausted> {
-    let (mut last, mut next) = (8i64, 8i64);
-    for _ in 0..size {
-        if next != 0 {
-            let delta = r.se()?;
-            next = (last + delta).rem_euclid(256);
-        }
-        if next != 0 {
-            last = next;
-        }
-    }
-    Ok(())
 }
 
 /// The `avcC` box of one SPS and one PPS, with lengths on four bytes.

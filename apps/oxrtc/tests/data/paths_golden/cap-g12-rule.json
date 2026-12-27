@@ -1,0 +1,28 @@
+{
+  "id": "cap-g12-rule",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "$G12 is the twelfth group, not $G1 followed by 2 (replaced from the highest number down).",
+  "file": "paths:\n  ~^x(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(\\d+)$:\n    source: rtsp://{camera}/camera/$G12\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "xabcdefghijk12": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^x(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/12",
+        "SETUP /camera/12/trackID=0"
+      ]
+    }
+  }
+}

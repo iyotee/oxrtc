@@ -1,0 +1,51 @@
+# RTSP sessions
+# The remoteAddr label is deprecated.
+rtsp_sessions{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1
+rtsp_sessions_inbound_bytes{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1210491
+rtsp_sessions_inbound_rtp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1141
+rtsp_sessions_inbound_rtp_packets_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_inbound_rtp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_inbound_rtp_packets_jitter{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1102.7150908405606
+rtsp_sessions_inbound_rtcp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 6
+rtsp_sessions_inbound_rtcp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_bytes{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets_reported_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets_discarded{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtcp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 1
+rtsp_sessions_inbound_bytes{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_jitter{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtcp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtcp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_bytes{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 999171
+rtsp_sessions_outbound_rtp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 966
+rtsp_sessions_outbound_rtp_packets_reported_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_rtp_packets_discarded{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_rtcp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 4
+
+# RTSP sessions (deprecated)
+rtsp_sessions_bytes_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1210491
+rtsp_sessions_bytes_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1141
+rtsp_sessions_rtp_packets_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_jitter{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1102.7150908405606
+rtsp_sessions_rtcp_packets_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 6
+rtsp_sessions_rtcp_packets_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtcp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_bytes_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_bytes_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 999171
+rtsp_sessions_rtp_packets_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 966
+rtsp_sessions_rtp_packets_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_jitter{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtcp_packets_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtcp_packets_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 4
+rtsp_sessions_rtcp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+

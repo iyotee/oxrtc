@@ -148,6 +148,7 @@ impl SourceDriver for FakeDriver {
                     MediaKind::Video => Bytes::from_static(DELTA),
                     MediaKind::Audio if script.audio_bytes > 0 => Bytes::from(vec![0xd5; script.audio_bytes]),
                     MediaKind::Audio => Bytes::from_static(&[0xd5; 160]),
+                    MediaKind::Data => Bytes::from_static(&[0; 16]),
                 };
                 sink.publish(Frame::new(track as u8, n as i64 * 3600 + stalled, key, data))
                     .map_err(|e| SourceError::Refused(e.to_string()))?;
@@ -210,6 +211,21 @@ impl SourceFactory for FakeFactory {
     }
 }
 
+/// Sources of the named schemes whatever follows them: a quiet source with no
+/// track, for a test that only needs the hub to accept the scheme (`rtsp:`
+/// without a camera behind it).
+pub struct AnyFactory(pub &'static [&'static str]);
+
+impl SourceFactory for AnyFactory {
+    fn schemes(&self) -> &[&'static str] {
+        self.0
+    }
+
+    fn build(&self, _spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        Ok(Arc::new(FakeDriver(Script::tracks(Vec::new(), 0))))
+    }
+}
+
 pub fn limits() -> Limits {
     Limits {
         idle_grace: Duration::from_millis(300),
@@ -230,6 +246,58 @@ pub fn hub(factory: Arc<FakeFactory>) -> Arc<Hub> {
 
 pub fn auth() -> Auth {
     Auth::Credentials { basic: Some((USER.into(), PASS.into())), bearer: Some(TOKEN.into()) }
+}
+
+/// The profiler's own token, for an API built by [`profiled`].
+pub const PROFILER_TOKEN: &str = "prof-tok-1234";
+
+/// The metrics page's own token, for an API built by [`profiled`].
+pub const METRICS_TOKEN: &str = "metrics-tok-5678";
+
+/// A source with nothing to say: the page of the API's own numbers.
+pub struct NoSource;
+
+impl oxrtc_api::MetricsSource for NoSource {
+    fn collect(&self, _out: &mut oxrtc_metrics::Builder) {}
+    fn compat(&self, _sessions: bool) -> oxrtc_metrics::compat::Input {
+        oxrtc_metrics::compat::Input::default()
+    }
+}
+
+/// `s` with the metrics page on its own token, on the API's listener.
+pub fn with_metrics_page(s: ApiState) -> ApiState {
+    s.with_metrics(
+        &oxrtc_api::config::MetricsSection { enabled: true, cache_ms: 0, ..Default::default() },
+        Auth::Credentials { basic: None, bearer: Some(METRICS_TOKEN.into()) },
+        false,
+        Arc::new(NoSource),
+    )
+}
+
+/// An ONVIF device that answers `200` to anything: the routes it serves are
+/// outside the API's credential, and the pages' examples are answered by it.
+#[derive(Debug)]
+pub struct NullOnvif;
+
+impl oxrtc_api::OnvifDevice for NullOnvif {
+    fn handle(&self, _: oxrtc_api::OnvifRequest) -> oxrtc_api::OnvifResponse {
+        oxrtc_api::OnvifResponse { status: 200, headers: Vec::new(), body: Bytes::from_static(b"ok") }
+    }
+}
+
+/// An API with the profiler and the metrics page on, the profiler's longest
+/// capture one second (a route answered with no `seconds` is a one-second
+/// capture, not thirty).
+pub fn profiled() -> Api {
+    Api::build(|s| {
+        with_metrics_page(s.with_onvif(Arc::new(NullOnvif)).with_profiling(
+            Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+            1,
+            false,
+            None,
+            oxrtc_core::CancellationToken::new(),
+        ))
+    })
 }
 
 pub fn basic(user: &str, pass: &str) -> String {
@@ -254,6 +322,11 @@ pub struct FakeAnswerer {
     pub patched: Mutex<Vec<(String, String)>>,
     /// Each `DELETE` that reached it.
     pub closed: Mutex<Vec<String>>,
+    /// The reason the API gave for refusing the microphone of each offer
+    /// (`api.allow_talk`), in the same order as `seen`.
+    pub talk_offs: Mutex<Vec<Option<String>>>,
+    /// What the next answers say of the offer's microphone line.
+    pub mic: Mutex<Option<oxrtc_api::MicAnswer>>,
 }
 
 /// The resource id the fake answers name.
@@ -274,6 +347,8 @@ impl FakeAnswerer {
             refusal: Mutex::new(None),
             patched: Mutex::new(Vec::new()),
             closed: Mutex::new(Vec::new()),
+            talk_offs: Mutex::new(Vec::new()),
+            mic: Mutex::new(None),
         })
     }
 
@@ -300,15 +375,18 @@ impl WebRtcAnswerer for FakeAnswerer {
         offer_sdp: String,
         remote: Option<SocketAddr>,
         user_agent: Option<String>,
+        talk_off: Option<String>,
     ) -> BoxFuture<'static, Result<Answered, AnswerError>> {
         self.seen.lock().unwrap().push((stream.name().to_owned(), offer_sdp, remote));
         self.agents.lock().unwrap().push(user_agent);
+        self.talk_offs.lock().unwrap().push(talk_off);
+        let mic = self.mic.lock().unwrap().clone();
         let result = self.result.clone();
         let delay = self.delay;
         let resource = self.resource.clone();
         Box::pin(async move {
             tokio::time::sleep(delay).await;
-            result.map(|sdp| Answered { sdp, resource })
+            result.map(|sdp| Answered { sdp, resource, mic })
         })
     }
 
@@ -378,8 +456,19 @@ impl Api {
     }
 
     pub fn build(configure: impl FnOnce(ApiState) -> ApiState) -> Self {
+        Self::build_accepting(&[], configure)
+    }
+
+    /// [`Self::build`] with a hub that also accepts sources of `schemes`
+    /// (see [`AnyFactory`]).
+    pub fn build_accepting(schemes: &'static [&'static str], configure: impl FnOnce(ApiState) -> ApiState) -> Self {
         let factory = Arc::new(FakeFactory::default());
-        let hub = hub(factory.clone());
+        let mut drivers = Drivers::new();
+        drivers.register(factory.clone());
+        if !schemes.is_empty() {
+            drivers.register(Arc::new(AnyFactory(schemes)));
+        }
+        let hub = Hub::new(drivers, limits());
         let state = configure(ApiState::new(hub.clone(), "1.2.3-test", auth()));
         Self { router: oxrtc_api::router(state), hub, factory }
     }
@@ -440,12 +529,24 @@ impl Reply {
 /// Every route of the API, with a method that reaches its handler.
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api"),
+    ("GET", "/api/paths/config"),
+    ("POST", "/api/paths/config?name=x"),
+    ("PATCH", "/api/paths/config?name=x"),
+    ("PUT", "/api/paths/config?name=x"),
+    ("DELETE", "/api/paths/config?name=x"),
+    ("GET", "/api/paths/defaults"),
+    ("PATCH", "/api/paths/defaults"),
     ("GET", "/api/schemes"),
     ("GET", "/api/openapi.yaml"),
+    ("GET", "/api/schema.json"),
+    ("GET", "/schema.json"),
     ("GET", "/api/streams"),
     ("PUT", "/api/streams?name=x&src=fake:x"),
     ("PATCH", "/api/streams?name=x&src=fake:x"),
     ("POST", "/api/streams?src=x&dst=y"),
+    ("POST", "/api/ffmpeg?dst=x&file=y"),
+    ("GET", "/api/talk"),
+    ("DELETE", "/api/talk?dst=x"),
     ("GET", "/api/streams.dot"),
     ("GET", "/api/publish"),
     ("DELETE", "/api/publish?src=x&dst=y"),
@@ -456,6 +557,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/log"),
     ("POST", "/api/restart"),
     ("POST", "/api/exit?code=0"),
+    ("POST", "/api/reload"),
+    ("GET", "/api/reload"),
     ("DELETE", "/api/streams?src=x"),
     ("GET", "/api/preload"),
     ("PUT", "/api/preload?src=x"),
@@ -465,9 +568,67 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
     ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.ts?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
+    ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.y4m?src=x"),
     ("GET", "/api/ws?src=x"),
+    ("GET", "/api/recordings"),
+    ("GET", "/api/recordings/segments?path=x"),
+    ("GET", "/api/recordings/list?path=x"),
+    ("GET", "/api/recordings/get?path=x"),
+    ("GET", "/api/v1/info"),
+    ("GET", "/api/v1/streams"),
+    ("GET", "/api/v1/streams/x"),
+    ("POST", "/api/v1/streams/x/restart"),
+    ("POST", "/api/v1/streams/x/kick"),
+    ("GET", "/api/v1/listeners"),
+    ("GET", "/api/v1/limits"),
+    ("GET", "/api/v1/config/streams"),
+    ("GET", "/api/v1/config/streams/x"),
+    ("PUT", "/api/v1/config/streams/x"),
+    ("PATCH", "/api/v1/config/streams/x"),
+    ("DELETE", "/api/v1/config/streams/x"),
+    ("GET", "/api/v1/config/history"),
+    ("POST", "/api/v1/config/rollback?to=1"),
+    ("POST", "/api/v1/config/validate"),
+    // The RTSPtoWeb routes (HASSHM1).
+    ("GET", "/static"),
+    ("GET", "/streams"),
+    ("POST", "/stream/x/add"),
+    ("POST", "/stream/x/edit"),
+    ("GET", "/stream/x/delete"),
+    ("POST", "/stream/x/delete"),
+    ("DELETE", "/stream/x/delete"),
+    ("GET", "/stream/x/reload"),
+    ("GET", "/stream/x/info"),
+    ("POST", "/stream/x/channel/0/add"),
+    ("POST", "/stream/x/channel/0/edit"),
+    ("GET", "/stream/x/channel/0/delete"),
+    ("POST", "/stream/x/channel/0/delete"),
+    ("DELETE", "/stream/x/channel/0/delete"),
+    ("GET", "/stream/x/channel/0/reload"),
+    ("GET", "/stream/x/channel/0/info"),
+    ("GET", "/stream/x/channel/0/codec"),
+    ("POST", "/stream/x/channel/0/webrtc"),
+    // The older RTSPtoWebRTC server's routes, RTSPtoWeb's batch routes and its HLS addresses (HASSHM2).
+    ("POST", "/stream"),
+    ("POST", "/stream/receiver/x"),
+    ("GET", "/stream/codec/x"),
+    ("POST", "/streams/multi/control/add"),
+    ("POST", "/streams/multi/control/delete"),
+    ("GET", "/stream/x/channel/0/hls/live/index.m3u8"),
+    ("GET", "/stream/x/channel/0/hlsll/live/index.m3u8"),
+    ("GET", "/api/hooks"),
+    ("GET", "/api/hooks/deliveries"),
+    ("GET", "/api/hooks/catalog"),
+    ("POST", "/api/hooks/test?endpoint=x"),
+    ("POST", "/api/hooks/flush"),
+    ("GET", "/api/ffmpeg"),
+    ("GET", "/api/ffmpeg/devices"),
+    ("GET", "/api/ffmpeg/hardware"),
+    ("GET", "/api/ffmpeg/files"),
     ("GET", "/no/such/route"),
 ];
 

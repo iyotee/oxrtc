@@ -1,0 +1,28 @@
+{
+  "id": "cap-g-in-host",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "A capture may stand in the host of a source; MediaMTX accepts the file (a client chooses the machine).",
+  "file": "paths:\n  ~^h(\\d+)$:\n    source: rtsp://127.0.0.$G1:9/x\n    sourceOnDemand: true\n    sourceOnDemandStartTimeout: 2s\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "h1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^h(\\d+)$",
+      "log": [
+        "[path h1] [RTSP source] dial tcp 127.0.0.1:*: connectex: Aucune connexion n’a pu être établie car l’ordinateur cible l’a expressément refusée.",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'h1' has timed out"
+      ]
+    }
+  }
+}

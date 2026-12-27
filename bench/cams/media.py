@@ -69,6 +69,18 @@ class Profile:
     def duration_s(self) -> Fraction:
         return FRAMES / Fraction(self.fps)
 
+    def bits_per_second(self) -> int:
+        """`bitrate` (an FFmpeg bitrate string, e.g. "4M", "300k") as bits/s - the main stream's
+        video rate alone (F19B1's `record_bytes_per_source_bit`): the audio tracks of
+        AUDIO_ENCODERS add at most a few tens of kbit/s, small enough beside a camera's video
+        that the metric ignores them, stated here rather than silently folded in."""
+        text = self.bitrate.strip().lower()
+        if text.endswith("k"):
+            return int(float(text[:-1]) * 1_000)
+        if text.endswith("m"):
+            return int(float(text[:-1]) * 1_000_000)
+        return int(text)
+
     def key(self) -> str:
         blob = json.dumps({**asdict(self), "format": MEDIA_FORMAT}, sort_keys=True).encode()
         return f"{self.codec}_{self.width}x{self.height}_g{self.gop}_" + hashlib.sha256(blob).hexdigest()[:10]

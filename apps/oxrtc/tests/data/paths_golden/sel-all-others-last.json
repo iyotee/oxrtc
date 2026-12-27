@@ -1,0 +1,41 @@
+{
+  "id": "sel-all-others-last",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "all_others catches what no other entry matches and is tried last, even written first.",
+  "file": "paths:\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam2": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    },
+    "zzz": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}

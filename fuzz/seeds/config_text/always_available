@@ -1,0 +1,27 @@
+api:
+  token: t
+streams:
+  garden: rtsp://camera/stream
+  porch: rtsp://camera/other
+always_available:
+  after_ms: 500
+  connect_ms: 2000
+  hold: false
+  codec: same
+  background: "#202020"
+  foreground: "#e0e0e0"
+  text:
+    offline: CAMERA OFFLINE
+    forced: BACK AT 5
+  streams:
+    "*":
+    garden:
+      hold: true
+      tracks:
+        - { codec: H264 }
+        - { codec: MPEG4Audio, sampleRate: 48000, channelCount: 2 }
+        - { codec: G711, muLaw: true, sampleRate: 8000, channelCount: 1 }
+    porch:
+      width: 640
+      height: 360
+      fps: 5

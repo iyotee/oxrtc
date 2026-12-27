@@ -3,9 +3,9 @@
 //! `GET` lists (one stream with `src`, and with `video`, `audio` or
 //! `microphone` a probe that opens it first); `PUT` creates or replaces,
 //! `PATCH` sets one source (or makes the name read another stream), `DELETE`
-//! removes; `POST` pushes a stream to a URL ([`crate::publish`]), a source
-//! played into a stream being refused until F12 brings it. The four that
-//! change the
+//! removes; `POST` pushes a stream to a URL ([`crate::publish`]) or, when `dst`
+//! names a stream, plays a source on its speaker ([`crate::talk_routes`]). The
+//! four that change the
 //! server answer only while `api.allow_stream_changes` holds (D48). Every
 //! source goes through the hub's own parser and drivers: one the API adds is
 //! held to the rules of one in the file.
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use oxrtc_core::{ConsumerTag, Event, Stream, SubEnd, Want};
@@ -33,7 +33,7 @@ pub(crate) fn forbidden(key: &str) -> Fail {
 }
 
 fn may_change(state: &ApiState) -> Result<(), Fail> {
-    if state.permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
+    if state.settings().permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
 }
 
 fn info_of(state: &ApiState, stream: &Arc<Stream>) -> crate::info::StreamInfo {
@@ -141,7 +141,16 @@ fn kept_secrets(state: &ApiState, streams: [Option<&str>; 2], sources: Vec<Strin
         return sources;
     }
     let held: Vec<Arc<Stream>> = streams.into_iter().flatten().filter_map(|name| state.hub.get(name)).collect();
-    let mut existing: Vec<oxrtc_core::SourceSpec> = held.iter().flat_map(|s| s.specs()).collect();
+    restore_redacted(held.iter().flat_map(|s| s.specs()).collect(), sources)
+}
+
+/// [`kept_secrets`]' rule on the sources `existing` stands for: each source
+/// that is exactly the redacted form of an existing one is given back that
+/// one. Shared with `/api/v1/config/streams` (F21G3).
+pub(crate) fn restore_redacted(mut existing: Vec<oxrtc_core::SourceSpec>, sources: Vec<String>) -> Vec<String> {
+    if !sources.iter().any(|s| s.contains("***")) {
+        return sources;
+    }
     sources
         .into_iter()
         .map(|source| {
@@ -176,21 +185,22 @@ pub(crate) async fn patch(State(state): State<ApiState>, uri: Uri) -> Reply {
 }
 
 /// `POST /api/streams?src=&dst=`: go2rtc plays a source into a stream (a
-/// sound to a camera's speaker, F12: `501` here yet) when `dst` names one,
-/// else pushes the stream `src` to the URL `dst` ([`crate::publish`]).
-/// go2rtc's statuses: `400` without `dst`, `404` when neither names a
-/// stream.
-pub(crate) async fn post(State(state): State<ApiState>, uri: Uri) -> Reply {
-    may_change(&state)?;
-    let query = Query::of(&uri)?;
+/// sound to a camera's speaker, F12C2: [`crate::talk_routes::play_into`],
+/// under `api.allow_talk`) when `dst` names one, else pushes the stream `src`
+/// to the URL `dst` ([`crate::publish`], under `api.allow_stream_changes`).
+/// go2rtc's statuses: `400` without `dst`, `404` when neither names a stream.
+pub(crate) async fn post(State(state): State<ApiState>, request: Request) -> Reply {
+    let query = Query::of(request.uri())?;
+    // `src` empty or absent is what go2rtc reads as "stop what plays on `dst`"
+    // (measured: `?dst=cam` and `?dst=cam&src=` both answer `200`).
+    if let Some(stream) = query.first("dst").and_then(|dst| state.hub.get(dst)) {
+        let peer = crate::talk_routes::peer_of(&request);
+        crate::talk_routes::play_into(&state, &stream, query.first("src").unwrap_or_default(), peer).await?;
+        return Ok(json(&info_of(&state, &stream)));
+    }
     let src = query.first("src").ok_or_else(|| text(StatusCode::BAD_REQUEST, "src is required"))?;
     let dst = query.first("dst").ok_or_else(|| text(StatusCode::BAD_REQUEST, "dst is required"))?;
-    if state.hub.get(dst).is_some() {
-        return Err(text(
-            StatusCode::NOT_IMPLEMENTED,
-            "streams: playing a source into a stream is not supported by this server yet",
-        ));
-    }
+    may_change(&state)?;
     crate::publish::start(&state, src, dst)
 }
 
@@ -227,7 +237,7 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
     if let Some(stream) = state.hub.get(src) {
         return Some(stream);
     }
-    if !state.permissions.stream_changes || !src.contains(':') {
+    if !state.settings().permissions.stream_changes || !src.contains(':') {
         return None;
     }
     let linked = own_stream(state, src);
@@ -259,6 +269,11 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
     }
 }
 
+/// The port of this server's own RTSP listener (`rtsp.listen`), when it has one.
+pub(crate) fn own_rtsp_port(state: &ApiState) -> Option<u16> {
+    state.facts.rtsp_listen.as_deref()?.rsplit(':').next()?.parse::<u16>().ok()
+}
+
 /// The stream of this server that `src` reads over its own RTSP server
 /// (`rtsp://<host>:<this server's RTSP port>/<stream>[?...]`), if any.
 fn own_stream(state: &ApiState, src: &str) -> Option<String> {
@@ -270,18 +285,24 @@ fn own_stream(state: &ApiState, src: &str) -> Option<String> {
         Some((_, port)) if !host.ends_with(']') => port.parse::<u16>().ok()?,
         _ => 554,
     };
-    let own = state.facts.rtsp_listen.as_deref()?.rsplit(':').next()?.parse::<u16>().ok()?;
+    let own = own_rtsp_port(state)?;
     (port == own && oxrtc_core::hub::validate_name(path).is_ok() && state.hub.get(path).is_some())
         .then(|| path.to_owned())
 }
 
 /// The name of a stream set from `src` alone: the same for the same source
 /// (FNV-1a, 64 bits).
-fn named_after(src: &str) -> String {
-    let hash = src
+pub(crate) fn named_after(src: &str) -> String {
+    format!("src_{}", fnv_hex(src))
+}
+
+/// FNV-1a over `text`, 64 bits, as 16 hex digits: the part of a name that
+/// stands for an address (`src_...`, and `rtspw_...` for the RTSPtoWeb shim).
+pub(crate) fn fnv_hex(text: &str) -> String {
+    let hash = text
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
-    format!("src_{hash:016x}")
+    format!("{hash:016x}")
 }
 
 /// `GET /api/streams.dot[?src=a&src=b]`: the streams as a Graphviz graph,

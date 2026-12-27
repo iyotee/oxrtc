@@ -16,6 +16,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import scenario as scenarios
+import whip_keys
+import whip_run
 from cams import media
 from cams.ingest import IngestPublisher, stream_names_of
 from clients.first_keyframe import first_keyframe
@@ -33,6 +35,19 @@ class Feed:
     protocol: str
     profile: media.Profile
     streams: list[str]
+    #: Who publishes: `ffmpeg` (the camera's own FFmpeg), or a browser (`edge`, `page`: whip_keys.py).
+    client: str = "ffmpeg"
+    codec: str = "h264"
+    bitrate_kbps: int = 2500
+    fault: dict | None = None
+    #: The index of the scenario's ingest group: a browser holds the cameras of one group.
+    group: int = 0
+    #: A server that refuses some of the publications is a result, not an error (RM03 counts what it took).
+    partial: bool = False
+
+    @property
+    def browser(self) -> bool:
+        return self.protocol == "whip" and self.client in ("edge", "page")
 
 
 def fed_cameras(data: dict) -> set[int]:
@@ -44,11 +59,14 @@ def fed_cameras(data: dict) -> set[int]:
 def feeds(data: dict, server, profile: media.Profile) -> dict[int, Feed]:
     count = (data.get("cameras") or {}).get("count", 0)
     out: dict[int, Feed] = {}
-    for group in data.get("ingest") or []:
+    for index, group in enumerate(data.get("ingest") or []):
         pushed = replace(profile, audio=group.get("audio") or profile.audio)
+        who = whip_keys.client(group) if group["protocol"] == "whip" else "ffmpeg"
         for cam in scenarios.camera_list(group, count):
             names = stream_names_of(server.stream(cam), group.get("suffix", ""), int(group.get("per_camera", 1)))
-            out[cam] = Feed(cam, group["protocol"], pushed, names)
+            out[cam] = Feed(cam, group["protocol"], pushed, names, client=who, codec=group.get("codec", "h264"),
+                            bitrate_kbps=int(group.get("bitrate_kbps", 2500)), fault=group.get("fault"), group=index,
+                            partial=bool(group.get("partial")))
     return out
 
 
@@ -75,12 +93,22 @@ def wait_output(server, stream: str, codec: str, started_wall_ms: float, timeout
 def start(run, feeds_: dict[int, Feed], server, cam_server) -> dict:
     """Start every publisher and wait for every publication at the server's output: the `ingest` record."""
     for cam, feed in feeds_.items():
-        run.publishers[cam] = publisher(feed, server, cam_server, run.dir / "cams").start()
+        if not feed.browser:
+            run.publishers[cam] = publisher(feed, server, cam_server, run.dir / "cams").start()
+    whip_run.start(run, feeds_, server)  # the cameras a browser publishes: connected, or the run is an error
     out: dict[str, dict] = {}
 
     def watch(feed: Feed, name: str, started: float) -> None:
         out[name] = {"camera": feed.camera, "protocol": feed.protocol, "audio": feed.profile.audio,
-                     **wait_output(server, name, feed.profile.codec, started)}
+                     "client": feed.client}
+        if feed.partial:
+            out[name]["partial"] = True
+        if feed.codec != "h264":
+            # What a browser publishes unpinned is whatever its page and the server agreed on: the RTSP output
+            # of H.264 is not asked for it (the viewers' own pictures are the proof).
+            out[name]["skipped"] = f"codec {feed.codec}"
+            return
+        out[name].update(wait_output(server, name, feed.profile.codec, started))
 
     watchers = [threading.Thread(target=watch, args=(feed, name, run.publishers[cam].started_wall_ms), daemon=True)
                 for cam, feed in feeds_.items() for name in feed.streams]
@@ -90,11 +118,23 @@ def start(run, feeds_: dict[int, Feed], server, cam_server) -> dict:
         t.join(timeout=LIVE_TIMEOUT_S + 15)
     for cam in feeds_:
         run.publishers[cam].wait_ready()  # the camera server's copy: the emitter's clock is read there
-    never = sorted(name for name in targets(feeds_) if out.get(name, {}).get("first_frame_ms") is None)
+    never = missing(feeds_, out)
     if never:
         tails = "\n".join(run.publishers[c].child.tail(5) for c in list(feeds_)[:2])
         raise RuntimeError(f"no picture at the server's output of {', '.join(never[:5])}:\n{tails}")
     return out
+
+
+def missing(feeds_: dict[int, Feed], record: dict[str, dict]) -> list[str]:
+    """The publications that never showed at the output and make the run an error.
+
+    A group with `partial: true` tolerates refusals (the server's limit is the result): its publications that did not
+    show are counted by the tables, and the run is an error only when none of that group showed at all."""
+    absent = {name: feed for feed in feeds_.values() for name in feed.streams
+              if record.get(name, {}).get("first_frame_ms") is None and not record.get(name, {}).get("skipped")}
+    shown = {feed.group for feed in feeds_.values() for name in feed.streams
+             if record.get(name, {}).get("first_frame_ms") is not None}
+    return sorted(name for name, feed in absent.items() if not feed.partial or feed.group not in shown)
 
 
 def readers(data: dict, server, workdir: Path, duration: float) -> dict[str, list]:

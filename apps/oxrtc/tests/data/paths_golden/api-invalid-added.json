@@ -1,0 +1,29 @@
+{
+  "id": "api-invalid-added",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2",
+    "M9"
+  ],
+  "note": "The load-time rules also apply to a path added through the API.",
+  "file": "paths:\n  cam1: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 400,
+      "status": "error",
+      "error": "a path with a regular expression (or path 'all_others') and a static source must have 'sourceOnDemand' set to true"
+    },
+    {
+      "do": "api",
+      "http": 400,
+      "status": "error",
+      "error": "invalid path name 'a b': can contain only alphanumeric characters, underscore, dot, minus, slash"
+    }
+  ]
+}

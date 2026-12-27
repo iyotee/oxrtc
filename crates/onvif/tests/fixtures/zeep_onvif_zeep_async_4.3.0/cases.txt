@@ -1,0 +1,5 @@
+digest_plain|admin|s3cret pass|Rm9QFOHZRzKyW0r65QgbhnVgUEw=|MDEyMzQ1Njc4OWFiY2RlZg==|2026-12-01T10:15:30Z|digest
+digest_utf8|ünïcode|pä$$ wörd é|8tLVhrAnEmmFI9oBx/Rh56RINnc=|QUJDREVGR0hJSktMTU5PUA==|2026-12-01T10:15:30Z|digest
+digest_dt_diff|admin|s3cret pass|5UdTHds0PftHOeWTAGSED1hARFg=|enp6enp6enp6enp6enp6eg==|2026-12-01T09:15:30Z|digest
+digest_dt_diff_epoch|root|pw|yU3v7sfrjJvCFz1rEdQiOAQYcNw=|AQIDBAUGBwgJCgsMDQ4PEA==|1970-01-01T00:00:00Z|digest
+text|admin|s3cret pass|s3cret pass|||text

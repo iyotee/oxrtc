@@ -1,0 +1,14 @@
+{
+  "id": "val-re2-end-of-text-refused",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4"
+  ],
+  "note": "`\\Z` is not RE2.",
+  "file": "paths:\n  ~^cam\\Z: {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid regular expression: ^cam\\Z"
+  }
+}

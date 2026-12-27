@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import psutil
@@ -23,6 +24,11 @@ import psutil
 @dataclass
 class TreeSampler:
     root_pid: int
+    #: Extra process ids to fold into the tree beside the root's own descendants (F19B1): a
+    #: contender that records with a process of its own, not spawned by the server under test
+    #: (servers/ffmpeg_seg.py's segment-writing FFmpegs, siblings of go2rtc, not its children).
+    #: Called once a sample, so a short-lived helper that has already exited is just not counted.
+    extra_pids: Callable[[], list[int]] | None = None
     interval: float = 1.0
     max_samples: int = 7 * 24 * 3600  # bounded: a week at 1 Hz
     samples: list[dict] = field(default_factory=list)
@@ -39,6 +45,9 @@ class TreeSampler:
     #: CPU already used when a process was first seen in the FIRST sample (the server's start-up).
     _base: dict[tuple[int, float], float] = field(default_factory=dict, repr=False)
     _first_done: bool = field(default=False, repr=False)
+    #: Cumulative (bytes written, write operations) of every process seen, by key: a process that exits keeps
+    #: what it wrote in the sum (F19B2: REC1's write bytes/s and ops/s).
+    _io: dict[tuple[int, float], tuple[int, int]] = field(default_factory=dict, repr=False)
     #: time.monotonic() when sampling began (every sample's `t` counts from it), None before.
     t0: float | None = field(default=None, repr=False)
 
@@ -80,9 +89,20 @@ class TreeSampler:
         elif created != self._root_created:
             return []  # the server exited and its pid now belongs to another process
         try:
-            return [root, *root.children(recursive=True)]
+            tree = [root, *root.children(recursive=True)]
         except psutil.NoSuchProcess:
-            return [root]
+            tree = [root]
+        seen = {p.pid for p in tree}
+        for pid in (self.extra_pids() if self.extra_pids else []):
+            if pid in seen:
+                continue
+            try:
+                extra = psutil.Process(pid)
+                tree += [extra, *extra.children(recursive=True)]
+                seen.add(pid)
+            except psutil.NoSuchProcess:
+                continue
+        return tree
 
     def sample_once(self, t0: float, previous: dict | None) -> dict:
         now = time.monotonic()
@@ -102,6 +122,11 @@ class TreeSampler:
                         self._camera[key] = None if self._is_root[key] else _camera_of(proc)
                     threads += proc.num_threads()
                     handles += proc.num_handles() if hasattr(proc, "num_handles") else proc.num_fds()
+                    try:
+                        io = proc.io_counters()
+                        self._io[key] = (io.write_bytes, io.write_count)
+                    except (psutil.AccessDenied, AttributeError):
+                        pass  # a platform or a process with no counters: the series just stays flat
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
             self._cpu[key] = times.user + times.system
@@ -133,6 +158,8 @@ class TreeSampler:
             "threads": threads,
             "handles": handles,
             "machine_cpu_pct": psutil.cpu_percent(None),
+            "write_bytes": sum(v[0] for v in self._io.values()),
+            "write_ops": sum(v[1] for v in self._io.values()),
         }
         if previous is not None:
             dt = sample["t"] - previous["t"]
@@ -189,6 +216,14 @@ def background_load(seconds: float = 3.0, top: int = 5) -> dict:
     }
 
 
+def _rate(first: dict, last: dict, key: str) -> float | None:
+    """How fast a cumulative counter grew between two samples; None when a sample lacks it or no time passed."""
+    span = last["t"] - first["t"]
+    if span <= 0 or first.get(key) is None or last.get(key) is None:
+        return None
+    return (last[key] - first[key]) / span
+
+
 def summarize(samples: list[dict], skip_s: float = 2.0) -> dict:
     """Per-run figures from the samples: means over the steady part (after `skip_s`)."""
     steady = [s for s in samples if s.get("t", 0) >= skip_s and "cpu_pct_core" in s]
@@ -220,6 +255,8 @@ def summarize(samples: list[dict], skip_s: float = 2.0) -> dict:
         "rss_mb_max": max(s["rss_mb"] for s in steady),
         "private_mb_mean": mean("private_mb"),
         "machine_cpu_pct_mean": mean("machine_cpu_pct"),
+        "write_bytes_per_s": _rate(first, last, "write_bytes"),
+        "write_ops_per_s": _rate(first, last, "write_ops"),
         "handles_max": max(s["handles"] for s in steady),
         "threads_max": max(s["threads"] for s in steady),
     }

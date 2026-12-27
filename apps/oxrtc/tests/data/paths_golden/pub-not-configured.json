@@ -1,0 +1,34 @@
+{
+  "id": "pub-not-configured",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A publisher on a name that is not configured is refused like a reader.",
+  "file": "paths:\n  live: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "publish",
+      "id": "p1",
+      "name": "zzz",
+      "steps": {
+        "announce": 400
+      }
+    },
+    {
+      "do": "publish",
+      "id": "p2",
+      "name": "live",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    }
+  ]
+}

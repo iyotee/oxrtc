@@ -89,6 +89,58 @@ def decode_rgba(
     return value
 
 
+#: What a presented picture is (F24B1, always-available streams): the camera's own (its code squares are black or
+#: white), a slate (every square the same mid-grey), a dark one (every square near black: MediaMTX's own default
+#: slate reads 2 on all twelve, measured on its embedded offline_h264.mp4) or anything else.
+CAMERA, SLATE, DARK_SLATE, OTHER = "camera", "slate", "dark", "other"
+#: A code square at or below DARK is black, at or above LIGHT white: a camera's picture has only those two.
+DARK, LIGHT = 64, 192
+#: A dark slate: every square at or below this.
+DARK_FLAT = 32
+#: A slate's squares all read between these (a mid-grey slate of #808080 reads about 125 once decoded), and within
+#: SLATE_SPREAD of one another.
+SLATE_LOW, SLATE_HIGH, SLATE_SPREAD = 72, 184, 40
+
+
+def square_luma(
+    pixels: bytes | Sequence[int], width: int, video_width: int, reference_width: int, bits: int = BITS
+) -> list[float] | None:
+    """The brightness (mean of R, G, B) at the centre of each code square, or None when the band is unreadable."""
+    if video_width <= 0 or reference_width <= 0 or width <= 0:
+        return None
+    square = SQUARE * video_width / reference_width
+    y = int(0.5 * square)
+    out = []
+    for bit in range(bits):
+        x = int((bit + 0.5) * square)
+        i = (y * width + x) * 4
+        if x >= width or i + 2 >= len(pixels):
+            return None
+        out.append((pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3)
+    return out
+
+
+def classify_luma(samples: Sequence[float] | None) -> str:
+    """`camera`: every square black or white and the picture is not one flat colour; `slate`: every square the
+    same mid-grey; `dark`: every square near black; `other`: the rest (a white screen, a picture caught mid-decode,
+    an unreadable band). A camera picture whose code is 0 is all black (`dark`) and 4095 all white (`other`): one
+    picture in 4096 each, which the figures of always_metrics.py leave out of the camera's own."""
+    if not samples:
+        return OTHER
+    if all(s <= DARK or s >= LIGHT for s in samples):
+        if any(s <= DARK for s in samples) and any(s >= LIGHT for s in samples):
+            return CAMERA
+        return DARK_SLATE if all(s <= DARK_FLAT for s in samples) else OTHER
+    if all(SLATE_LOW <= s <= SLATE_HIGH for s in samples) and max(samples) - min(samples) <= SLATE_SPREAD:
+        return SLATE
+    return OTHER
+
+
+def classify_rgba(pixels: bytes | Sequence[int], width: int, video_width: int, reference_width: int) -> str:
+    """The kind of picture the band of RGBA pixels belongs to, as the browser probe reads it (clients/framecode.js)."""
+    return classify_luma(square_luma(pixels, width, video_width, reference_width))
+
+
 def step(previous: int, current: int) -> int:
     """Frames between two codes, modulo the wrap (0..MODULO-1)."""
     return (current - previous) % MODULO

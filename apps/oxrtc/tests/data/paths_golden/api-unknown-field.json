@@ -1,0 +1,28 @@
+{
+  "id": "api-unknown-field",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "An unknown field in a body is refused with the field's name.",
+  "file": "paths:\n  cam1: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 400,
+      "status": "error",
+      "error": "json: unknown field \"maxReader\""
+    },
+    {
+      "do": "api",
+      "http": 400,
+      "status": "error",
+      "error": "json: unknown field \"bogus\""
+    }
+  ]
+}

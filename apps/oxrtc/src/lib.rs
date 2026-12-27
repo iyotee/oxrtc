@@ -8,18 +8,31 @@
 
 pub mod app;
 pub mod backends;
+pub mod backends_publish;
+pub mod backends_talk;
 pub mod check;
 pub mod cli;
+pub mod cli_auth;
+pub mod cli_auth_check;
 pub mod cli_service;
 pub mod clock;
 pub mod confine;
 pub mod daemon;
+mod diag;
+pub mod ffmpeg_probes;
+pub mod gap;
+pub mod hass;
+mod ingest;
 pub mod listen;
-pub mod log_file;
-pub mod log_memory;
-pub mod log_writer;
 pub mod logging;
 mod memory;
+mod observe;
+pub mod onvif;
+mod onvif_device;
+pub mod paths;
+pub mod record;
+mod recordings;
+pub mod reload;
 #[cfg(windows)]
 pub mod service;
 pub mod supervisor;

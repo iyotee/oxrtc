@@ -122,14 +122,7 @@ pub fn parse_offer(sdp: &str) -> Result<(SdpOffer, OfferedCodecs), WhepError> {
                     named.push(name);
                 }
             }
-            let codec = match spec.codec {
-                RtcCodec::H264 => Codec::H264,
-                RtcCodec::H265 => Codec::H265,
-                RtcCodec::Opus => Codec::Opus,
-                RtcCodec::PCMA if spec.clock_rate.get() == 8000 => Codec::Pcma,
-                RtcCodec::PCMU if spec.clock_rate.get() == 8000 => Codec::Pcmu,
-                _ => continue,
-            };
+            let Some(codec) = crate::codecs::from_rtc(spec.codec, spec.clock_rate.get()) else { continue };
             if !seen.contains(&codec) {
                 seen.push(codec);
             }

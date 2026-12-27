@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tr2:GetSnapshotUri xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><tr2:ProfileToken>p1</tr2:ProfileToken></tr2:GetSnapshotUri></s:Body></s:Envelope>

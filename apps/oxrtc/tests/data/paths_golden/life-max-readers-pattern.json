@@ -1,0 +1,61 @@
+{
+  "id": "life-max-readers-pattern",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M8"
+  ],
+  "note": "maxReaders on a pattern counts per name, not per pattern.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n    maxReaders: 1\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "read",
+      "name": "cam1",
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 200
+        },
+        "setup": 400
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: maximum reader count reached"
+      ]
+    },
+    {
+      "do": "read",
+      "name": "cam2",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    }
+  ]
+}

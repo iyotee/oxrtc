@@ -1,0 +1,45 @@
+{
+  "id": "life-reload-pattern-rematch",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M10"
+  ],
+  "note": "A name served by a pattern that is replaced by a new pattern is re-matched.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "reload",
+      "alive": {
+        "r1": true
+      },
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "~^cam(\\d+)$",
+          "ready": true,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 1
+        }
+      ]
+    }
+  ]
+}

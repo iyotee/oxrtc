@@ -1,0 +1,4 @@
+Unknown encoder 'h264_nvenc'
+[h264_nvenc @ 0000021ab4c3d740] Cannot load nvcuda.dll
+Error selecting an encoder
+Error opening output file

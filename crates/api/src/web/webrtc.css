@@ -1,0 +1,12 @@
+/* webrtc.html: go2rtc's page is a black window with a video filling it; so is this one. */
+html, body { margin: 0; padding: 0; height: 100%; width: 100%; background: #000; color: #e6edf3;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+video { display: block; height: 100%; width: 100%; background: #000; }
+#notice { position: fixed; left: 0.75rem; right: 0.75rem; top: 0.75rem; max-width: 42rem; padding: 0.6rem 0.9rem;
+  background: rgba(11, 15, 20, 0.88); border-left: 4px solid #4aa3ff; border-radius: 6px; }
+#notice[data-kind="bad"] { border-left-color: #ff6b6b; }
+#notice[data-kind="warn"] { border-left-color: #f2c14e; }
+#notice p { margin: 0.2rem 0; }
+#notice a { color: #8ec5ff; }
+#notice button { font: inherit; padding: 0.3rem 0.8rem; border-radius: 6px; border: 1px solid #8ec5ff; background: transparent; color: inherit; cursor: pointer; }
+#notice button:focus-visible, #notice a:focus-visible { outline: 2px solid #8ec5ff; outline-offset: 2px; }

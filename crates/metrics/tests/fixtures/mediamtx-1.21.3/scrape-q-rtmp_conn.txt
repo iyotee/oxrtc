@@ -1,0 +1,11 @@
+# RTMP connections
+# The remoteAddr label is deprecated.
+rtmp_conns{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 1
+rtmp_conns_inbound_bytes{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 3432
+rtmp_conns_outbound_bytes{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 986340
+rtmp_conns_outbound_frames_discarded{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 0
+
+# RTMP connections (deprecated)
+rtmp_conns_bytes_received{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 3432
+rtmp_conns_bytes_sent{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 986340
+

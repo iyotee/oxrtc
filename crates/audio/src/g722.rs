@@ -1,7 +1,9 @@
-//! The G.722 encoder (ITU-T G.722, 64 kbit/s mode): 16 kHz sound split by
-//! the transmit quadrature mirror filter into two sub-bands of 8 kHz, the
-//! lower one coded on 6 bits and the upper on 2 by adaptive differential PCM,
-//! one byte per pair of input samples.
+//! The G.722 encoder and decoder (ITU-T G.722, 64 kbit/s mode): 16 kHz sound
+//! split by the transmit quadrature mirror filter into two sub-bands of 8
+//! kHz, the lower one coded on 6 bits and the upper on 2 by adaptive
+//! differential PCM, one byte per pair of input samples. The decoder runs the
+//! same two predictors on what it receives and joins the bands again with the
+//! receive filter (modes 2 and 3, 56 and 48 kbit/s, are not carried by RTP).
 //!
 //! Written from the recommendation's block descriptions (QMF, then for each
 //! band SUBTRA, QUANTL/QUANTH, INVQAL/INVQAH, LOGSCL/LOGSCH, SCALEL/SCALEH and
@@ -9,8 +11,7 @@
 //! FILTEZ, PREDIC), its tables, and its arithmetic: 16-bit saturation and
 //! arithmetic shifts. RTP carries it at a clock of 8000 (RFC 3551: an error
 //! of the original specification kept for compatibility). Equal, bit for
-//! bit, to FFmpeg's encoder on tones and on silence, and checked against
-//! FFmpeg's `g722` encoder and decoder (`tests/g722.rs`).
+//! bit, to FFmpeg's `g722` encoder and decoder (`tests/g722.rs`).
 
 /// The transmit QMF's coefficients, h0 to h11 (the filter is symmetric:
 /// h23 to h12 are the same).
@@ -28,6 +29,14 @@ const ILN: [i32; 31] = [
 const ILP: [i32; 31] = [
     0, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34,
     33, 32,
+];
+/// INVQBL's 6-bit reconstruction levels (the decoder's output; the predictor
+/// of both ends adapts to the 4-bit ones below).
+const QM6: [i32; 64] = [
+    -136, -136, -136, -136, -24808, -21904, -19008, -16704, -14984, -13512, -12280, -11192, -10232, -9360, -8576,
+    -7856, -7192, -6576, -6000, -5456, -4944, -4464, -4008, -3576, -3168, -2776, -2400, -2032, -1688, -1360, -1040,
+    -728, 24808, 21904, 19008, 16704, 14984, 13512, 12280, 11192, 10232, 9360, 8576, 7856, 7192, 6576, 6000, 5456,
+    4944, 4464, 4008, 3576, 3168, 2776, 2400, 2032, 1688, 1360, 1040, 728, 432, 136, -432, -136,
 ];
 /// INVQAL's 4-bit reconstruction levels.
 const QM4: [i32; 16] =
@@ -144,14 +153,26 @@ impl Band {
         let magnitude = if el >= 0 { el } else { -(el + 1) };
         let interval = (1..30).find(|&i| magnitude < (at(&Q6, i) * self.det) >> 12).unwrap_or(30);
         let code = if el < 0 { at(&ILN, interval) } else { at(&ILP, interval) };
-        // INVQAL: the 4-bit difference the decoder's predictor sees.
-        let four = (code >> 2) as usize;
+        self.adapt_low((code >> 2) as usize);
+        code
+    }
+
+    /// INVQAL, LOGSCL, SCALEL and the predictor after the 4-bit code `four`
+    /// (the same at both ends of the link).
+    fn adapt_low(&mut self, four: usize) {
         let dl = (self.det * at(&QM4, four)) >> 15;
-        // LOGSCL, SCALEL.
         self.nb = (((self.nb * 127) >> 7) + at(&WL, at(&RL42, four))).clamp(0, 18432);
         self.scale(8);
         self.adapt(dl);
-        code
+    }
+
+    /// INVQAH, LOGSCH, SCALEH and the predictor after the 2-bit code `code`
+    /// (the same at both ends of the link).
+    fn adapt_high(&mut self, code: usize) {
+        let dh = (self.det * at(&QM2, code)) >> 15;
+        self.nb = (((self.nb * 127) >> 7) + at(&WH, at(&RH2, code))).clamp(0, 22528);
+        self.scale(10);
+        self.adapt(dh);
     }
 
     /// The upper band's 2-bit code of `xh`, and the band adapted to it.
@@ -161,11 +182,7 @@ impl Band {
         let magnitude = if eh >= 0 { eh } else { -(eh + 1) };
         let level = if magnitude >= (564 * self.det) >> 12 { 2 } else { 1 };
         let code = if eh < 0 { at(&IHN, level) } else { at(&IHP, level) };
-        // INVQAH, LOGSCH, SCALEH.
-        let dh = (self.det * at(&QM2, code as usize)) >> 15;
-        self.nb = (((self.nb * 127) >> 7) + at(&WH, at(&RH2, code as usize))).clamp(0, 22528);
-        self.scale(10);
-        self.adapt(dh);
+        self.adapt_high(code as usize);
         code
     }
 }
@@ -233,6 +250,64 @@ impl Encoder {
         let low = self.low.encode_low(xl);
         let high = self.high.encode_high(xh);
         ((high << 6) | low) as u8
+    }
+}
+
+/// A G.722 decoder at 64 kbit/s: a byte in, two 16 kHz samples out. Every
+/// byte value is a valid code, so there is nothing to refuse, and the
+/// arithmetic saturates as the recommendation's: any input gives a bounded
+/// output.
+#[derive(Debug, Clone)]
+pub struct Decoder {
+    /// The receive QMF's delay line, oldest first: the sums and differences
+    /// of the two bands, alternating.
+    x: [i32; 24],
+    low: Band,
+    high: Band,
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Decoder {
+    /// A decoder in the recommendation's reset state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { x: [0; 24], low: Band::new(32), high: Band::new(8) }
+    }
+
+    /// Decodes `coded` (after the previous call's) and appends two samples
+    /// per byte to `out`.
+    pub fn decode(&mut self, coded: &[u8], out: &mut Vec<i16>) {
+        out.reserve(coded.len() * 2);
+        for &byte in coded {
+            let (first, second) = self.decode_byte(byte);
+            out.push(first);
+            out.push(second);
+        }
+    }
+
+    fn decode_byte(&mut self, byte: u8) -> (i16, i16) {
+        let (low, high) = (usize::from(byte & 63), usize::from(byte >> 6));
+        // INVQBL and INVQAH, then RECONS: the bands as the encoder's own
+        // predictor sees them, held to 15 bits.
+        let rl = (self.low.s + ((self.low.det * at(&QM6, low)) >> 15)).clamp(-16384, 16383);
+        let rh = (self.high.s + ((self.high.det * at(&QM2, high)) >> 15)).clamp(-16384, 16383);
+        self.low.adapt_low(low >> 2);
+        self.high.adapt_high(high);
+        // The receive QMF: the newest sum and difference in, both outputs kept.
+        self.x.copy_within(2..24, 0);
+        self.x[22] = rl + rh;
+        self.x[23] = rl - rh;
+        let (mut first, mut second) = (0i32, 0i32);
+        for (i, &h) in QMF.iter().enumerate() {
+            second += at(&self.x, 2 * i) * h;
+            first += at(&self.x, 2 * i + 1) * at(&QMF, 11 - i);
+        }
+        (sat(first >> 11) as i16, sat(second >> 11) as i16)
     }
 }
 

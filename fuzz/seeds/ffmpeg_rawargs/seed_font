@@ -1,0 +1,1 @@
+-vf "drawtext=text=hi there:fontsize=20,scale=1:1"

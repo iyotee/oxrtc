@@ -1,0 +1,67 @@
+{
+  "id": "sel-not-configured",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "With no pattern and no all_others, a name that is not a path is refused with 400 and the words in the log only.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "nothere": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: path 'nothere' is not configured",
+        "[API] path not found"
+      ]
+    },
+    "cam": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: path 'cam' is not configured",
+        "[API] path not found"
+      ]
+    },
+    "cam1x": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: path 'cam1x' is not configured",
+        "[API] path not found"
+      ]
+    },
+    "a/b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: path 'a/b' is not configured",
+        "[API] path not found"
+      ]
+    }
+  }
+}

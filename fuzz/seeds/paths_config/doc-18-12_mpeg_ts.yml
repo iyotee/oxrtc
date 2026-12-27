@@ -1,0 +1,3 @@
+paths:
+  mypath:
+    source: udp+mpegts://ip:port

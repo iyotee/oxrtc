@@ -1,0 +1,46 @@
+[package]
+name = "oxrtc-tplink"
+description = "TP-Link camera sources for oxrtc: the Tapo and Vigi session layer (auth, key exchange, decrypt) of tpl1 - a library, not yet a registered scheme."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# Exposes the `fuzzing` harness to the cargo-fuzz target in `fuzz/`. Never
+# enabled by a build of the server.
+fuzzing = []
+# A Tapo/Vigi camera in Rust (`oxrtc_tplink::fake`), for the oracle test and
+# for the scheme built on this crate. Never enabled by a build of the server.
+fake = ["tokio/rt"]
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-net.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["time", "io-util", "net"] }
+# The admin-password hash a Tapo camera's challenge selects by its
+# `encrypt_type` (md-5 already used by http-client, rtsp-server, webrtc).
+md-5 = "0.10"
+sha2 = "0.10"
+# The AES-128-CBC block cipher of the Key-Exchange header; CBC itself is
+# written by hand over it (crates/tplink/src/aes_cbc.rs), because the IV is
+# restored before every multipart part, which the `cbc` crate's streaming
+# mode does not expose.
+aes = "0.9"
+# The same Basic/Digest client retina and oxrtc-http-client use for a
+# challenge-response: RFC 2617/7616 is standard past the admin-password
+# derivation, which is Tapo/Vigi-specific and stays in this crate.
+http-auth = "0.1.10"
+
+[dev-dependencies]
+# This crate with its own `fake` feature: what `tests/go2rtc_oracle.rs` builds on.
+oxrtc-tplink = { path = ".", features = ["fake"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "process"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

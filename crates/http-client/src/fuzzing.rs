@@ -2,6 +2,10 @@
 //! property tests: any bytes, cut anywhere, give the same pictures, within the
 //! bounds, without a panic.
 
+mod hls;
+
+pub use hls::hls_http_head_bytes;
+
 use crate::multipart::{Parser, body_of};
 
 /// Pictures of at most this many bytes, in the harness: small enough for a

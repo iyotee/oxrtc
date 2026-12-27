@@ -16,6 +16,7 @@ mod retry;
 pub(crate) mod servers;
 mod transactions;
 pub(crate) mod url;
+mod wanted;
 
 pub(crate) use allocation::{Allocation, Credentials};
 pub(crate) use reflexive::Reflexive;

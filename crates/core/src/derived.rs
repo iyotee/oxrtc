@@ -76,20 +76,20 @@ impl Hub {
             return Err(HubError::TooManySources);
         }
         let name = format!("{}#{key}", base.name());
-        let ctx = FactoryCtx { hub: self.me(), stream: name.clone() };
+        let ctx = FactoryCtx::new(self.me(), name.clone());
         let mut built = Vec::with_capacity(sources.len());
         for (index, raw) in sources.iter().enumerate() {
             let spec = SourceSpec::parse(raw).map_err(|error| HubError::Spec { index, error })?;
             let driver = self.drivers().build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
             built.push(match driver.alias() {
                 Some(alias) => Source::Alias { spec, alias: alias.clone() },
-                None => Source::Slot(Slot::new(spec, driver, self.limits(), self.epoch())),
+                None => Source::Slot(Slot::new(spec, driver, self.limits_cell(), self.epoch())),
             });
         }
         if !built.iter().any(|source| matches!(source, Source::Slot(_))) {
             return Err(invalid("a derived stream needs a source of its own, not an alias"));
         }
-        let stream = Stream::new(name, built, self.limits().clone(), self.me());
+        let stream = Stream::new(name, built, self.limits_cell().clone(), self.me());
         let mut derived = base.derived.lock();
         // Under the lock `close` takes: a base closed now closes nothing
         // added after it.

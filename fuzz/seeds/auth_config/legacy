@@ -1,0 +1,2 @@
+api: {username: admin, password: adminpassword1}
+rtsp: {local_auth: false}

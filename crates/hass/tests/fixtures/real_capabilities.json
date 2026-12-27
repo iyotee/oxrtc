@@ -1,0 +1,104 @@
+{
+ "auth": {
+  "type": "auth_ok"
+ },
+ "ha_version": "2026.11.3",
+ "steps": [
+  {
+   "name": "capabilities camera.cam1",
+   "received": [
+    {
+     "dt_ms": 4,
+     "message": {
+      "id": 1,
+      "result": {
+       "frontend_stream_types": [
+        "web_rtc",
+        "hls"
+       ],
+       "two_way_audio": false
+      },
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.cam1",
+    "id": 1,
+    "type": "camera/capabilities"
+   }
+  },
+  {
+   "name": "capabilities camera.probe",
+   "received": [
+    {
+     "dt_ms": 7,
+     "message": {
+      "id": 2,
+      "result": {
+       "frontend_stream_types": [
+        "web_rtc"
+       ],
+       "two_way_audio": false
+      },
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.probe",
+    "id": 2,
+    "type": "camera/capabilities"
+   }
+  },
+  {
+   "name": "capabilities camera.cam2",
+   "received": [
+    {
+     "dt_ms": 8,
+     "message": {
+      "id": 3,
+      "result": {
+       "frontend_stream_types": [
+        "web_rtc",
+        "hls"
+       ],
+       "two_way_audio": false
+      },
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.cam2",
+    "id": 3,
+    "type": "camera/capabilities"
+   }
+  },
+  {
+   "name": "capabilities camera.nothere",
+   "received": [
+    {
+     "dt_ms": 6,
+     "message": {
+      "error": {
+       "code": "home_assistant_error",
+       "message": "Camera not found"
+      },
+      "id": 4,
+      "success": false,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.nothere",
+    "id": 4,
+    "type": "camera/capabilities"
+   }
+  }
+ ]
+}

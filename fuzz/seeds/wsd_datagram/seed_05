@@ -1,0 +1,1 @@
+0<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"><e:Body><d:Bye><w:EndpointReference><w:Address>urn:uuid:cam-1</w:Address></w:EndpointReference></d:Bye></e:Body></e:Envelope>

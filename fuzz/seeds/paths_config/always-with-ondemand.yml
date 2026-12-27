@@ -1,0 +1,7 @@
+paths:
+  a:
+    source: rtsp://h/x
+    alwaysAvailable: yes
+    sourceOnDemand: yes
+    alwaysAvailableTracks:
+      - codec: H264

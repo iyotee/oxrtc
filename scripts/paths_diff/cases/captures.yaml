@@ -1,0 +1,86 @@
+# What a pattern's groups and a reader's query become in a source URL (M7), seen by the camera server's log.
+cases:
+  - id: cap-g-basic
+    facts: [M7]
+    note: "$G1 is the first group of the matching pattern."
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [cam1, cam2]
+    play: true
+
+  - id: cap-g12-rule
+    facts: [M7]
+    note: "$G12 is the twelfth group, not $G1 followed by 2 (replaced from the highest number down)."
+    paths:
+      '~^x(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(\d+)$': {source: "rtsp://{camera}/camera/$G12", sourceOnDemand: true}
+    names: [xabcdefghijk12]
+
+  - id: cap-g-out-of-range
+    facts: [M7]
+    note: "A $G beyond the pattern's groups is not an error: the text stays literal in the request."
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G5", sourceOnDemand: true}
+    names: [cam1]
+
+  - id: cap-g-whole-match
+    facts: [M7]
+    note: "$G0 is not defined; the text stays literal in the request."
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G0", sourceOnDemand: true}
+    names: [cam1]
+
+  - id: cap-named-group
+    facts: [M4, M7]
+    note: A named group counts as a group by number.
+    paths:
+      '~^cam(?P<n>\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [cam2]
+
+  - id: cap-g-in-host
+    facts: [M7]
+    note: A capture may stand in the host of a source; MediaMTX accepts the file (a client chooses the machine).
+    paths:
+      '~^h(\d+)$': {source: "rtsp://127.0.0.$G1:9/x", sourceOnDemand: true, sourceOnDemandStartTimeout: 2s}
+    names: [h1]
+
+  - id: cap-g-in-port
+    facts: [M7]
+    note: A capture may stand in the port; the camera was reached on the port the name gave.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://127.0.0.1:$G1/camera/1", sourceOnDemand: true}
+    names: ["cam{camera_port}"]
+
+  - id: cap-mtx-path
+    facts: [M7]
+    note: "$MTX_PATH is NOT expanded in a source (MediaMTX 1.21.3 asks the camera for the literal text): it is a hook variable only. The plan said otherwise."
+    paths:
+      '~^(a/b|cam1|x)$': {source: "rtsp://{camera}/$MTX_PATH", sourceOnDemand: true}
+    names: [cam1, a/b, x]
+
+  - id: cap-query-basic
+    facts: [M7]
+    note: "$MTX_QUERY is the first reader's query, pasted verbatim into the source; a later reader of the same name sees the source the first one opened (names are asked in order)."
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1?$MTX_QUERY", sourceOnDemand: true}
+    names: ["cam1?token=abc&x=1", "cam2?a=b", "cam1?"]
+
+  - id: cap-query-specials
+    facts: [M7]
+    note: A query holding `#`, `&`, `%20` and a space-like escape reaches the camera as written.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1?$MTX_QUERY", sourceOnDemand: true}
+    names: ["cam1?a=%23b&c=d%20e", "cam2?q=1#frag"]
+
+  - id: cap-query-ignored-by-name
+    facts: [M1, M7]
+    note: The query is not part of the name; an exact entry is selected with a query on the URL.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: ["cam1?x=1", "cam1?"]
+
+  - id: cap-g-in-userinfo
+    facts: [M7]
+    note: A capture in the password of a source URL; the file's verdict.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://u:$G1@127.0.0.2:9/x", sourceOnDemand: true, sourceOnDemandStartTimeout: 2s}
+    names: [cam1]

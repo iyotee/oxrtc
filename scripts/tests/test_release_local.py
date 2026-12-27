@@ -93,6 +93,35 @@ class Builder(unittest.TestCase):
         self.assertEqual(release.builder_for(release.PLATFORMS["linux-arm64"], "x86_64-unknown-linux-gnu", "cargo"), "cargo")
 
 
+class ShortPaths(unittest.TestCase):
+    """cmake hands the C compiler 8.3 paths: a trim made of the long name alone
+    leaves `C:\\Users\\RUNNER~1\\CARGO~1\\registry\\...` in `__FILE__`."""
+
+    ENVIRON = {"HOME": "C:\\Users\\runneradmin", "CARGO_HOME": "C:\\Users\\runneradmin\\.cargo", "RUSTUP_HOME": "C:\\Users\\runneradmin\\.rustup"}
+
+    def test_a_short_form_is_mapped_and_trimmed_as_well_as_the_long_one(self):
+        shorts = {"C:\\Users\\runneradmin\\.cargo": "C:\\Users\\RUNNER~1\\CARGO~1"}
+        with mock.patch.object(release, "short_form", side_effect=lambda path: shorts.get(path)):
+            maps = release.path_prefix_maps(self.ENVIRON)
+            made = release.build_environment(release.PLATFORMS["windows-amd64"], self.ENVIRON)
+        self.assertIn(("C:\\Users\\RUNNER~1\\CARGO~1", "/cargo"), maps)
+        self.assertIn(("C:\\Users\\runneradmin\\.cargo", "/cargo"), maps)
+        self.assertIn("/d1trimfile:C:\\Users\\RUNNER~1\\CARGO~1", made["CFLAGS_x86_64_pc_windows_msvc"])
+        self.assertIn("--remap-path-prefix=C:\\Users\\RUNNER~1\\CARGO~1=/cargo", made["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"])
+
+    def test_off_windows_there_is_no_short_form(self):
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertIsNone(release.short_form("/home/runner/.cargo"))
+
+    @unittest.skipUnless(sys.platform == "win32", "8.3 names are Windows'")
+    def test_a_real_directory_with_a_long_name_has_a_short_one(self):
+        with tempfile.TemporaryDirectory(prefix="a long directory name ") as scratch:
+            short = release.short_form(scratch)
+            if short is not None:  # a volume with 8.3 names turned off has none
+                self.assertIn("~", short)
+                self.assertLess(len(short), len(scratch))
+
+
 class Zig(unittest.TestCase):
     def test_a_zig_already_named_or_on_the_path_is_used(self):
         named = {"CARGO_ZIGBUILD_ZIG_PATH": "/opt/zig", "PATH": ""}
@@ -252,7 +281,12 @@ class CheckBinary(unittest.TestCase):
             c = made[release.variable_for("CFLAGS_", platform.target)]
             for source, replacement in (("/home/builder/.cargo", "/cargo"), ("/home/builder/.rustup", "/rustup"), (str(release.ROOT), "/oxrtc")):
                 self.assertIn(f"--remap-path-prefix={source}={replacement}", rust, name)
-                if platform.windows:
+                if platform.windows and platform.target.startswith("aarch64"):
+                    # clang-cl (aws-lc) takes /clang:-ffile-prefix-map, cl (libopus)
+                    # /d1trimfile, and each ignores the other's: both are given.
+                    self.assertIn(f"/clang:-ffile-prefix-map={source}={replacement}", c, name)
+                    self.assertIn(f"/d1trimfile:{source}", c, name)
+                elif platform.windows:
                     self.assertIn(f"/d1trimfile:{source}", c, name)
                 else:
                     self.assertIn(f"-ffile-prefix-map={source}={replacement}", c, name)

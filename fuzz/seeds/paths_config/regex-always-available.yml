@@ -1,0 +1,3 @@
+paths:
+  '~^a$':
+    alwaysAvailable: yes

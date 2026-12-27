@@ -342,7 +342,7 @@ async fn what_cannot_be_pushed_is_said_when_it_is_asked() {
     assert!(matches!(add("cam", "to:nowhere"), Err(PushRefusal::Spec(SpecError::Invalid(_)))));
     assert!(matches!(add("cam", "nonsense"), Err(PushRefusal::Spec(_))));
     assert_eq!(add("gone", "to://h/a/k"), Err(PushRefusal::NoStream));
-    assert_eq!(add("a b", "to://h/a/k"), Err(PushRefusal::BadName));
+    assert_eq!(add("a#b", "to://h/a/k"), Err(PushRefusal::BadName));
     assert!(r.hub.pushes().is_empty());
 }
 

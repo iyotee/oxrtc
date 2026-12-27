@@ -75,4 +75,16 @@ impl Slots {
         };
         Some(Slot { _total: total, _address: address })
     }
+
+    /// How many are open now, against [`Self::new`]'s `max` (F21C1's
+    /// `/api/v1/listeners` and `/limits`): `max` less the semaphore's permits
+    /// still free.
+    pub(crate) fn used(&self) -> usize {
+        self.max.saturating_sub(self.total.available_permits())
+    }
+
+    /// The bound given to [`Self::new`].
+    pub(crate) fn max(&self) -> usize {
+        self.max
+    }
 }

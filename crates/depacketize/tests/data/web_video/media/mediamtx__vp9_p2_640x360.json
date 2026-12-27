@@ -1,0 +1,221 @@
+{
+ "lowLatency": {
+  "variant": "lowLatency",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP9"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP9",
+     "codecProps": {
+      "profile": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 200,
+   "text": "#EXTM3U\n#EXT-X-VERSION:10\n#EXT-X-INDEPENDENT-SEGMENTS\n\n#EXT-X-STREAM-INF:BANDWIDTH=277824,AVERAGE-BANDWIDTH=277824,CODECS=\"vp09.02.10.10\",RESOLUTION=640x360\nvideo1_stream.m3u8?session=1533f2c2-5cc8-407e-9e57-d6b923d9b91a\n"
+  },
+  "codecs": [
+   "vp09.02.10.10"
+  ],
+  "media": {
+   "status": 200,
+   "target_duration": "2",
+   "has_parts": true,
+   "version": "10"
+  },
+  "init": {
+   "status": 200,
+   "bytes": 655,
+   "sample_entries": [
+    {
+     "type": "vp09",
+     "size": 126,
+     "width": 640,
+     "height": 360,
+     "children": [
+      {
+       "type": "vpcC",
+       "size": 20,
+       "hex": "01000000020aa20000000000"
+      },
+      {
+       "type": "btrt",
+       "size": 20,
+       "hex": "00000000000f4240000f4240"
+      }
+     ]
+    }
+   ]
+  },
+  "segment": {
+   "status": 401,
+   "bytes": 46
+  },
+  "segment2": {
+   "status": 401,
+   "bytes": 46
+  }
+ },
+ "fmp4": {
+  "variant": "fmp4",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP9"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP9",
+     "codecProps": {
+      "profile": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 200,
+   "text": "#EXTM3U\n#EXT-X-VERSION:10\n#EXT-X-INDEPENDENT-SEGMENTS\n\n#EXT-X-STREAM-INF:BANDWIDTH=274368,AVERAGE-BANDWIDTH=271900,CODECS=\"vp09.02.10.10\",RESOLUTION=640x360\nvideo1_stream.m3u8?session=a8072be0-dfb7-4379-8526-79675e8f2c47\n"
+  },
+  "codecs": [
+   "vp09.02.10.10"
+  ],
+  "media": {
+   "status": 200,
+   "target_duration": "2",
+   "has_parts": false,
+   "version": "10"
+  },
+  "init": {
+   "status": 200,
+   "bytes": 655,
+   "sample_entries": [
+    {
+     "type": "vp09",
+     "size": 126,
+     "width": 640,
+     "height": 360,
+     "children": [
+      {
+       "type": "vpcC",
+       "size": 20,
+       "hex": "01000000020aa20000000000"
+      },
+      {
+       "type": "btrt",
+       "size": 20,
+       "hex": "00000000000f4240000f4240"
+      }
+     ]
+    }
+   ]
+  },
+  "segment": {
+   "status": 200,
+   "bytes": 68592,
+   "ffprobe": {
+    "streams": [
+     {
+      "index": 0,
+      "codec_name": "vp9",
+      "profile": "Profile 2",
+      "codec_tag_string": "vp09",
+      "width": 640,
+      "height": 360,
+      "pix_fmt": "yuv420p10le",
+      "level": -99
+     }
+    ],
+    "stderr": ""
+   },
+   "frames_decoded": 50
+  },
+  "segment2": {
+   "status": 200,
+   "bytes": 67358,
+   "ffprobe": {
+    "streams": [
+     {
+      "index": 0,
+      "codec_name": "vp9",
+      "profile": "Profile 2",
+      "codec_tag_string": "vp09",
+      "width": 640,
+      "height": 360,
+      "pix_fmt": "yuv420p10le",
+      "level": -99
+     }
+    ],
+    "stderr": ""
+   },
+   "frames_decoded": 50
+  }
+ },
+ "mpegts": {
+  "variant": "mpegts",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP9"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP9",
+     "codecProps": {
+      "profile": 0
+     }
+    }
+   ]
+  },
+  "master": {
+   "status": 500,
+   "text": "{\"status\":\"error\",\"error\":\"muxer instance not available\"}"
+  }
+ },
+ "record": {
+  "files": [
+   "2026-12-14_09-37-05-315327.mp4",
+   "2026-12-14_09-43-38-492655.mp4"
+  ],
+  "bytes": 246430,
+  "sample_entries": [
+   {
+    "type": "vp09",
+    "size": 126,
+    "width": 640,
+    "height": 360,
+    "children": [
+     {
+      "type": "vpcC",
+      "size": 20,
+      "hex": "01000000020aa20000000000"
+     },
+     {
+      "type": "btrt",
+      "size": 20,
+      "hex": "00000000000f4240000f4240"
+     }
+    ]
+   }
+  ],
+  "ffprobe": {
+   "streams": [
+    {
+     "index": 0,
+     "codec_name": "vp9",
+     "profile": "Profile 2",
+     "codec_tag_string": "vp09",
+     "width": 640,
+     "height": 360,
+     "pix_fmt": "yuv420p10le",
+     "level": -99
+    }
+   ],
+   "stderr": ""
+  }
+ }
+}

@@ -86,6 +86,7 @@ fn ruleset(plan: &Plan) -> Result<Landlock, landlock::RulesetError> {
     let read = AccessFs::from_read(ABI_ASKED);
     let write: BitFlags<AccessFs> = read | AccessFs::WriteFile;
     let connect: BitFlags<AccessFs> = read | AccessFs::ResolveUnix;
+    let device: BitFlags<AccessFs> = write | AccessFs::IoctlDev;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(ABI_ASKED))?
         .scope(Scope::AbstractUnixSocket | Scope::Signal)?
@@ -93,6 +94,7 @@ fn ruleset(plan: &Plan) -> Result<Landlock, landlock::RulesetError> {
         .add_rules(path_beneath_rules(&plan.read, read))?
         .add_rules(path_beneath_rules(&plan.write, write))?
         .add_rules(path_beneath_rules(&plan.connect, connect))?
+        .add_rules(path_beneath_rules(&plan.devices, device))?
         .restrict_self()?;
     Ok(match status.ruleset {
         RulesetStatus::FullyEnforced => Landlock::Full,
