@@ -253,15 +253,45 @@ credential is needed (with `api.allow_unauthenticated` the answer is `204`
 and no cookie). The log says each refusal (at most once a second) and each
 login with the peer's address, never the credential or the session.
 
+When the API's principals are an authorizer's users (`Auth::Users`, F20H3:
+the engine of the `auth:` section's users), the same two bodies name a user:
+`{"username", "password"}`, or a token (`user:password` too, as the
+authorizer reads a bearer), and **any** principal may log in - a viewer of one
+stream, a user with no permission at all - because the login only says who
+the principal is. The session then holds that principal's grant, and every
+request that carries the cookie is asked what the grant allows (a stream the
+viewer has no `read` rule for is `403`, a listing shows only what it may
+read). A wrong password, an unknown name, a user whose `ips` list leaves out
+the peer and a user that needs no credential (`any`) are one `401` after the
+contract's 250 ms pause, counted as a failure of the address (the `429` rule
+above); an authorizer that cannot decide (its hashing gate is busy) is `503`
+with `Retry-After` and no failure. The session ends at the grant's end (a
+token's `exp`, a backend's `expireAt`) and as soon as the user is removed or
+changed (`Authorizer::is_current`, read at the session's next use).
+
 ### `GET /api/login`
 
 Whether the request's cookie names an open session (taken as every route
 takes it: from a page of this server) and which credentials a login takes:
 `200` `{"session": false, "methods": ["token", "password"]}` (`methods`
-empty with `api.allow_unauthenticated`), `Cache-Control: no-store`. No
+empty with `api.allow_unauthenticated`), `Cache-Control: no-store`. For the
+session of a user's login the answer adds `user`, `actions` (the actions the
+user has a rule for: `read`, `streams`, `api`...) and `expires` (RFC 3339, or
+`null`); `methods` then follows the users' credentials (`password` when a
+user has one, `token` when one is reached by a token). No
 credential is needed and none is read (a `token` in the query is ignored);
 never `401`, so that the login page asks it without a refusal in the
 browser's console. The login page goes straight on when `session` is true.
+
+### `GET /api/auth/whoami`
+
+Who the request's credential is and what it may do (F20H3), for a program as
+for a page: `200` `{"user": "viewer", "actions": ["read"], "expires": null,
+"session": false}`, `Cache-Control: no-store`. Any valid grant may ask (an
+`Authorization` header, or the session cookie, which sets `session`); `401`
+without one. With the API's own credential (`api.username`, `api.token`) the
+user is `api` and every action is listed (the `api.allow_*` switches still cap
+them); where the API is open it is `anonymous`.
 
 ### `POST /api/logout`
 

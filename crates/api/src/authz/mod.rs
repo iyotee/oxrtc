@@ -4,5 +4,6 @@
 //! against it. The action and protocol names are the contract's own
 //! (`oxrtc_core::auth`, F20A1).
 
+pub(crate) mod gate;
 pub mod routes;
 pub mod table;
