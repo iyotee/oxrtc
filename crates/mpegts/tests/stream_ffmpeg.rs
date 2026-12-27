@@ -119,7 +119,7 @@ async fn a_reader_that_joins_anywhere_gets_the_tables_and_a_keyframe() {
     joins_anywhere(dir.path(), &[&h264, &aac]).await;
 }
 
-/// A reader that joins at any byte: this crate's source at 30 offsets
+/// A reader that joins at any byte: this crate's source at 200 offsets
 /// (tracks, then a first picture that is a keyframe), FFmpeg at 6.
 async fn joins_anywhere(dir: &Path, media: &[&Media]) {
     // Three runs five seconds apart: a keyframe stays ahead of every offset in the first 60 %.
@@ -129,8 +129,8 @@ async fn joins_anywhere(dir: &Path, media: &[&Media]) {
     let refs: Vec<&Media> = runs.iter().collect();
     let bytes = feed(&mut mux_of(&refs, MuxOptions::default()), &refs);
     let bytes = &bytes[..];
-    for i in 0..30usize {
-        let at = i * (bytes.len() * 6 / 10) / 30 + (i * 37) % 188;
+    for i in 0..200usize {
+        let at = i * (bytes.len() * 6 / 10) / 200 + (i * 37) % 188;
         let mut source = TsSource::new();
         let mut events = Vec::new();
         for piece in bytes[at..].chunks(1316) {
