@@ -312,9 +312,9 @@ without a file, `404` when it cannot be read.
 merged, `${NAME}` replaced, the defaults of the keys nobody set filled in, and after each value `# source N: <file|inline|key>` or
 `# default` (`200` `application/yaml`). `&format=json` gives `{"config": <tree>, "provenance": {"api.listen": "source 1: x.yaml"},
 "sources": ["x.yaml"]}` (`format` is `yaml` or `json`, `400` otherwise). Same right as the file (`api.allow_config_read` or
-`api.allow_config_write`), but a secret is `***` even for a reader who may read the file: a key the registry marks secret, an `env:`
+`api.allow_config_write`), but a secret is `***` even for a reader who may read the file: a key the registry marks secret, a `paths:` secret or credential key (`readPass`, `srtReadPassphrase`...), a web hook header that names a credential, an `env:`
 value, the user information of a stream URL, a value the process holds as a secret. It answers the configuration the server last
-loaded (the start, or the last accepted reload), and works with no file (an inline-only run). `501` where the server was not given one.
+loaded (the start, or the last accepted reload: a key whose change needs a restart shows its new value from that reload on, and `GET /api/reload`'s `pending_restart` says which ones do not run yet), and works with no file (an inline-only run). `501` where the server was not given one.
 
 ### `POST /api/config`
 

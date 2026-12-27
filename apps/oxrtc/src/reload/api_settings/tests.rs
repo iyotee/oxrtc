@@ -108,3 +108,59 @@ fn every_claimed_key_is_read_by_the_parser() {
     let settings = Settings::from_config(&parsed.api).expect("settings");
     assert!(!settings.is_unauthenticated());
 }
+
+const GET_INFO: &str = r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tds:GetDeviceInformation xmlns:tds="http://www.onvif.org/ver10/device/wsdl"/></s:Body></s:Envelope>"#;
+
+/// The status the ONVIF device answers a `GetDeviceInformation` with, `Basic` as given.
+fn onvif_status(device: &crate::onvif_device::Device, basic: &str) -> u16 {
+    use oxrtc_api::{OnvifContext, OnvifDevice, OnvifRequest};
+    let headers = vec![
+        ("Content-Type".to_owned(), "application/soap+xml".to_owned()),
+        ("Authorization".to_owned(), format!("Basic {basic}")),
+    ];
+    device
+        .handle(OnvifRequest {
+            method: "POST".into(),
+            target: "/onvif/device_service".into(),
+            headers,
+            body: GET_INFO.as_bytes().to_vec().into(),
+            context: OnvifContext { peer: Some("192.168.1.9:5000".parse().unwrap()), local: None, secure: false },
+        })
+        .status
+}
+
+#[test]
+fn the_onvif_device_that_falls_back_to_the_apis_pair_follows_a_rotated_password() {
+    use base64::Engine;
+    let started = config("api:\n  username: api\n  password: first\n");
+    let auth = Auth::from_config(&started.api).unwrap();
+    let device = crate::onvif_device::build(&started, &auth, None).unwrap().expect("served");
+    let (_api, component, _) = running("api:\n  username: api\n  password: first\n");
+    let component = component.with_onvif(Some(crate::onvif_device::Guard::new(device.clone(), &started)));
+    let basic = |password: &str| base64::engine::general_purpose::STANDARD.encode(format!("api:{password}"));
+    assert_eq!(onvif_status(&device, &basic("first")), 200);
+    let rotated = config("api:\n  username: api\n  password: second\n");
+    apply(&component, &started, &rotated).expect("applied");
+    assert_eq!(onvif_status(&device, &basic("first")), 401, "the replaced password no longer opens /onvif/");
+    assert_eq!(onvif_status(&device, &basic("second")), 200);
+    // A file with no Basic pair would leave the device open behind a token: refused, and it keeps the pair it has.
+    let token_only = config("api:\n  token: t\n");
+    let error = apply(&component, &rotated, &token_only).unwrap_err();
+    assert!(error.contains("onvif.username"), "{error}");
+    assert_eq!(onvif_status(&device, &basic("second")), 200);
+}
+
+#[test]
+fn an_onvif_device_with_a_pair_of_its_own_ignores_the_apis() {
+    use base64::Engine;
+    let yaml = "api:\n  username: api\n  password: first\nonvif:\n  username: cam\n  password: camw\n";
+    let started = config(yaml);
+    let device =
+        crate::onvif_device::build(&started, &Auth::from_config(&started.api).unwrap(), None).unwrap().expect("served");
+    let (_api, component, _) = running(yaml);
+    let component = component.with_onvif(Some(crate::onvif_device::Guard::new(device.clone(), &started)));
+    let moved = config("api:\n  username: api\n  password: second\nonvif:\n  username: cam\n  password: camw\n");
+    apply(&component, &started, &moved).expect("applied");
+    let cam = base64::engine::general_purpose::STANDARD.encode("cam:camw");
+    assert_eq!(onvif_status(&device, &cam), 200, "its own pair stands");
+}

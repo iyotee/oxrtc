@@ -18,6 +18,10 @@ to run it for good). The daemon inherits the parent's handles, so a script that
 reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
 (`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
+On both systems `-d` reads the configuration before it detaches, as `--validate-conf` does: one a start would
+refuse is `ERR: ...` on standard error and exit 1 in the terminal that asked, where go2rtc prints a PID and exits 0
+whatever its background run does with the file.
+
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
 keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
@@ -301,7 +305,10 @@ or the key of a `key.sub=value`; a list is one value, from the last source that
 wrote it. Warnings go to standard error, so the output is YAML and nothing else.
 **It never prints a secret:** every key the registry marks secret
 (`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
-and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every `paths:` / `pathDefaults:` key the path table
+marks secret or credential (`readUser`, `readPass`, `publishUser`, `publishPass`,
+`srtReadPassphrase`, `srtPublishPassphrase`, `whepBearerToken`), the value of a web hook header
+whose name says it carries a credential (`Authorization`, `Cookie`, `X-Api-Key`, ...), every value of the
 `env:` section, the user information and secret query values of every stream
 and push URL, and every value the process holds as a secret (a substituted
 `${NAME}`) are written `***`. The text is a source that can be fed back, and
@@ -342,7 +349,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
-| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.allow_ingest`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.allow_ingest`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. The ONVIF device at `/onvif/` that has no `onvif.username` is guarded by the API's Basic pair and follows it: a rotated `api.password` stops opening it at once (a file that would leave a served device with no credential behind an API that has one is refused; `onvif.username` and `onvif.password` themselves wait for a restart). `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:

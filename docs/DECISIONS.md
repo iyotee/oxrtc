@@ -12048,6 +12048,19 @@ framing, and a swap under 200 requests in flight, each answered by exactly the o
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
 
+**Review additions (2026-12-27).** Two holes found reading the step and closed with a test that failed first.
+(1) The ONVIF device at `/onvif/` falls back to `api.username` and `api.password` and copied them at start, so a
+rotated password was refused by the API and still opened the device: the device's authenticator now holds its credential
+in a cell (`Authenticator::set_credential`, one reader for both the check and `GetUsers`), and the `api-settings`
+component moves it with the API's pair; a device with a pair of its own (`onvif.username`) keeps it, and a file that
+would leave a served device with no credential behind an API that has one is refused as a whole, as the start refuses it.
+(2) A login that the old credential let in while a reload swapped it could open its session after `Sessions::clear` and
+so outlive the swap: the login reads the sessions' epoch before the credential and `Sessions::open_in` refuses to open
+under a changed epoch (`503`, "log in again"). Also: the reload engine and the watcher no longer open a configuration
+path that is not a regular file (a FIFO with no writer blocked the one task that runs every reload), and the watcher
+is made before the file is read at start, so a save that lands while the server starts is a change at its first look.
+The vendor drivers' token store (`ApiState::token_store`) copied `api.allow_config_write` when it was handed out; it now
+reads it at each write, so a reload that turns it off stops the next write to the file.
 ## D213 - A sound is played on a speaker through three spellings of one request, in the speaker's own codec, behind its own switch and its own file policy (F12C2, 2026-12-26)
 
 go2rtc 1.9.15 plays a file, a live URL or a phrase on a camera through `POST
