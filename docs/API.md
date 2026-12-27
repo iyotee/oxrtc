@@ -1358,6 +1358,34 @@ Merge the keys given into `pathDefaults:`; every entry is checked against the ne
 
 An answer to a change is `{"status":"ok"}` or `{"status":"error","error":"..."}`.
 
+### `GET /api/paths/resolve`
+
+oxrtc's own, with no counterpart in MediaMTX (which answers "why does my camera not appear" only in its log, once, when a
+client asks): a dry run of the path table (N-PATHS-REGEX PA3). `?name=live/abc` is the name a client would ask for and
+`?query=a=b` the query a reader would send (what `$MTX_QUERY` expands to); both at most 1,024 bytes. It creates nothing,
+connects to nothing and starts nothing, and answers `200` also for a name that would be refused:
+
+```json
+{"name": "cam7", "accepted": true, "kind": "pattern", "conf_name": "~^cam(\\d+)$", "captures": ["7"],
+ "source": "pull", "templates": ["rtsp://***@10.0.0.9/camera/$G1"], "sources": ["rtsp://***@10.0.0.9/camera/7"],
+ "redirect": null,
+ "settings": {"max_readers": 3, "on_demand": true, "start_timeout_ms": 10000, "close_after_ms": 10000,
+              "override_publisher": true, "use_absolute_timestamp": false, "max_dynamic": 0, "fallback": null},
+ "unserved": [{"key": "maxReaders", "family": "general"}], "live": false, "reason": null,
+ "notes": ["the hub does not create a stream from a pattern yet (N-PATHS-REGEX PC3): ..."]}
+```
+
+`kind` is `plain` (an entry of that exact name), `pattern`, `all_others`, `stream` (a stream of `streams:` or made through
+the API that no entry covers) or `none`. `source` is `publisher`, `pull` or `redirect`. `unserved` lists the keys the entry
+sets that this build reads, checks and does not apply to the stream yet. `reason` is `null` for an accepted name, else
+`{"code", "message"}` with the code `bad_name` (not a name a client may ask for), `no_entry`, `bad_source` (the template
+cannot be expanded for this name, or the hub refuses the source: the check `PUT /api/streams` ends in), `cap_reached`
+(the hub already holds `max_streams` streams) or `table_invalid` (the file's section cannot be turned into a table). A
+credential in a source, a template or a redirect is shown as `***`. The keys are snake_case, as the rest of the native
+API: only MediaMTX's runtime path object keeps its camelCase. `400` for no name or a name or a query over 1,024 bytes, `429`
+past 64 questions a minute from one address, `501` when the build holds no path table. The route is read-only, so it needs
+no `api.allow_*` switch; the web interface's paths page (`/paths.html`) calls it.
+
 - **Switch.** A change answers `403` unless the file sets `api.allow_path_changes: true` (default `false`); a read never needs it.
   The body must be sent as `Content-Type: application/json` (`415` otherwise: MediaMTX does not ask, a cross-site form
   could send the same bytes), is at most 64 KiB, and a caller makes at most 20 changes a minute (`429`).
