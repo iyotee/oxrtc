@@ -69,8 +69,11 @@ mod paths_config_routes;
 mod paths_guard;
 pub mod paths_json;
 mod paths_query;
+mod paths_resolve;
+mod paths_resolve_routes;
 mod paths_routes;
 mod paths_store;
+mod paths_table;
 mod paths_tracks;
 mod playback;
 mod playback_server;
@@ -231,6 +234,10 @@ pub struct ApiState {
     paths: Option<Arc<dyn PathsBackend>>,
     /// The changes it has taken, per address and minute.
     path_changes: Arc<paths_config_routes::Changes>,
+    /// The dry run's questions, per address and minute (PA3).
+    path_resolves: Arc<paths_config_routes::Changes>,
+    /// The core's table of the section last asked about (PA3).
+    path_table: Arc<paths_table::TableCache>,
     /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
     timeouts: config::ApiTimeouts,
     /// The web interface's login sessions (D58).
@@ -341,6 +348,10 @@ impl ApiState {
             v3: true,
             paths: None,
             path_changes: Arc::new(paths_config_routes::Changes::new()),
+            path_resolves: Arc::new(paths_config_routes::Changes::with_limit(
+                paths_resolve_routes::QUESTIONS_PER_MINUTE,
+            )),
+            path_table: Arc::new(paths_table::TableCache::default()),
             timeouts: config::ApiTimeouts::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),

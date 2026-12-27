@@ -534,6 +534,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/paths/config?name=x"),
     ("PUT", "/api/paths/config?name=x"),
     ("DELETE", "/api/paths/config?name=x"),
+    ("GET", "/api/paths/resolve?name=x"),
     ("GET", "/api/paths/defaults"),
     ("PATCH", "/api/paths/defaults"),
     ("GET", "/api/schemes"),
