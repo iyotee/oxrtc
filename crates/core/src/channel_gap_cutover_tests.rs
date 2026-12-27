@@ -286,3 +286,27 @@ async fn a_source_that_returns_during_the_minimum_takes_over_when_it_has_passed_
     assert!(live[0] < live[1] && live[0] > times(&seen, SLATE)[0], "{seen:?}");
     assert!(!channel.gap_active());
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_sound_held_for_two_seconds_does_not_cost_the_keyframe_that_waits_for_the_minimum() {
+    let channel = channel();
+    let (_, _, queue) = attach(&channel);
+    channel.gap_begin_for(vec![video(), sound()], Duration::from_secs(3)).unwrap();
+    channel.gap_publish(slate_frame(0, 0, true)).unwrap();
+    channel.gap_publish(slate_frame(1, 0, true)).unwrap();
+    channel.set_tracks(vec![video(), sound()]).unwrap();
+    // The camera joined in the middle of its group: sound for 2.4 s, no keyframe.
+    for n in 0..60 {
+        channel.publish(live_frame(1, n * 1920, true)).unwrap();
+        wait(40).await;
+    }
+    channel.publish(live_frame(0, 0, true)).unwrap();
+    wait(700).await;
+    channel.publish(live_frame(0, 3600, false)).unwrap();
+    let seen = read(&queue).await;
+    assert!(!channel.gap_active(), "the keyframe that waited for the minimum makes the cutover");
+    assert!(
+        seen.iter().any(|s| matches!(s, Seen::Frame(0, true, LIVE, _))),
+        "the live keyframe was lost with the sound that aged beside it: {seen:?}"
+    );
+}

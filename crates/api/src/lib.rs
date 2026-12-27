@@ -113,7 +113,7 @@ pub mod fuzzing;
 /// The reason a page is told when `api.allow_talk` is off.
 pub const TALK_OFF: &str = "talking is switched off (api.allow_talk)";
 
-pub use auth::Auth;
+pub use auth::{Auth, Users};
 pub use backend::{
     AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, HooksBackend,
     IceSummary, Listing, ProbeError, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo, RawVideoError,
