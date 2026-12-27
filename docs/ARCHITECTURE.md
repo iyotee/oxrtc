@@ -1564,6 +1564,12 @@ unit, the sizes as `bytefmt` does, secrets hidden) and reads a request body as G
 and PF5 writes the file; `MemoryPaths` is the backend until then, and the binary's. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
 bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz target `paths_body`.
 
+`paths_table.rs`, `paths_resolve.rs` and `paths_resolve_routes.rs` (N-PATHS-REGEX PA3, D219) are the dry run. `paths_table.rs` is the one conversion of the file's
+`PathsSection` to the core's `PathTable` (the typed fields from the keys they name, every other key a slot of its family, a text that may hold a credential a `Secret`),
+with a cache that compiles the patterns once per version of the section; `paths_resolve.rs` asks that table what the hub will ask it and the hub's own `check` for
+the sources, and answers the entry, the captures, the expanded sources (redacted), the settings, the keys not applied yet and the first reason a name is refused;
+`paths_resolve_routes.rs` is `GET /api/paths/resolve` (the credential, 64 questions a minute per address, 1,024 bytes). PF2's part 2 and PC3 adopt the conversion.
+
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
 `POST /api/reload`, SIGHUP on Unix and the file watcher (F22RL2, D150)
