@@ -6,8 +6,12 @@
 //! `rtsp.password` and the ICE servers'); a credential of a section added later
 //! (`metrics.token`, `hass.token`, `onvif.password`, the hook URLs) would have
 //! stayed readable in a message that quotes it. The registry is the list: a row
-//! with `secret: true` is a credential, and a text or a PEM that is a file's
-//! path (`tls_key`) is not registered, which would hide the path from the log.
+//! with `secret: true` and the kind `Text` is a bare credential. The others
+//! are not registered: a PEM or a path (`tls_key`) would hide a path from the
+//! log, and an address that may carry a credential (a stream's source, a hook's
+//! URL) is masked by its shape, userinfo and query only, so that the log still
+//! shows its scheme, host and port (registering the whole address would turn a
+//! stream's `url` into `***` everywhere).
 
 use serde_norway::Value;
 
@@ -16,7 +20,7 @@ use super::keys::{self, Kind};
 /// The text values of every secret row of the registry found in `tree`.
 pub(super) fn values(tree: &Value) -> Vec<String> {
     let mut found = Vec::new();
-    for key in keys::all().filter(|key| key.secret && !matches!(key.kind, Kind::Pem | Kind::Path)) {
+    for key in keys::all().filter(|key| key.secret && key.kind == Kind::Text) {
         let segments: Vec<&str> = key.path.split('.').collect();
         walk(tree, &segments, &mut found);
     }
@@ -67,11 +71,15 @@ mod tests {
         let found = values(&tree(
             "metrics: {token: tok-metrics}\nhass: {token: tok-hass}\nonvif: {password: pw-onvif}\n\
              hooks: {endpoints: {a: {url: 'http://h.example/x?k=1'}, b: {url: 'http://h.example/y'}}}\n\
-             api: {listen: ':1984', tls_key: certs/key.pem}\n",
+             api: {listen: ':1984', tls_key: certs/key.pem}\nstreams: {cam: 'rtsp://u:p@10.0.0.2/x'}\n",
         ));
-        for want in ["tok-metrics", "tok-hass", "pw-onvif", "http://h.example/x?k=1", "http://h.example/y"] {
+        for want in ["tok-metrics", "tok-hass", "pw-onvif"] {
             assert!(found.iter().any(|v| v == want), "{want} in {found:?}");
         }
+        assert!(
+            !found.iter().any(|v| v.contains("h.example") || v.contains("10.0.0.2")),
+            "an address is masked by its shape: {found:?}"
+        );
         assert!(!found.iter().any(|v| v.contains("key.pem")), "a path is no credential: {found:?}");
         assert!(!found.iter().any(|v| v == ":1984"));
     }

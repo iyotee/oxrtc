@@ -11074,9 +11074,11 @@ reserved and read by no one yet.
 
 Review of 2026-12-27 (cfgky): point 5's "registers its value" was written and not wired (`Applied.secrets` was read by
 no one); a credential of the registry outside the four of the typed configuration (`metrics.token`, `hass.token`,
-`onvif.password`, a hook's URL, a path's `srtReadPassphrase`) stayed readable in any message that quoted it, from a file as
-from a variable. Every load now registers the text of every row marked `secret` in the merged document
-(`config/secrets.rs`, a PEM or a path not being registered) and the secrets the variables of a path carry. A pair of
+`onvif.password`, a path's `srtReadPassphrase`) stayed readable in any message that quoted it, from a file as
+from a variable. Every load now registers the text of every `Text` row marked `secret` in the merged document
+(`config/secrets.rs`; a PEM, a path and an address that may carry a credential - a stream's source, a hook's URL - are
+not registered: they are masked by their shape, and registering a whole source made the stream's `url` read `***`
+everywhere, which `config_expand.rs` caught) and the secrets the variables of a path carry. A pair of
 ports also takes `first,last` (`OXRTC_WEBRTC_PULL_UDP_PORTS=40000,41000`), like every other list. A test
 (`apps/oxrtc/tests/config_env_registry.rs`) writes every valid sample of every row as a variable and holds that the
 configuration is the file's.

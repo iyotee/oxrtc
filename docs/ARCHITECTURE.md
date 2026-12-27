@@ -1488,7 +1488,7 @@ reload engine refreshes at each accepted reload, which `GET /api/config?effectiv
 is `--validate-conf` (the load, then what a start checks before it binds, then every stream's specs) and `main.rs` prints with
 `--print-config`. The fuzz target `config_print` is `fuzzing_print.rs`.
 
-The environment is the last piece of every load (F22KY3, D186). `config/secrets.rs` registers the credentials the registry marks, whatever source holds them. `config/overrides.rs` matches each `OXRTC_*` variable
+The environment is the last piece of every load (F22KY3, D186). `config/secrets.rs` registers the bare credentials (`Text` rows marked `secret`) whatever source holds them. `config/overrides.rs` matches each `OXRTC_*` variable
 against the rows of the key registry (a pattern per row: its literal head and tail, one wildcard for a name or an index),
 `overrides_value.rs` reads the text by the row's `Kind`, `overrides_paths.rs` reads `OXRTC_PATHS_<NAME>_<KEY>` against the table
 of `paths_keys.rs`, and `layers::load_layers_tree_with` merges one piece per key over the files, with the variable's name as the
