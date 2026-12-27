@@ -51,6 +51,7 @@ mod rtsp_publish;
 pub mod schema;
 mod schema_kind;
 mod schema_paths;
+mod secrets;
 mod sources;
 mod talk;
 mod timeouts;

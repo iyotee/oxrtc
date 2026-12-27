@@ -291,7 +291,7 @@ pub fn load_layers_tree_with(layers: &[Layer], env: &[(String, String)]) -> Resu
         let (config, said) = parse(&text)?;
         warnings.extend(said);
         warnings.extend(applied.warnings);
-        register_secrets(&config, &mut warnings);
+        register_secrets(&config, &tree, &mut warnings);
         let provenance = Provenance::of(&tree, 1);
         let sources = vec![path.display().to_string()];
         return LoadedTree { config, tree, warnings, provenance, sources }.finished();
@@ -332,18 +332,20 @@ pub fn load_layers_tree_with(layers: &[Layer], env: &[(String, String)]) -> Resu
     let (config, warnings) = parse(&text)?;
     said.extend(warnings);
     said.extend(applied.warnings);
-    register_secrets(&config, &mut said);
+    said.extend(applied.secrets.iter().filter_map(|value| super::expand::register(value)));
+    register_secrets(&config, &tree, &mut said);
     LoadedTree { config, tree, warnings: said, provenance, sources }.finished()
 }
 
 /// The credentials a configuration holds are secrets wherever they turn up in
 /// a message, not only as a URL's user information (`oxrtc_core::secret_values`).
-fn register_secrets(config: &Config, warnings: &mut Vec<String>) {
+fn register_secrets(config: &Config, tree: &Value, warnings: &mut Vec<String>) {
     let values = [&config.api.password, &config.api.token, &config.rtsp.password]
         .into_iter()
         .flatten()
         .chain(config.webrtc.ice_servers.iter().flat_map(|ice| [&ice.username, &ice.credential]).flatten());
     warnings.extend(values.filter_map(|value| super::expand::register(value)));
+    warnings.extend(super::secrets::values(tree).iter().filter_map(|value| super::expand::register(value)));
 }
 
 #[cfg(test)]
