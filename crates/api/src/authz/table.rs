@@ -236,6 +236,7 @@ pub const ROWS: &[Row] = &[
         Need::Checks(API),
         "pathDefaults; a change also needs api.allow_path_changes",
     ),
+    row(GET, "/api/paths/resolve", Need::Checks(API), "the dry run of the path table: creates nothing"),
     row(GET, "/api/hooks", Need::Checks(API), ""),
     row(GET, "/api/hooks/deliveries", Need::Checks(API), ""),
     row(GET, "/api/hooks/catalog", Need::Checks(API), ""),

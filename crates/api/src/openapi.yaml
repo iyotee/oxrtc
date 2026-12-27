@@ -1785,6 +1785,48 @@ paths:
         "404": { description: "path not found: a second delete.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
         "429": { description: More than 20 changes in a minute from one address. }
 
+  /api/paths/resolve:
+    get:
+      tags: [Paths]
+      summary: The dry run of the path table - which entry a name selects and why it would be refused (oxrtc only)
+      description: >-
+        Creates nothing and connects to nothing. Answers the entry the table selects (kind plain, pattern, all_others,
+        stream or none), the captures, the sources as they would be expanded for the name and the query (redacted), the
+        settings in force, the keys the entry sets that this build reads and does not apply, whether a stream of the
+        name exists now, and the first reason the name would be refused. At most 64 questions a minute from one address.
+      parameters:
+        - { name: name, in: query, required: true, description: "The name a client would ask for, at most 1024 bytes.", schema: { type: string } }
+        - { name: query, in: query, description: "The query a reader would send, at most 1024 bytes ($MTX_QUERY).", schema: { type: string } }
+      responses:
+        "200":
+          description: The answer; a refused name is a 200 with a reason.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  accepted: { type: boolean }
+                  kind: { type: string, enum: [plain, pattern, all_others, stream, none] }
+                  conf_name: { type: [string, "null"] }
+                  captures: { type: array, items: { type: string } }
+                  source: { type: string, enum: [publisher, pull, redirect, none] }
+                  templates: { type: array, items: { type: string } }
+                  sources: { type: array, items: { type: string } }
+                  redirect: { type: [string, "null"] }
+                  settings: { type: [object, "null"] }
+                  unserved: { type: array, items: { type: object, properties: { key: { type: string }, family: { type: string } } } }
+                  live: { type: boolean }
+                  reason:
+                    type: [object, "null"]
+                    properties:
+                      code: { type: string, enum: [bad_name, no_entry, bad_source, cap_reached, table_invalid] }
+                      message: { type: string }
+                  notes: { type: array, items: { type: string } }
+        "400": { description: No name, or a name or a query over 1024 bytes. }
+        "429": { description: More than 64 questions in a minute from one address. }
+        "501": { description: The build holds no path table. }
+
   /api/paths/defaults:
     get:
       tags: [Paths]
