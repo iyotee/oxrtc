@@ -9,12 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxrtc_api::config::HassSection;
-use oxrtc_core::Secret;
+use oxrtc_core::{PeerConnector, Secret};
 use oxrtc_hass::driver::HassFactory;
 use oxrtc_hass::index::HassIndex;
+use oxrtc_hass::modes::webrtc::Peers;
 use oxrtc_hass::pool::Pool;
 use oxrtc_hass::settings::{DEFAULT_REFRESH, DEFAULT_SUPERVISOR_URL, Instance, Settings, Supervisor};
 use oxrtc_hass::token::TokenSource;
+use oxrtc_webrtc::source::PullDefaults;
 
 /// The most a token or a root file may hold.
 const MAX_FILE_BYTES: u64 = 1 << 20;
@@ -121,12 +123,20 @@ pub fn settings_with(section: &HassSection, env: &dyn Fn(&str) -> Option<String>
 /// (or `hass.entities`) the names of Home Assistant's files are served first
 /// from an index that follows the files every `hass.refresh_s` and at each
 /// dial (HASIMP2).
-pub fn factory(section: &HassSection) -> Result<Arc<HassFactory>, String> {
+pub fn factory(
+    section: &HassSection,
+    connector: Arc<dyn PeerConnector>,
+    defaults: PullDefaults,
+) -> Result<Arc<HassFactory>, String> {
     let settings = settings(section)?;
     if !settings.verify {
         tracing::warn!("hass.verify is false: the certificate of an https Home Assistant is not checked");
     }
-    let factory = HassFactory::new(Pool::new(settings));
+    // The WebRTC mode reads on the same client engine as the pulled sources and
+    // starts from their defaults: `webrtc.ice_servers`, the address filters and
+    // the timeouts, so a `PUT /api/webrtc/ice` reaches the next session.
+    let peers = Peers { connector, defaults: Arc::new(move || defaults.get()) };
+    let factory = HassFactory::new(Pool::new(settings)).with_peers(peers);
     if section.config.is_none() && section.entities.is_empty() {
         return Ok(Arc::new(factory));
     }

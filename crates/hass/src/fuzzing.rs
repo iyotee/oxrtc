@@ -149,8 +149,76 @@ pub fn ws_message(data: &[u8]) -> Result<(), String> {
                 clean("an error code", &e.code)?;
                 clean("an error message", &e.message)?;
             }
+            // What a camera's WebRTC exchange reads out of any value (HASAPI3): the same bytes as the
+            // client configuration and as an event of the offer's subscription.
+            Frame::Result { outcome: Ok(value), .. } => webrtc_config(value, data.len())?,
+            Frame::Event { event, .. } => webrtc_event(event, data.len())?,
             _ => {}
         }
     }
     Ok(())
+}
+
+/// The `camera/webrtc/get_client_config` reader over any value: at most
+/// [`MAX_ICE_SERVERS`] servers of at most [`MAX_ICE_URLS`] URLs, each a STUN or
+/// TURN URL within [`MAX_FIELD_BYTES`], and a data channel label that is tidy.
+fn webrtc_config(value: &serde_json::Value, input: usize) -> Result<(), String> {
+    use crate::modes::webrtc_wire::{MAX_FIELD_BYTES, MAX_ICE_SERVERS, MAX_ICE_URLS, parse_client_config};
+
+    let config = parse_client_config(value);
+    if config.ice_servers.len() > MAX_ICE_SERVERS {
+        return Err(format!("{} ICE servers", config.ice_servers.len()));
+    }
+    for server in &config.ice_servers {
+        if server.urls.is_empty() || server.urls.len() > MAX_ICE_URLS {
+            return Err(format!("an ICE server with {} URLs", server.urls.len()));
+        }
+        for url in &server.urls {
+            let lower = url.to_ascii_lowercase();
+            let known = ["stun:", "stuns:", "turn:", "turns:"].iter().any(|scheme| lower.starts_with(scheme));
+            if !known || url.len() > MAX_FIELD_BYTES.min(input) || url.chars().any(char::is_control) {
+                return Err(format!("an ICE URL that is not tidy: {} bytes", url.len()));
+            }
+        }
+    }
+    match &config.data_channel {
+        Some(label)
+            if label.is_empty() || label.len() > MAX_FIELD_BYTES.min(input) || label.chars().any(char::is_control) =>
+        {
+            Err(format!("a data channel label that is not tidy: {} bytes", label.len()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The offer subscription's event reader over any value: an answer within
+/// [`oxrtc_core::MAX_SDP_BYTES`], a candidate within [`MAX_CANDIDATE_BYTES`], a session
+/// id within [`MAX_SESSION_ID_BYTES`], nothing longer than the input.
+fn webrtc_event(value: &serde_json::Value, input: usize) -> Result<(), String> {
+    use crate::error::MAX_MESSAGE_CHARS;
+    use crate::modes::webrtc_wire::{Event, MAX_CANDIDATE_BYTES, MAX_SESSION_ID_BYTES, parse_event};
+
+    let tidy = |what: &str, s: &str, max: usize| {
+        if s.len() > max.min(input) || s.chars().any(char::is_control) {
+            Err(format!("{what} is not tidy: {} bytes", s.len()))
+        } else {
+            Ok(())
+        }
+    };
+    match parse_event(value) {
+        Err(_) => Ok(()),
+        Ok(Event::Session(id)) => tidy("a session id", &id, MAX_SESSION_ID_BYTES),
+        Ok(Event::Answer(sdp)) if sdp.is_empty() || sdp.len() > oxrtc_core::MAX_SDP_BYTES.min(input) => {
+            Err(format!("an answer of {} bytes out of {input}", sdp.len()))
+        }
+        Ok(Event::Candidate(line)) => tidy("a candidate", &line, MAX_CANDIDATE_BYTES),
+        Ok(Event::Error { code, message }) => {
+            if code.chars().count() > MAX_MESSAGE_CHARS || message.chars().count() > MAX_MESSAGE_CHARS {
+                return Err("an error event past the cap".to_owned());
+            }
+            tidy("an error code", &code, usize::MAX)?;
+            tidy("an error message", &message, usize::MAX)
+        }
+        Ok(_) => Ok(()),
+    }
 }

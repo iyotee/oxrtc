@@ -22,6 +22,9 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod session;
+pub mod webrtc;
+
+pub use webrtc::{FakeAnswer, FakeWebrtc};
 
 /// A camera entity of the stand-in.
 #[derive(Debug, Clone)]
@@ -74,6 +77,8 @@ pub struct FakeConfig {
     /// The path of its WebSocket: `/api/websocket`, or `/core/websocket` as the
     /// Supervisor's proxy has it.
     pub ws_path: String,
+    /// What `camera/webrtc/*` answers.
+    pub webrtc: FakeWebrtc,
 }
 
 impl Default for FakeConfig {
@@ -89,6 +94,7 @@ impl Default for FakeConfig {
             version: "2026.11.3".to_owned(),
             tls: None,
             ws_path: "/api/websocket".to_owned(),
+            webrtc: FakeWebrtc::default(),
         }
     }
 }
@@ -127,6 +133,7 @@ pub(crate) struct State {
     pub counters: Counters,
     pub wrong: Mutex<HashMap<IpAddr, usize>>,
     pub cut: watch::Sender<u64>,
+    pub seen: webrtc::Seen,
 }
 
 /// The running stand-in.
@@ -148,6 +155,7 @@ impl FakeHa {
             counters: Counters::default(),
             wrong: Mutex::default(),
             cut,
+            seen: webrtc::Seen::default(),
         });
         let cancel = CancellationToken::new();
         let (task_state, task_cancel) = (state.clone(), cancel.clone());
@@ -210,6 +218,26 @@ impl FakeHa {
     /// How many commands of this type arrived.
     pub fn commands(&self, kind: &str) -> usize {
         self.state.counters.commands.lock().map_or(0, |m| m.get(kind).copied().unwrap_or(0))
+    }
+
+    /// The SDP of each `camera/webrtc/offer` received, in order.
+    pub fn offers(&self) -> Vec<String> {
+        self.state.seen.offers.lock().map(|o| o.clone()).unwrap_or_default()
+    }
+
+    /// `(session id, candidate line)` of each `camera/webrtc/candidate` received; an empty line ends them.
+    pub fn candidates_received(&self) -> Vec<(String, String)> {
+        self.state.seen.candidates.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// Offer subscriptions open now (a session Home Assistant would still hold).
+    pub fn webrtc_sessions(&self) -> usize {
+        self.state.seen.sessions.load(Ordering::SeqCst)
+    }
+
+    /// Offer subscriptions ever opened.
+    pub fn webrtc_opened(&self) -> usize {
+        self.state.seen.opened.load(Ordering::SeqCst)
     }
 
     /// Every command waits `delay` before its answer.

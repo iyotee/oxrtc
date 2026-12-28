@@ -12,6 +12,7 @@
 //! | [`ws`] | Home Assistant's framing (`conn`) and the command multiplexer (`mux`) over `oxrtc_net::ws` |
 //! | [`api`] | Typed calls: ping, `camera/capabilities`, the camera listing, unsubscribe |
 //! | [`seam`], [`index`], [`resolve`] | The names of Home Assistant's own files (HASIMP2): the index followed as the files change, the key order, and the trait the drivers ask |
+//! | [`modes`] | The stream modes: `webrtc` (HASAPI3), the current protocol of `camera/webrtc/*` over the shared client engine |
 //! | [`pool`] | One shared connection per instance, reference counted, closed 30 s after its last user |
 //! | [`driver`] | The registered `hass` scheme: its factory and its driver |
 //! | `fake` | A Home Assistant in Rust behind the `fake` feature, for the proofs; never in a server build |
@@ -29,6 +30,7 @@ pub mod error;
 pub mod fake;
 pub mod files;
 pub mod index;
+pub mod modes;
 pub mod pool;
 pub mod resolve;
 pub mod seam;

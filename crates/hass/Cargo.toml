@@ -34,10 +34,12 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 futures-util = { workspace = true, features = ["sink"], optional = true }
 
 [dev-dependencies]
+oxrtc-core = { workspace = true, features = ["testing"] }
 oxrtc-hass = { path = ".", features = ["fake"] }
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "sync"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "sync", "test-util"] }
 proptest.workspace = true
 tempfile = "3"
+bytes = "1.12"
 
 [lints]
 workspace = true

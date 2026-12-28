@@ -2292,6 +2292,15 @@ What the two references do with them:
 | `GET /api/hass` | the generic entry's `stream_source` with its password and a HomeKit entry's private key in `location`, to any caller | 404 |
 | RTSPtoWeb routes | `add` 200; `info`, `edit`, `delete` 500; `/streams` always empty; `POST /stream` 307 then 400 | 404 on every route (91 API route patterns, none names Home Assistant or RTSPtoWeb) |
 
+What oxrtc's `hass:` source speaks of that (N-HASS HASAPI3, D230; each row is tested against the stand-in, whose answers are diffed
+against the recordings above, and the offer through the engine against a real provider):
+
+| Home Assistant releases | mode `webrtc` of oxrtc | go2rtc 1.9.15 `hass://` |
+|---|---|---|
+| 2024.11.0 and newer (`camera/capabilities` lists `web_rtc`) | `get_client_config`, the offer whole at once as the `camera/webrtc/offer` subscription, the events `session`, `answer`, `candidate` and `error`, `camera/webrtc/candidate` for later candidates of this side, `unsubscribe_events` to end; the ICE servers Home Assistant gives join the configured ones; a named `dataChannel` is offered | fails (`unknown command`) |
+| up to 2024.10.x (`camera/capabilities` answers `unknown_command`) | the legacy command (HASAPI4: not built yet) | works |
+| a camera whose `camera/capabilities` has no `web_rtc` (an HLS-only camera) | refused, naming the modes it offers (`hls`); HASAPI5 reads it over HTTP | fails |
+
 Another fact the rig found: Home Assistant 2026.x moves a YAML `http:` block into storage as a *pending* configuration and
 reverts it, with a restart, five minutes later unless `http/config/promote` is sent. The decision is D126.
 
