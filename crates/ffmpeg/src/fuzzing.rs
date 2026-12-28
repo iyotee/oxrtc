@@ -34,7 +34,7 @@ fn media_dir() -> Result<&'static Path, String> {
 
 /// The words of FFmpeg's command line that start with a dash and are the
 /// player's own.
-const OPTIONS: [&str; 23] = [
+const OPTIONS: [&str; 24] = [
     "-hide_banner",
     "-nostdin",
     "-nostats",
@@ -47,6 +47,7 @@ const OPTIONS: [&str; 23] = [
     "-stream_loop",
     "-rtsp_transport",
     "-protocol_whitelist",
+    "-format_whitelist",
     "-i",
     "-vn",
     "-sn",
@@ -150,6 +151,13 @@ fn check_args(input: &PlayInput) -> Result<(), String> {
     let allowed = if input.is_file() { "file" } else { "http,https,tcp,tls,crypto,rtp,udp,rtsp" };
     if list != allowed {
         return Err(format!("the whitelist is {list:?}, not {allowed:?}"));
+    }
+    // A local file is read with the demuxers of single files, a URL (it may be a playlist) with all.
+    let demuxers =
+        args.iter().position(|a| a == "-format_whitelist").and_then(|at| args.get(at + 1)).map(String::as_str);
+    let wanted = input.is_file().then_some(crate::protocols::FILE_DEMUXERS);
+    if demuxers != wanted {
+        return Err(format!("the demuxer list is {demuxers:?}, not {wanted:?}"));
     }
     for (i, word) in args.iter().enumerate() {
         if i != at + 1 && word.starts_with('-') && !OPTIONS.contains(&word.as_str()) && word.parse::<f64>().is_err() {
