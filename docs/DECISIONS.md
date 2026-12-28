@@ -11581,8 +11581,8 @@ Edge, an H.265 camera derived to H.264 end to end on the real path (the filter i
 **Chosen (WP3a, admission).** `client/admit.rs`. A candidate of the peer, from the answer's SDP or from trickle, is
 dialled only when its address class (public, private (RFC 1918, 100.64/10, fc00::/7), link-local, loopback; an IPv4
 address written as IPv6 is the IPv4 one) is not more internal than the class of the address the signalling went to
-(`PeerConfig::signalling_ip`: a literal, `localhost`, or the first address the name resolves to within 5 s; unknown is
-public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
+(`PeerConfig::signalling_ip`: a literal, `localhost`, or, for a name, the least internal of the addresses it resolves to
+within 5 s; unknown is public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
 broadcast address, a host name (mDNS `.local` names included: str0m cannot resolve them), and the cloud metadata
 address (169.254.169.254, `fd00:ec2::254`) unless it is the signalling host itself. At most 64 candidates are taken
 over a session's life, SDP and trickle together. A refused candidate is removed from the SDP before str0m reads it and
