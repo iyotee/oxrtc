@@ -78,3 +78,90 @@ the first picture to the last), the video's picture goes from the card (luma dev
 back, and over WebRTC `currentTime` and the decoded-frame count rise under the slate. Not measured:
 Firefox and Safari (F24P5), the gap between the last camera picture and the first slate
 picture on the screen.
+
+## The publish page, by browser (F11 WHIPW3, headless, 2026-12-28)
+
+`/publish.html` (the browser as a camera, D106) was run in every browser this PC has, by
+`crates/api/tests/browser/whip_coverage.mjs`: the page is the shipped one, served by a real oxrtc, and
+its own `api/webrtc?dst=` exchange goes on to a real reference server (oxrtc's binary does not
+take a WebRTC publisher yet: its ingest is WHIPE2's and not wired in `apps/oxrtc`), once to
+MediaMTX 1.21.3 (which takes H.264, H.265, VP9, AV1, VP8 and every sound codec, so the codec rows
+mean something) and once to go2rtc 1.9.15 (H.264 only). Each browser has fake devices and a
+screen picker answered by its own flags. 18 checks a browser against MediaMTX, 16 against go2rtc
+(the codec rows need a server that takes them all). The times to "publishing" (1 to 21 s) were
+taken on a PC whose other lanes were compiling, MediaMTX alone gathering for 3.4 s: they are
+not a bench.
+
+| | Edge 159 (the reference) | Chromium 153 (Playwright's) | Firefox 159 (Playwright's) | Pixel 7 descriptor (Chromium 153) | iPhone 14 descriptor (Chromium 153) | WebKit |
+|---|---|---|---|---|---|---|
+| Sends (`getCapabilities`) | VP8, H.264 (4 profiles), AV1, VP9; Opus, G.722, PCMU, PCMA | the same, and H.265 | VP8, VP9, H.264 (2), AV1; the same sound | as Chromium | as Chromium | not run: not installed (see below) |
+| Picks by default | H.264 | H.264 | H.264 (but see below) | H.264 | H.264 | - |
+| `setCodecPreferences`, `setParameters`, `replaceTrack`, wake lock, `getDisplayMedia` | all five | all five | all five | all five | all five | - |
+| Each codec pinned is the codec sent (MediaMTX) | H.264, VP9, AV1, VP8 | H.264, H.265, VP9, AV1, VP8 | H.264 (silent), VP9, AV1, VP8 | as Chromium | as Chromium | - |
+| Bit rate cap (`setParameters maxBitrate`) | holds: 237 to 132 kbit/s (cap 150), 160 to 72 (go2rtc) | holds: 163 to 55, 262 to 121 | holds with VP8: 130 to 68; H.264 sends nothing | holds: 242 to 106 | holds: 247 to 98 | - |
+| Audio only, video only, one producer at the server | both | both | both (video only on VP8) | both | both | - |
+| Screen published (`getDisplayMedia`), with sound | 1280x720 H.264; the sound shared | the same | VP8 2364x1330; **no sound** (Firefox shares none) | 1082x610 | 1170x658 | - |
+| Camera replaced by the screen with no new offer (`replaceTrack`) | yes, the RTP stream goes on | yes | yes | yes | yes | - |
+| Size changed under the session (`applyConstraints`) | 640x480 to 320x240 sent as such | the same | not run: Firefox's fake camera keeps 640x480 | 320x240 | 320x240 | - |
+| Mute picture: the stream keeps growing, the picture is black | yes (luma 0) | yes | yes | yes | yes | - |
+| Stop then Start on the same page | one session, never two | the same | the same | the same | the same | - |
+| Insecure origin, no device, permission refused, codec the browser cannot send | each said in plain words, Start off on the first | the same | the same | the same | the same | - |
+| Script errors | none | none | none | none | none | - |
+
+What the measurements changed in the page:
+
+- **A browser that cannot choose the codec of a transceiver** (no `setCodecPreferences`: older
+  Safari, older Firefox, an embedded WebView) used to be refused as soon as a codec was pinned and
+  sent whatever its offer listed first otherwise. The page now puts the offer's own m-line in the
+  order it wants (`OXWhip.reorderOffer`: H.264 first, packetization mode 1 before 0, VP9, AV1, VP8,
+  each with its retransmission; a pinned codec keeps itself and its retransmission only) and a
+  codec the offer does not list is the same refusal as before. Proven with the method deleted from
+  `RTCRtpTransceiver.prototype` before the page runs: automatic sent H.264 and VP9 pinned sent VP9
+  in Edge, Chromium and Firefox. The function is bounded (an SDP over 256 KB, 128 payload types in
+  a section, a type that is not a number or an unknown pinned codec comes back unchanged) and
+  never throws: `tests/browser/whip_parts.mjs` runs it on written cases and 20,000 generated
+  offers, from `cargo test -p oxrtc-api --test web_js_parts`.
+- **Switching a source while publishing** (a camera for another, the screen for the camera)
+  goes through `RTCRtpSender.replaceTrack`: no new offer, the same RTP stream, the encoder starts a
+  new picture; the screen is asked for before the devices because Firefox and Safari spend the
+  click on the first picker or prompt they show.
+- **Mute picture / Mute sound** set `track.enabled`: the browser then sends black frames and silence
+  and the stream never stalls (measured: the server's byte count kept growing with a black preview).
+- **A phone that hides the tab** (capture paused, wake lock released): the page asks for the wake
+  lock where it exists, dials again at once when the tab is shown again instead of waiting out its
+  back-off, and takes a capture the phone ended again.
+- **A browser that lists H.264 and sends no picture.** Playwright's Firefox has no OpenH264 plugin
+  (Firefox downloads it on first use; its test profile does not), so its automatic choice, H.264,
+  connects and sends sound only. The page says so ("This browser reports a picture but is not
+  sending one ... choose VP8 or VP9"), and on MediaMTX, with VP8 pinned, Firefox publishes (30 fps
+  480x360, 141 kbit/s). go2rtc takes H.264 only, so against go2rtc Firefox shows no picture here:
+  three picture checks are reported as not judged, not as passed. oxrtc's ingest takes H.264
+  and H.265 only until WHIPE5 (VP8, VP9, AV1 are listed in the page but answered "codecs not
+  matched"), so a Firefox without OpenH264 cannot publish to oxrtc either: a real Firefox installs
+  the plugin and does.
+- **The self-test** (`Self-test of this browser` on the page, `selftest.js`) prints a block of
+  JSON: the user agent, secure context, touch points, the capabilities above, the codecs sent
+  with their profiles, the device counts and the page's state. It names no device (a label is a
+  fingerprint) and sends nothing; Copy puts it on the clipboard, or selects it where the browser
+  has none.
+
+### Not run here: Safari, iOS, Android Chrome on a phone, WebKit
+
+None of these is on this PC, and Playwright's WebKit build is not downloaded (a download the owner
+has not agreed to). The Pixel 7 and iPhone 14 columns are Chromium 153 with those devices'
+screen, touch points and user agent: they prove the layout, the touch events and the page's
+logic on a narrow screen, not Safari's engine or Android's capture. What is read, not measured:
+Safari sends H.264 (Constrained Baseline, level asymmetry allowed), needs the click that
+starts publishing to be fresh when `getUserMedia` is called (the page asks for the screen,
+then the devices, in the click handler), shares no screen sound, and pauses capture when the
+page is hidden (the wake lock, and the dial-again on `visibilitychange`, are for that).
+
+**Two minutes on a phone** (an owner with Android Chrome or an iPhone): open
+`https://<server>/publish.html?dst=<stream>` on a page the phone calls secure (a TLS reverse
+proxy, SECURITY.md, or `localhost` through a port forward); open "Self-test of this browser", press
+Run and Copy, and send the text; press Start with the camera and microphone, wait for
+`publishing`, read the codec and rate in the numbers, press Mute picture (the picture at a
+viewer goes black, the rate stays), switch the front and back camera from the facing mode
+(`replaceTrack`, the number of sessions stays one), lock the phone for ten seconds, unlock
+it (the page comes back to `publishing`), press Stop. On an iPhone the sound of the screen
+is not shared (read, not measured).

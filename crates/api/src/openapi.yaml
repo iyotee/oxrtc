@@ -1432,14 +1432,19 @@ paths:
   /api/stream.y4m:
     get:
       tags: [Media]
-      summary: The stream's picture as raw video, YUV4MPEG2, chunked (decoded by one FFmpeg per reader; go2rtc's needs a source that is raw already)
+      summary: The stream's picture as raw video, YUV4MPEG2, chunked, at a constant rate (decoded by one FFmpeg per reader; go2rtc's needs a source that is raw already)
       parameters:
         - { $ref: "#/components/parameters/src" }
         - { name: width, in: query, schema: { type: integer } }
         - { name: height, in: query, schema: { type: integer } }
         - { name: rotate, in: query, schema: { type: integer, enum: [0, 90, 180, 270, -90] } }
+        - { name: format, in: query, description: "go2rtc's raw/ templates; yuv420p when absent (oxrtc only)", schema: { type: string, enum: [gray8, yuv420p, yuv422p, yuv444p] } }
+        - { name: fps, in: query, description: "pictures a second of the file, 1 to api.y4m_max_fps (15 when absent; oxrtc only)", schema: { type: integer, minimum: 1 } }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { video/x-yuv4mpeg: {} } }
+        "400": { description: a format, a rate or a size over api.y4m_max_pixels that is not allowed, the key named }
+        "503": { description: too many raw responses (4 at once, 2 an address) }
 
   /api/stream.m3u8:
     get:

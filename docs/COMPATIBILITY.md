@@ -442,6 +442,12 @@ and `display-capture` (to itself); on every other page they stay `()`. A page of
 another site that frames it needs `api.frame_ancestors` and an
 `allow="camera; microphone; display-capture"`. On a page the browser calls
 insecure (http on a name other than localhost) it says so and offers no Start.
+Run in Edge 159, Chromium 153, Firefox 159 and two device descriptors (BROWSERS.md,
+D227): a source switched with no new offer (`replaceTrack`), Mute picture and Mute
+sound, a browser with no `setCodecPreferences` served by a reorder of its own offer,
+a wake lock and a dial-again when a phone shows the page again, and a self-test of
+the browser to copy that names no device. Neither go2rtc's `webrtc.html` nor
+MediaMTX's publish page does any of these.
 Not done here: the page speaks WHIP to the endpoint of the server that serves
 it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
 is the one `POST /api/webrtc?dst=` gives today).
@@ -1504,7 +1510,7 @@ FFmpeg for the five on both. Firefox 159 and Edge draw a webcam's pictures that 
 tables from both servers; oxrtc writes the standard tables into them anyway (D46).
 
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
-`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once).
+`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once); with `format=gray8|yuv420p|yuv422p|yuv444p` (go2rtc's `raw/` names), `fps` and `start` it writes a constant-rate file whose header names its rate, where go2rtc's `YUV4MPEG2 W640 H360 Cmono` names none and its `Content-Type` is `text/plain` (F16 FFRAW3, D225).
 
 ## `stream.ts` (F14 TSOUT2, D183)
 

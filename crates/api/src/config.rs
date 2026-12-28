@@ -261,6 +261,12 @@ pub struct ApiConfig {
     /// `api.max_connections_per_ip` (oxrtc only): connections one peer
     /// address keeps open at once; `None` is the server's default.
     pub max_connections_per_ip: Option<usize>,
+    /// `api.y4m_max_pixels` (oxrtc only, F16 FFRAW3): the most pixels in a
+    /// picture of `stream.y4m`; `None` is 1920x1080.
+    pub y4m_max_pixels: Option<u64>,
+    /// `api.y4m_max_fps` (oxrtc only, F16 FFRAW3): the most pictures a second
+    /// of `stream.y4m`, and its default rate; `None` is 15.
+    pub y4m_max_fps: Option<u32>,
     /// `api.origin` (go2rtc's, a list as MediaMTX's `apiAllowOrigins`,
     /// D59): which browser pages may open `/api/ws`, change the server and
     /// read the API from another origin. Empty or absent, a page of the
@@ -373,6 +379,8 @@ impl Default for ApiConfig {
             allow_unauthenticated: false,
             max_connections: None,
             max_connections_per_ip: None,
+            y4m_max_pixels: None,
+            y4m_max_fps: None,
             origin: crate::OriginPolicy::SameHost,
             frame_ancestors: crate::Framing::SelfOnly,
             streams: StreamLimits::default(),
@@ -702,6 +710,8 @@ impl fmt::Debug for ApiConfig {
             .field("allow_unauthenticated", &self.allow_unauthenticated)
             .field("max_connections", &self.max_connections)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
+            .field("y4m_max_pixels", &self.y4m_max_pixels)
+            .field("y4m_max_fps", &self.y4m_max_fps)
             .field("origin", &self.origin)
             .field("frame_ancestors", &self.frame_ancestors)
             .field("streams", &self.streams)
