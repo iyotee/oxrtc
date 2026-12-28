@@ -13,8 +13,9 @@ pub(super) const ADDRESS_PATTERN: &str = r"^$|^(\[[0-9A-Za-z:.%]+\]|[^\s:\[\]/]*
 /// An IP address or a network (`10.0.0.0/8`, `fd00::/8`).
 const NETWORK_PATTERN: &str = r"^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$";
 
-/// An `http://` or `https://` address.
-const URL_PATTERN: &str = r"^https?://[^\s/?#@]+(/[^\s?#]*)?$";
+/// An `http://` or `https://` address, with the query a hook's address takes
+/// (`http://x/webhook?path=$MTX_PATH`); no user information.
+const URL_PATTERN: &str = r"^https?://[^\s/?#@]+(/[^\s?#]*)?(\?[^\s#]*)?$";
 
 /// A share of the memory (`12.5%`) or a size (`256MiB`, `2GiB`).
 const SHARE_PATTERN: &str = r"^[0-9]+(\.[0-9]+)?%$";

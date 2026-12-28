@@ -26,6 +26,7 @@ mod go2rtc_ws_fake;
 mod go2rtc_ws_session;
 mod http;
 pub mod ice;
+pub mod kinesis;
 pub mod link;
 pub mod milestone;
 mod milestone_api;
@@ -39,6 +40,7 @@ pub mod whep;
 #[cfg(test)]
 mod whep_fake;
 pub mod whep_wire;
+pub mod ws_exchange;
 
 use std::sync::Arc;
 
