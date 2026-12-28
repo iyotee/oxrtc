@@ -12432,6 +12432,58 @@ than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
 
+## D221 - A stack route that names its tasks, a panic counter that never keeps a message, and a support bundle with no secret in it (F21D4, 2026-12-27)
+
+F21 D4: `GET /api/stack`, `oxrtc_core::tasks`, `oxrtc_core::panics`, `GET /api/v1/diagnostics`.
+
+**What the references do, measured on the binaries.** go2rtc 1.9.15's `GET /api/stack` answers `200 text/plain`: a
+`runtime.Stack` dump of every goroutine but those on a skip list of its own listeners, then `Total: N, Skipped: M`. On a
+fresh instance with no stream (one pass, loopback) the body is the 20 bytes `Total: 7, Skipped: 7`: every goroutine is
+skipped, so the route says how many there are and not what any of them does, and a stuck camera is in it only as a
+goroutine with no name. Any caller is answered when go2rtc has no credential. MediaMTX 1.21.3 has no such route; its
+nearest is the goroutine profile of `pprof: yes` (`/debug/pprof/goroutine?debug=1`), which needs the profiler on and a
+Go tool to read. The attempt to measure it here failed: the binary stopped at start on a port this machine already
+held (`listen tcp :8892: Only one usage of each socket address`), with my minimal configuration, so its figures are
+the plan's reference and not measured.
+
+**What oxrtc does, and why it is the same or better.**
+- The census names tasks. A Tokio task has no name, so the tasks that matter (listeners, a source's run, a session)
+  start through `oxrtc_core::tasks::spawn_named` or `track`: a guard registers kind, label and start, and leaves when
+  the future ends, is aborted or panics. The route lists them by kind, the 40 oldest with their label and age, and
+  ends `Total: N tasks, M threads` as go2rtc's ends with its count. A label is a kind, a stream name and an index:
+  every label goes through `spec::redact`, loses its control characters and is cut at 80 characters, so no address
+  or credential is in it. The registry lists 4,096 tasks at most; past the cap a task is still counted (by kind and in
+  the total) and the text says how many are not listed, so a flood of sessions cannot grow it. Measured by test:
+  5,000 registered, 4,096 listed, all 5,000 counted, the count back to its baseline after each wave.
+- Beside the tasks the text carries what a goroutine dump cannot: the threads with their CPU seconds (Linux reads
+  `/proc/self/task/<tid>/stat`; the other systems do not list threads without an operating system call and `unsafe` is
+  forbidden, so the total there counts the runtime's workers and the text says so), the runtime's numbers, every
+  stream's sources with state and the age of the last frame (a stuck source is an age that only grows), the FFmpeg
+  processes with pid, role and age, the readers by kind, and the panic counter. Authenticated like the rest of the API.
+- Tokio's blocking-pool counts are behind `tokio_unstable`, which the workspace does not turn on: they are not
+  shown; the blocking threads are in the thread table on Linux.
+- Which spawns are named today: the sources (`source <stream> run <n> <scheme>`), the listeners started by the
+  binary (`listener api`, `listener rtsp`...), an RTSP connection, a WebRTC session and every FFmpeg process (a role
+  among `source`, `stills`, `play`, `pipe`, `raw`, `probe`). The other spawns (HLS, recording, hooks, ONVIF, push)
+  are listed in `docs/PROFILING.md` for the lane that next touches each.
+- The panic hook counts (`oxrtc_panics_total`), keeps WHERE the last one happened (`file:line:column`), never the
+  message (it may hold what a client sent) and then runs the hook that was there, so the log line and the default
+  report are what they were.
+- The bundle is a zip written by hand, stored entries only, 8 MiB at most, no dependency (a CRC-32 table of
+  eight lines and the three records of the format; two bundles of the same state are the same bytes). Each file goes
+  through the process's redaction, which hides URL user information, secret query values and every value the
+  server registered as a secret, and the effective configuration, which already hides the registry's secret keys.
+  A user name is neither a registered secret nor a secret key, so the bundle also masks the value of every key
+  naming a user and hides each name found there wherever it stands as a whole word (three characters or more: a
+  shorter name is masked in the configuration only, and the README says nothing of it; replacing `ab` everywhere
+  would break every line). Client addresses are in `sessions.txt` only with `?addresses=1`. It is
+  `api.allow_config_read` (a bundle holds the configuration's shape) and one at a time (`429`, `Retry-After`).
+- `crates/api/build.rs` records the compiler's version for `versions.txt`: the first build script of the crate,
+  which only runs `rustc --version`.
+
+**Not done, and said.** Windows does not list threads (the table is Linux only); MediaMTX's goroutine profile was not
+measured; the heap profile's `goroutine` and `allocs` stay `404` pointing at the census (F21D2).
+
 ## D214 - Creality and Milestone XProtect are two dialects of the pulled WebRTC source, written from go2rtc's clients and Milestone's own sample, with the HTTP of WHEP shared (F29 WH3, 2026-12-27)
 
 F29 WH3 (`crates/webrtc/src/source/{creality,creality_wire,milestone,milestone_wire,milestone_api,milestone_session,http}.rs`).

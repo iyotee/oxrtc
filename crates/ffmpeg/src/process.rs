@@ -109,13 +109,22 @@ pub(crate) fn command_with(
 }
 
 /// Starts `command` (from the one starting thread, [`crate::spawner`]),
-/// saying why it could not be.
+/// saying why it could not be. The process is listed (`GET /api/stack`) under
+/// the role `ffmpeg`.
+#[cfg(test)]
 pub(crate) async fn spawn(command: Command, bin: &Path) -> Result<Process, String> {
+    spawn_as("ffmpeg", command, bin).await
+}
+
+/// [`spawn`], for what the process is started for (`source`, `stills`, `play`,
+/// `probe`...), the role the stack listing shows.
+pub(crate) async fn spawn_as(role: &'static str, command: Command, bin: &Path) -> Result<Process, String> {
     let child = crate::spawner::spawn(command)
         .await
         .map_err(|e| format!("cannot start {}: {e}", oxrtc_core::spec::redact(&bin.display().to_string())))?;
     let tree = Tree::hold(&child);
-    Ok(Process { child, tree })
+    let listed = child.id().map(|pid| oxrtc_core::children::register(pid, role));
+    Ok(Process { child, tree, _listed: listed })
 }
 
 /// A started FFmpeg. Dropping it kills the process (`kill_on_drop`) and, on
@@ -130,6 +139,8 @@ pub(crate) struct Process {
     pub(crate) child: Child,
     // Declared after `child`, so dropped after it.
     tree: Tree,
+    /// The row of `GET /api/stack`, gone with the process.
+    _listed: Option<oxrtc_core::children::ChildGuard>,
 }
 
 impl Process {

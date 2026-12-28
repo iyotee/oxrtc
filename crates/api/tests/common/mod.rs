@@ -542,6 +542,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/openapi.yaml"),
     ("GET", "/api/schema.json"),
     ("GET", "/schema.json"),
+    ("GET", "/api/stack"),
+    ("GET", "/api/v1/diagnostics"),
     ("GET", "/api/streams"),
     ("PUT", "/api/streams?name=x&src=fake:x"),
     ("PATCH", "/api/streams?name=x&src=fake:x"),

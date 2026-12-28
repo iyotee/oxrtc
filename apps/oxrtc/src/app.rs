@@ -628,6 +628,7 @@ impl App {
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
+        api = api.with_process(Arc::new(crate::diag::Process));
         api = crate::diag::apply(config, api, &cancel)?;
         api = crate::observe::apply(config, api, &hub, VERSION, launch.logs.clone())?;
         if let Some(logs) = launch.logs {
@@ -652,25 +653,29 @@ impl App {
 
         let tasks = TaskTracker::new();
         crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
-        tasks.spawn(crate::memory::refresh(output_memory, cancel.child_token()));
+        tasks.spawn(oxrtc_core::tasks::track(
+            "worker",
+            "output memory",
+            crate::memory::refresh(output_memory, cancel.child_token()),
+        ));
         let token = cancel.child_token();
-        tasks.spawn(async move {
+        tasks.spawn(oxrtc_core::tasks::track("listener", "rtsp", async move {
             if let Err(error) = rtsp.run(token).await {
                 tracing::error!("rtsp: server stopped: {error}");
             }
-        });
+        }));
         let router = oxrtc_api::router(api.clone());
         let limits = serve_limits(config);
         let edge = |tls| oxrtc_api::Edge { tls, trusted_proxies: config.api.trusted_proxies.clone() };
         let serve =
             |what: &'static str, binding: oxrtc_api::Binding, edge: oxrtc_api::Edge, guard: Option<Box<dyn Send>>| {
                 let (router, token) = (router.clone(), cancel.child_token());
-                tasks.spawn(async move {
+                tasks.spawn(oxrtc_core::tasks::track("listener", what, async move {
                     if let Err(error) = oxrtc_api::serve_on(binding, router, token, limits, edge).await {
                         tracing::error!("{what}: server stopped: {error}");
                     }
                     drop(guard);
-                });
+                }));
             };
         if let Some(listener) = api_listener {
             serve("api", oxrtc_api::Binding::Tcp(listener), edge(None), None);

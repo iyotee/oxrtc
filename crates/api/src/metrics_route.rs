@@ -87,6 +87,34 @@ impl Metrics {
 }
 
 impl ApiState {
+    /// The page: oxrtc's own families first, so that sessions a client makes
+    /// in thousands are what the cap cuts, not the numbers that say a server
+    /// is in trouble; then MediaMTX's.
+    fn build_page(&self, metrics: &Metrics, query: &Query) -> oxrtc_metrics::Page {
+        let mut out = Builder::new(metrics.max_series);
+        if !query.is_filtered() {
+            metrics.source.collect(&mut out);
+            self.collect_api(&mut out);
+        }
+        if metrics.compat {
+            compat::render(&metrics.source.compat(metrics.sessions), query, &mut out);
+        }
+        // A page that was filtered is MediaMTX's alone, with nothing of ours.
+        if !query.is_filtered() {
+            out.account_for_losses();
+        }
+        out.finish()
+    }
+
+    /// The page as text, as a scrape with no filter reads it (the support
+    /// bundle's, F21D4); `None` when `metrics:` is off.
+    pub(crate) async fn metrics_text(&self) -> Option<String> {
+        let metrics = self.metrics.as_ref()?;
+        let rendered =
+            metrics.scraper.scrape(format_for(None), &Query::default(), |query| self.build_page(metrics, query)).await;
+        Some(String::from_utf8_lossy(&rendered.body).into_owned())
+    }
+
     /// Serves `/metrics`: on this API when `dedicated` is false, else
     /// through [`metrics_router`] on a listener of its own. `auth` is the
     /// page's own credential ([`MetricsSection::auth`]).
@@ -195,27 +223,7 @@ async fn page(State(state): State<ApiState>, request: Request) -> Response {
         (format_for(header_of(header::ACCEPT)), metrics.gzip && wants_gzip(header_of(header::ACCEPT_ENCODING)))
     };
     drop(request);
-    let rendered = metrics
-        .scraper
-        .scrape(format, &query, |query| {
-            let mut out = Builder::new(metrics.max_series);
-            // oxrtc's own families come first, so that sessions a client
-            // makes in thousands are what the cap cuts, not the numbers
-            // that say a server is in trouble.
-            if !query.is_filtered() {
-                metrics.source.collect(&mut out);
-                state.collect_api(&mut out);
-            }
-            if metrics.compat {
-                compat::render(&metrics.source.compat(metrics.sessions), query, &mut out);
-            }
-            // A page that was filtered is MediaMTX's alone, with nothing of ours.
-            if !query.is_filtered() {
-                out.account_for_losses();
-            }
-            out.finish()
-        })
-        .await;
+    let rendered = metrics.scraper.scrape(format, &query, |query| state.build_page(&metrics, query)).await;
     let mut response = Response::new(Body::empty());
     let mut zipped = false;
     if compress {
