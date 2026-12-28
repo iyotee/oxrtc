@@ -187,7 +187,7 @@ pub fn now_ms() -> u64 {
 /// `N` random bytes as lower-case hex. The operating system's random source;
 /// if it fails (it does not, on a supported platform) the process's own
 /// generator stands in: an id is an idempotency key, not a secret.
-fn random_hex<const N: usize>() -> String {
+pub(crate) fn random_hex<const N: usize>() -> String {
     let mut bytes = [0u8; N];
     if getrandom::fill(&mut bytes).is_err() {
         bytes.iter_mut().for_each(|b| *b = fastrand::u8(..));

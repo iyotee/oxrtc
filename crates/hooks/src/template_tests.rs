@@ -161,3 +161,11 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_header_text_with_a_control_character_is_refused_at_load() {
+    for text in ["a\r\nX-Evil: 1", "a\u{1}b", "tab\there", "\0"] {
+        assert_eq!(Template::parse(text, Context::Header).unwrap_err(), TemplateError::ControlInHeader, "{text:?}");
+    }
+    assert!(Template::parse("Bearer {stream}", Context::Header).is_ok());
+}

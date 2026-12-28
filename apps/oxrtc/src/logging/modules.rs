@@ -12,8 +12,8 @@ use oxrtc_rtsp_client::RETINA_LOG_TARGET;
 /// table: [`super::LogHandle::apply`]). Edited here, and only here, when a
 /// lane's crate starts emitting lines of its own.
 pub const MODULES: &[&str] = &[
-    "api", "app", "diag", "ffmpeg", "hass", "hls", "http", "metrics", "mjpeg", "mp4", "net", "onvif", "rawfmt",
-    "record", "rest", "rtmp", "rtsp", "streams", "tplink", "webrtc",
+    "api", "app", "diag", "ffmpeg", "hass", "hls", "hooks", "http", "metrics", "mjpeg", "mp4", "net", "onvif",
+    "rawfmt", "record", "rest", "rtmp", "rtsp", "streams", "tplink", "webrtc",
 ];
 
 /// The modules whose own lines may start with `"<module>: "` (go2rtc's
@@ -41,6 +41,7 @@ pub fn module(target: &str) -> &str {
         "oxrtc_core" => "streams",
         "oxrtc_diag" => "diag",
         "oxrtc_hass" => "hass",
+        "oxrtc_hooks" => "hooks",
         "oxrtc_http_client" => "http",
         "oxrtc_metrics" => "metrics",
         "oxrtc_net" => "net",
@@ -105,6 +106,7 @@ mod tests {
         assert_eq!(module("oxrtc_rawfmt"), "rawfmt");
         assert_eq!(module("oxrtc_record::writer"), "record");
         assert_eq!(module("oxrtc_http_client"), "http");
+        assert_eq!(module("oxrtc_hooks::worker"), "hooks");
         assert_eq!(module("oxrtc_onvif_server::auth"), "onvif");
         assert_eq!(module("oxrtc"), "app");
         assert_eq!(module("oxrtc::app"), "app");

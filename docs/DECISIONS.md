@@ -12879,6 +12879,96 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
 
+## D231 - Web hook delivery: at least once, bounded, signed, never followed, never spooled (F23 HKA3, 2026-12-28)
+
+**What MediaMTX 1.21.3 does** (`internal/externalcmd`, read, and measured by the choreography of `bench/hooks/matrix.py`). A hook is a
+process: no deadline, no limit on how many run at once, no queue, no order between two events of one path, no signature, no record of
+what ran or how it ended. The only retry is the `*Restart` flag, which starts the same command again 5 s after it exits, with no
+bound. Its HTTP authentication callback (`auth/manager.go`) is the one place it makes a request itself: a new transport per call, a
+128 KiB body cap, no retry. **What go2rtc 1.9.15 does.** `expr:` has a fetch with a 5 s timeout, an unbounded body and no retry; no
+event is ever sent.
+
+**What oxrtc does.** `crates/hooks` delivers every event to each endpoint whose rule takes it, through its own bounded queue and
+task (`engine.rs`, `worker.rs`, `queue.rs`): at least once, at most `retries + 1` attempts of one event to one endpoint (4 retries,
+0.5 s doubling to `retry_max_ms`, each plus or minus 25 %), the same event id on every attempt and `X-Oxrtc-Attempt` counting them. A
+2xx succeeds; 408, 425, 429 (its `Retry-After`, seconds or a date, honoured up to `retry_max_ms`), every 5xx, a refused
+connection, a reset, a TLS failure and a timeout are retried; any other 4xx is final; a redirect is a final failure and is **never
+followed** (it would send a body and a signature somewhere the operator did not write). The events of one stream go to one endpoint in order (the head is retried while its successors wait),
+different streams in parallel up to `concurrency` and `hooks.max_in_flight`. The queue holds 256 events by default, a full queue drops the
+oldest waiting event (`drop_oldest`) or the new one (`drop_new`), an event older than `retry_window_seconds` when its turn comes expires,
+a token bucket bounds how fast events are accepted, and every drop is counted by reason (`full`, `expired`, `shutdown`, `rate`,
+`flushed`). Five failures in a row make an endpoint *suspect*: one probe at a time, spaced 1 s doubling to 60 s, until one succeeds.
+A body is signed with Standard Webhooks (HMAC-SHA256 over `id.timestamp.body`, `whsec_` secrets, two signatures during a rotation),
+which the specification's own Python library verifies (`crates/hooks/tests/standardwebhooks.rs`). A request leaves through
+`oxrtc-http-client`'s `HttpCaller` (`oneshot.rs`): `http` and `https` only, no redirect, no credential in the address, a deadline over the
+whole call, the answer read up to 64 KiB (a longer one cut and its connection closed, so a hostile receiver cannot hold the task or a
+pool slot) and 1 KiB of it kept for the delivery log after secrets, long tokens, echoed pieces of the request's own address and control
+characters are removed; the certificate is verified by default, with a private authority, a pinned digest or an explicit `insecure`.
+Shutdown gives the queues `hooks.shutdown_flush_ms` to empty, then drops the rest and counts it. **Nothing is written to disk**: an
+event about live state is stale after a restart, and a spool would be a store to bound, secure and expire (owner question 4 of the plan
+stands). The engine also makes four events itself: `server.keepalive`, `stream.unwatched`, `source.failed` and `source.recovered`.
+
+**Why this is the same or better.** MediaMTX has no deadline, no bound, no order and no retry; go2rtc has no event. oxrtc bounds time
+(deadline, connect timeout, retry window), bytes (64 KiB read, 16 KiB event, 256 KiB batch), queue length and attempts, and one event
+costs at most `retries + 1` requests to each of at most 32 endpoints. A receiver can prove who sent a request and drop a replay by its
+id. The one thing MediaMTX does that this does not is run a program: command hooks are not built (CLAUDE.md forbids a shell), and
+`docs/HOOKS.md` shows how each of its `runOn*` keys becomes an endpoint.
+
+## D228 - Cameras written in Home Assistant's YAML: a bounded reader of the `camera:` keys only, and what is not read (N-HASS HASIMP3, 2026-12-28)
+
+**Context.** A camera of the `ffmpeg` platform (and, on an older installation, `generic`, `mjpeg`, `uvc`...) lives in `configuration.yaml` or a file it
+includes, not in `.storage`: it has no config entry. go2rtc 1.9.15 (`internal/hass/hass.go`, `importConfig`) reads `.storage/core.config_entries` and
+nothing else; MediaMTX has no such feature.
+
+**Measured on the reference binary** (`work/hasshasimp/yamlproof/go2rtc_measure.py`: go2rtc 1.9.15 over a directory holding the real `.storage` of the rig
+and a `configuration.yaml` with eleven cameras through `!include`, `!include_dir_merge_list` and `!secret`): its `GET /api/hass` lists **one** camera, the
+generic entry of `.storage`; **none of the eleven YAML cameras**, so `hass:cam2` is a stream that cannot start. oxrtc lists the same directory's eleven
+(`work/hasshasimp/yamlproof/yaml_diff.py`, below).
+
+**Decision.**
+
+1. **What is read**: the keys `camera` and `camera <anything>` (Home Assistant's way of repeating a key) of `configuration.yaml`, a list of platform
+   entries or one entry, each with a `platform`. Every other key of the root file is read for its syntax by the YAML reader and **dropped before anything
+   under it is built**, so a tag under `homeassistant:` or `packages:` opens no file and an alias bomb under `light:` is never expanded. `packages:` is not
+   followed (a camera defined in a package is not found; HASIMP3 lists it in the ROADMAP).
+2. **The tags resolved, by this code and only these**: `!secret <key>` (`secrets.yaml` beside the file that names it, then each directory above, up to
+   the root, as Home Assistant looks), `!include`, `!include_dir_list`, `!include_dir_merge_list`, `!include_dir_named`, `!include_dir_merge_named` (the
+   `*.yaml` files of the directory and below, hidden names and `secrets.yaml` left out, a directory's own files before its directories). `!env_var` is ignored
+   with a note (it would read the environment of the server), and so is every other tag. The YAML merge key `<<` is applied (what the mapping says wins, then
+   the first mapping of a list), because configurations repeat a camera's defaults with an anchor.
+3. **Bounds**: 4 MiB a file; 64 files in all (the secrets files included); include depth 4; paths resolved **inside `hass.config` only** (an absolute path, a
+   drive, a `..` that leaves, a NUL are refused before anything is opened, and a symlink whose real path is outside is refused on opening and left out of a
+   listing); 4096 cameras; and one **budget of 400 000 nodes and 16 MiB of text charged as the tree is built**, so a document that expands through
+   aliases (the billion laughs) is refused when it crosses the line, where `serde_norway` alone counts alias jumps and not what they expand to (a measured
+   case: 40 aliases of a 1 MiB string pass its limit and are 40 MiB). Nesting is 48 levels. A refusal names the file and the line, never a byte of it; a note
+   names a secret's *key*, never its value.
+4. **The `ffmpeg` platform's stream is the last space-separated word of `input`** (`components/ffmpeg/camera.py`, `stream_source` is
+   `self._input.split(" ")[-1]`): `-rtsp_transport tcp -i rtsp://cam/x` is `rtsp://cam/x`; `extra_arguments` only shapes the picture Home Assistant takes
+   itself. A last word that is not an address (a device, a file) is Unsupported, with the reason and without the text. `generic` and `mjpeg` go through the
+   adapters of config entries, the YAML keys being the entry's options; any other camera platform is NeedsLive; a platform with no adapter is left out.
+5. **The entity id is `camera.` and Home Assistant's slug of the name** (`python-slugify` with `_`: accents folded, runs of anything else one underscore,
+   `Joe's` is `joe_s`, a comma between digits dropped, nothing is `unknown`), the next free `_2`, `_3` when the name repeats **or when the registry already
+   holds the id**. The slug is **checked against `python-slugify` 9.1.3, which Home Assistant calls, for 26 awkward names**, and a name with a letter the
+   table does not transliterate (Cyrillic, Greek, Han, a euro sign) has **no** entity id rather than a wrong one: it is still found by its name. A
+   `unique_id` joins the camera to the entity registry's entity of the same platform and unique id (no config entry): the registry's id and names win.
+6. **Followed like the storage files, and kept when a file is being edited**: the index stats every YAML path the last reading opened or looked for (a
+   file, a directory it listed, an include that was not there yet) and reads again when one moved. A YAML that does not parse keeps the **last good YAML
+   cameras** while the storage files go on updating, says so once, and is not read again until a file moves; a root file that disappears (an editor saving by
+   renaming) is kept the same way.
+
+**Proven against Home Assistant's own code.** `work/hasshasimp/yamlproof/yaml_diff.py` runs the loader and `slugify` of an installed Home Assistant
+(2024.10.4; the loader moved to the `annotatedyaml` package by 2026.11.3 without a change of the include semantics read here, not diffed) and oxrtc's
+`examples/yaml_dump` over one directory (nested `!include_dir_merge_list`, a nearer `secrets.yaml` in a subdirectory, a hidden file, `packages:`, three
+repeated `camera` keys, a repeated name, an unnamed camera, accents): **11 cameras on each side, titles, entity ids and addresses equal, no difference**.
+The first run found two *fixture* mistakes (a tag inside a plain scalar is text in Home Assistant too: `-i !secret x` is the last word `x`), which oxrtc
+read the same way. Real path through the binary: `work/hasshasimp/proof_yaml.py` (below in the ROADMAP tick).
+
+**Not done, and why.** YAML 1.1 booleans (`yes`, `no`, `on`, `off` are text here and `true`/`false` are booleans, as in YAML 1.2): a plain `verify_ssl: off` is
+read as no value; `packages:` and the other keys of the root file are never read (a decision, item 1); a camera platform written as a Jinja template in the
+YAML is NeedsLive like a stored one.
+
+**Why the same or better.** go2rtc lists none of these cameras; every one it does list, oxrtc lists (HASIMP1/2); the reader is bounded where Home
+Assistant's own is not (a 5 MiB file, an alias bomb, a path that leaves the directory are refused with a note).
 ## D226 - `#hardware` is go2rtc's `MakeHardware` on typed pieces, with the engine chosen when the run starts and a software line where go2rtc's does not run (F16 FFHW3, 2026-12-27)
 
 **Decision.** `#hardware` (the first engine of the platform's order whose probe worked for the codec) and

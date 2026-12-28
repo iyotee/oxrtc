@@ -6,10 +6,11 @@ was completed. This page is the contract. It is written first and grows with
 the code (F23): the sections below are the ones that exist today, and each one
 says what is built and what is not.
 
-State of the work: the event catalogue and the envelope (the types in
-`crates/hooks`) exist; the configuration (`hooks:` in the file), the delivery
-engine, the transport and the wiring in the binary do not yet. Nothing here is
-sent by a running oxrtc today.
+State of the work: the event catalogue and the envelope, the configuration
+(`hooks:` in the file) and the delivery engine with its transport (`crates/hooks`,
+`oxrtc-http-client`'s `HttpCaller`) exist and are tested over real sockets. The
+wiring in the binary (HKA4) and the core's emission of the lifecycle events do
+not yet: nothing here is sent by a running oxrtc today.
 
 No hook ever runs a command. MediaMTX's `runOn*` keys are commands (one
 process per event, no timeout, no retry, settable through its API by anyone
@@ -101,6 +102,58 @@ hooks also have `MTX_PATH`, `RTSP_PORT` and `G1`...), and the type strings
 (`rtspSession`, `rtmpConn`, `hlsSession`...) a reader, a source or a connection
 has. HLS, WebRTC and MoQ have no connection event in MediaMTX either.
 
+
+## Delivery
+
+Each endpoint has its own queue and task (D231). What a receiver can rely on:
+
+- **At least once.** One event costs at most `retries + 1` attempts (default 4
+  retries: 0.5 s, 1 s, 2 s, 4 s, each plus or minus 25 %, capped at
+  `retry_max_ms`). Every attempt carries the same `id` (also `webhook-id`) and
+  `X-Oxrtc-Attempt: n`; a receiver that keeps the ids it has seen has exactly
+  once.
+- **What is retried.** A 2xx is delivered. 408, 425, 429 (`Retry-After`, in
+  seconds or as an HTTP date, honoured up to `retry_max_ms`) and every 5xx are
+  retried, as are a refused connection, a reset, a TLS failure and a timeout.
+  Any other 4xx is final. A redirect is final too and is never followed.
+- **Order.** The events of one stream reach one endpoint in order: the head is
+  retried while the events behind it wait. Different streams go in parallel, up
+  to `concurrency` per endpoint and `hooks.max_in_flight` in all. `ordered:
+  false` lifts the order.
+- **Bounds.** The queue holds `queue` events (256); when it is full the oldest
+  waiting event is dropped (`on_full: drop_oldest`) or the new one
+  (`drop_new`). An event older than `retry_window_seconds` when its turn comes
+  is dropped as expired. A token bucket (`rate_per_second`, a burst of twice
+  that) bounds how fast events are accepted. Every drop is counted by reason:
+  `full`, `expired`, `shutdown`, `rate`, `flushed`.
+- **A failing receiver.** Five failures in a row make the endpoint *suspect*:
+  one request at a time, spaced 1 s doubling to 60 s, until one succeeds. Events
+  keep queueing (and expiring). A transition is logged once.
+- **A batch** (`batch:`) is one request holding a JSON array of envelopes, sent
+  when `max` events are ready or the oldest has waited `wait_ms`. It is signed
+  under a fresh `webhook-id` (`batch_<hex>`); the ids inside are the events'.
+  `X-Oxrtc-Event` is `batch`.
+- **The signature.** With `secret_env` set, a request carries the Standard
+  Webhooks headers: `webhook-id`, `webhook-timestamp` (seconds) and
+  `webhook-signature: v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, one
+  signature per secret (two during a rotation). Checking the timestamp is the
+  receiver's job: it is what stops a replay. Without a secret there are no
+  signature headers.
+- **The answer.** At most 64 KiB of it is read; a longer one is cut and its
+  connection closed. The first 1 KiB is kept for the delivery log (200 per
+  endpoint) after anything that looks like a secret, an echoed piece of the
+  request's own address and every control character is removed.
+- **What the engine makes itself.** `server.keepalive` (every
+  `hooks.keepalive_seconds`), `stream.unwatched` (no reader for
+  `hooks.unwatched_seconds`), `source.failed` (`hooks.source_failed_after`
+  failures in a row: a `source.state` event with `data.state` `retrying` and
+  `data.attempt`, or `failed`) and `source.recovered`.
+- **Shutdown.** The queues have `hooks.shutdown_flush_ms` to empty (a partial
+  batch goes at once); the rest is dropped and counted as `shutdown`. Nothing is
+  written to disk.
+- **Variables.** Besides the event's own fields, a template variable takes the
+  `data` field of the same name (`reader_type`, `source_id`, `query`...); one
+  the event does not carry is empty.
 
 ## Configuration
 

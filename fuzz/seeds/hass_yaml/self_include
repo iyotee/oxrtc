@@ -1,0 +1,5 @@
+camera: !include cameras.yaml
+- !include cameras.yaml
+- platform: ffmpeg
+  name: Loop
+  input: rtsp://h/l

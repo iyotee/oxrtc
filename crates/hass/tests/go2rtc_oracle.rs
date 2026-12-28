@@ -120,7 +120,10 @@ fn the_differences_are_the_ones_the_decision_lists() {
     let ours = candidates(&read_config_entries(SYNTHETIC).unwrap().items, &[], &[]);
     let ours_named = |name: &str| ours.iter().find(|c| c.title == name).unwrap();
     // go2rtc reads the generic entries and nothing else of this file.
-    assert_eq!(names(&theirs), ["Porch", "Tpl", "Still"]);
+    // go2rtc lists from a map: its order changes from one run to the next.
+    let mut theirs_names = names(&theirs);
+    theirs_names.sort();
+    assert_eq!(theirs_names, ["Porch", "Still", "Tpl"]);
     // The login of the entry: go2rtc ignores it, Home Assistant and oxrtc put it in.
     assert_eq!(location(&theirs, "Porch").as_deref(), Some("rtsp://10.0.0.5/s1"));
     let Kind::Static { spec, .. } = &ours_named("Porch").kind else { panic!() };

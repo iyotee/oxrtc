@@ -246,6 +246,9 @@ pub enum TemplateError {
     /// `|raw` in a URL or a header.
     #[error("`|raw` is refused in a URL and in a header: a value could add a line or leave its place")]
     RawNotAllowed,
+    /// A control character in the text of a header.
+    #[error("a control character in a header")]
+    ControlInHeader,
     /// A variable in the scheme, host or port of a URL.
     #[error("a variable in the scheme, host or port of a URL: the stream must not choose where a hook goes")]
     InAuthority,
@@ -286,6 +289,9 @@ impl Template {
     pub fn parse(text: &str, context: Context) -> Result<Self, TemplateError> {
         if text.len() > context.max_bytes() {
             return Err(TemplateError::TooLong(context.max_bytes()));
+        }
+        if context == Context::Header && text.chars().any(char::is_control) {
+            return Err(TemplateError::ControlInHeader);
         }
         let mut segments = Vec::new();
         let mut literal = String::new();

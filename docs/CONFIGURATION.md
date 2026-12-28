@@ -1078,7 +1078,7 @@ never its value; the token is never printed, logged or listed.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from. `hass:<name>` is served from them first (title, entity id, names, unique id, entry id), the live API only for what they cannot serve; they are read again when one changes, with no restart ([D184](DECISIONS.md)) |
+| `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from. `hass:<name>` is served from them first (title, entity id, names, unique id, entry id; and, for the cameras written in the `camera:` keys of `configuration.yaml` and what it includes, their name or entity id, [D228](DECISIONS.md)), the live API only for what they cannot serve; they are read again when one changes, with no restart ([D184](DECISIONS.md)) |
 | `hass.url` | string | none | `http://` or `https://`, no user, query or fragment | the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket` |
 | `hass.token` | string | none | up to 4096 characters | a long-lived access token (Home Assistant profile, "Long-lived access tokens"); sent only to the host of `hass.url`, a `hass://` source of another host brings its own `token=` |
 | `hass.token_file` | path | none | a plain file of at most 4096 bytes | the token read from a file at each connection (a Docker or Kubernetes secret, rotated without a restart), so that the configuration holds none; excludes `hass.token`; on Unix a file readable by group or others is warned about once |
@@ -1087,7 +1087,7 @@ never its value; the token is never printed, logged or listed.
 | `hass.verify` | bool | `true` | `true`, `false` | check the certificate of an `https://` instance; `false` takes any certificate and warns at every connection; a source's `#insecure` turns the check off for that source alone |
 | `hass.ca_file` | path | none | a PEM file | certificates trusted besides the system's (Home Assistant's own self-signed `http: ssl_certificate`, or a private authority) |
 | `hass.mode` | string | `auto` | `auto`, `webrtc`, `hls`, `mjpeg`, `snapshot` | how a camera is fetched when the source has no `#mode=` |
-| `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often Home Assistant's files (`hass.config`) and the camera listing are looked at again: a stat of three files, a reading only when one changed; a source also looks at each dial, so a changed address never waits for this |
+| `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often Home Assistant's files (`hass.config`) and the camera listing are looked at again: a stat of three files and of each YAML file the last reading opened, a reading only when one changed; a source also looks at each dial, so a changed address never waits for this |
 | `hass.auth_attempts` | count | `3` | 1 to 10 | how many times a token Home Assistant refused (`auth_invalid`, or a 403 from its ban) is sent again before it is held back until the token changes (a rotated `hass.token_file`, an edited source); set it under your `login_attempts_threshold` (1 where Home Assistant bans at the first wrong login) |
 | `hass.max_connections` | count | `4` | 1 to 64 | Home Assistant instances connected at once, one connection each |
 | `hass.max_sessions` | count | `16` | 1 to 256 | WebRTC sessions through Home Assistant at once, every source together |
@@ -1321,6 +1321,7 @@ The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/
 | `onvif` | WS-Discovery and the ONVIF device client |
 | `tplink` | the Tapo and Vigi session layer |
 | `hass` | the Home Assistant connection and the `hass:` camera adapters |
+| `hooks` | the web hooks delivery engine (F23): an endpoint failing or recovering, events dropped (by endpoint name and reason, never the address) |
 
 ```yaml
 log:

@@ -49,14 +49,7 @@ fn candidate(entry: &ConfigEntry, own: &[&Entity], devices: &HashMap<&str, &Devi
             Built::Unsupported(reason) => Kind::Unsupported(reason),
         }
     };
-    let info = match &kind {
-        Kind::Static { spec, shape } => {
-            let what = if *shape == Shape::Snapshot { "snapshot" } else { spec.scheme() };
-            format!("{domain} · {what} · static")
-        }
-        Kind::NeedsLive(_) => format!("{domain} · live"),
-        Kind::Unsupported(_) => format!("{domain} · unusable"),
-    };
+    let info = info_of(&domain, &kind);
     let device_name = own
         .iter()
         .filter_map(|entity| entity.device_id.as_deref())
@@ -87,7 +80,7 @@ fn candidate(entry: &ConfigEntry, own: &[&Entity], devices: &HashMap<&str, &Devi
 
 /// A name from a file: control characters dropped (a name ends up in a log and
 /// in a page), cut at [`MAX_NAME_BYTES`] on a character boundary.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     let mut out = String::with_capacity(text.len().min(MAX_NAME_BYTES));
     for ch in text.chars().filter(|ch| !ch.is_control()) {
         if out.len() + ch.len_utf8() > MAX_NAME_BYTES {
@@ -96,4 +89,16 @@ fn clean(text: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+/// The short text of a listing: `generic · rtsp · static`, `reolink · live`.
+pub(super) fn info_of(domain: &str, kind: &Kind) -> String {
+    match kind {
+        Kind::Static { spec, shape } => {
+            let what = if *shape == Shape::Snapshot { "snapshot" } else { spec.scheme() };
+            format!("{domain} · {what} · static")
+        }
+        Kind::NeedsLive(_) => format!("{domain} · live"),
+        Kind::Unsupported(_) => format!("{domain} · unusable"),
+    }
 }

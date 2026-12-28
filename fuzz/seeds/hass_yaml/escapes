@@ -1,0 +1,7 @@
+camera:
+  - !include ../outside.yaml
+  - !include /etc/passwd
+  - !include C:/Windows/win.ini
+  - !include_dir_list ../../x
+  - !env_var HOME
+  - !secret nothing

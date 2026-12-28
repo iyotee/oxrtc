@@ -21,13 +21,26 @@ mod depth;
 mod lenient;
 mod model;
 mod registry;
+mod slug;
 mod storage;
+mod yaml;
+mod yaml_load;
+mod yaml_node;
+mod yaml_set;
 
 pub use candidates::candidates;
 pub use config_entries::{ConfigEntry, read_config_entries};
 pub use model::{CameraEntity, Candidate, Kind, Shape};
 pub use registry::{Device, Entity, read_devices, read_entities};
+pub use slug::{camera_entity_id, slugify};
 pub use storage::{Records, StorageFile, read_file};
+pub use yaml::yaml_candidates;
+pub use yaml_load::{
+    LoadError, MAX_FILES, MAX_INCLUDE_DEPTH, MAX_YAML_CAMERAS, ROOT_FILE, RawCamera, SECRETS_FILE, Watched, YamlRead,
+    read as read_yaml, read_watching as read_yaml_watching,
+};
+pub use yaml_node::{MAX_NODES, MAX_TEXT_BYTES, ParseError};
+pub use yaml_set::{DirEntry, DiskSet, FileSet, MAX_YAML_FILE_BYTES, MemSet, SetError, Stamp};
 
 /// The largest file read: Home Assistant's own are a few KiB to a few MiB.
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
