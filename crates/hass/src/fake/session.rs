@@ -20,10 +20,10 @@ use tokio_util::sync::CancellationToken;
 use super::State;
 
 /// What a connection is read and written through: the TCP stream, or TLS over it.
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(super) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
+pub(super) type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
 async fn refuse(mut tcp: TcpStream, status: &str) {
     let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
@@ -74,7 +74,7 @@ pub(super) async fn serve(tcp: TcpStream, ip: IpAddr, state: Arc<State>, cancel:
     state.counters.open.fetch_sub(1, Ordering::SeqCst);
 }
 
-async fn send(socket: &mut Socket, value: &Value) -> bool {
+pub(super) async fn send(socket: &mut Socket, value: &Value) -> bool {
     socket.send(Message::text(value.to_string())).await.is_ok()
 }
 
@@ -103,20 +103,21 @@ async fn session(socket: &mut Socket, ip: IpAddr, state: &State) {
         let _ = socket.close(Some(frame)).await;
         return;
     }
+    let mut offers = OpenOffers { ids: Vec::new(), state };
     while let Some(Ok(message)) = socket.next().await {
         let Message::Text(text) = message else { continue };
         let Ok(command) = serde_json::from_str::<Value>(text.as_str()) else { return };
-        if !answer(socket, state, &command).await {
+        if !answer(socket, state, &mut offers.ids, &command).await {
             return;
         }
     }
 }
 
-fn error(id: u64, code: &str, message: &str) -> Value {
+pub(super) fn error(id: u64, code: &str, message: &str) -> Value {
     json!({"id":id,"type":"result","success":false,"error":{"code":code,"message":message}})
 }
 
-fn ok(id: u64, result: Value) -> Value {
+pub(super) fn ok(id: u64, result: Value) -> Value {
     json!({"id":id,"type":"result","success":true,"result":result})
 }
 
@@ -140,7 +141,21 @@ fn entities(state: &State, include: &Value) -> Value {
     json!({ "a": added })
 }
 
-async fn answer(socket: &mut Socket, state: &State, command: &Value) -> bool {
+/// The offer subscriptions of one connection: the ones still open when it
+/// ends (a cut, a close) are given back, as Home Assistant ends a session
+/// whose connection is gone.
+struct OpenOffers<'a> {
+    ids: Vec<u64>,
+    state: &'a State,
+}
+
+impl Drop for OpenOffers<'_> {
+    fn drop(&mut self) {
+        self.state.seen.sessions.fetch_sub(self.ids.len(), Ordering::SeqCst);
+    }
+}
+
+async fn answer(socket: &mut Socket, state: &State, offers: &mut Vec<u64>, command: &Value) -> bool {
     let id = command["id"].as_u64().unwrap_or(0);
     let kind = command["type"].as_str().unwrap_or_default().to_owned();
     if let Ok(mut seen) = state.counters.commands.lock() {
@@ -156,6 +171,9 @@ async fn answer(socket: &mut Socket, state: &State, command: &Value) -> bool {
     let delay = controls.delay_ms.load(Ordering::SeqCst);
     if delay > 0 {
         tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+    if let Some(done) = super::webrtc::handle(socket, state, offers, command).await {
+        return done;
     }
     match kind.as_str() {
         "camera/capabilities" => {
@@ -191,7 +209,6 @@ async fn answer(socket: &mut Socket, state: &State, command: &Value) -> bool {
                 all.map(|(e, n)| json!({"entity_id":e,"state":"idle","attributes":{"friendly_name":n}})).collect();
             send(socket, &ok(id, Value::from(states))).await
         }
-        "unsubscribe_events" => send(socket, &ok(id, Value::Null)).await,
         _ => send(socket, &error(id, "unknown_command", "Unknown command.")).await,
     }
 }

@@ -183,8 +183,47 @@ mod ws_message_twin {
         ]
     }
 
+    /// The events of an offer's subscription and the client configuration, with fields of every shape.
+    fn near_a_webrtc_frame() -> impl Strategy<Value = Vec<u8>> {
+        let kind = prop::sample::select(vec!["session", "answer", "candidate", "error", "other"]);
+        let field = prop_oneof![
+            "[ -~\u{1}\u{7f}\n]{0,600}".prop_map(|t: String| format!("\"{}\"", t.replace(['"', '\\'], ""))),
+            Just("7".to_owned()),
+            Just("null".to_owned()),
+            Just("[]".to_owned()),
+            Just("{}".to_owned()),
+        ];
+        let urls = prop::collection::vec(
+            prop_oneof![
+                "(stun|stuns|turn|turns|http|file):[a-z0-9.:]{0,40}".prop_map(|u| format!("\"{u}\"")),
+                field.clone()
+            ],
+            0..12,
+        );
+        let server = (urls, field.clone(), field.clone()).prop_map(|(u, user, cred)| {
+            format!(r#"{{"urls":[{}],"username":{user},"credential":{cred}}}"#, u.join(","))
+        });
+        let config = (prop::collection::vec(server, 0..14), field.clone()).prop_map(|(servers, channel)| {
+            format!(
+                r#"{{"id":1,"type":"result","success":true,"result":{{"configuration":{{"iceServers":[{}]}},"dataChannel":{channel}}}}}"#,
+                servers.join(",")
+            )
+        });
+        let event = (kind, field.clone(), field.clone(), field).prop_map(|(kind, a, b, c)| {
+            format!(
+                r#"{{"id":1,"type":"event","event":{{"type":"{kind}","session_id":{a},"answer":{b},"candidate":{{"candidate":{c},"sdpMid":{a}}},"code":{b},"message":{c}}}}}"#
+            )
+        });
+        prop_oneof![config, event].prop_map(String::into_bytes)
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+        #[test]
+        fn webrtc_events_and_configurations_of_any_shape_hold_the_invariants(data in near_a_webrtc_frame()) {
+            prop_assert_eq!(ws_message(&data), Ok(()));
+        }
 
         #[test]
         fn any_bytes_are_read_or_refused(data in prop::collection::vec(any::<u8>(), 0..2048)) {
@@ -201,6 +240,23 @@ mod ws_message_twin {
             let frame = br#"{"id":4,"type":"result","success":false,"error":{"code":"home_assistant_error","message":"Camera not found"}}"#;
             prop_assert_eq!(ws_message(&frame[..cut.min(frame.len())]), Ok(()));
         }
+    }
+
+    #[test]
+    fn the_webrtc_events_and_configurations_of_the_real_exchange_hold_the_invariants() {
+        let real = br#"{"id":1,"type":"event","event":{"type":"candidate","candidate":{"candidate":"candidate:1 1 udp 2130706429 127.0.0.1 38845 typ host","sdpMLineIndex":0}}}"#;
+        assert_eq!(ws_message(real), Ok(()));
+        let config = br#"{"id":1,"type":"result","success":true,"result":{"configuration":{"iceServers":[{"urls":["stun:a:3478","http://x"]},{"urls":"turn:t","username":"u","credential":"c"}]},"dataChannel":"d"}}"#;
+        assert_eq!(ws_message(config), Ok(()));
+        // An oversized answer is a protocol refusal, not memory: the reader says so and the harness holds.
+        let big =
+            format!(r#"{{"id":1,"type":"event","event":{{"type":"answer","answer":"{}"}}}}"#, "a".repeat(100_000));
+        assert_eq!(ws_message(big.as_bytes()), Ok(()));
+        let many = format!(
+            r#"{{"id":1,"type":"result","success":true,"result":{{"configuration":{{"iceServers":[{}]}}}}}}"#,
+            vec![r#"{"urls":["stun:s"]}"#; 5000].join(",")
+        );
+        assert_eq!(ws_message(many.as_bytes()), Ok(()));
     }
 
     #[test]

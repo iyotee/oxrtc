@@ -97,6 +97,7 @@ impl Engine {
     /// The offerer's first step: the SDP offer for `media`.
     pub(crate) fn offer(&mut self, media: &[PeerMedia]) -> Result<String, PeerError> {
         let config = offer_config(media)?;
+        let channel = self.config.data_channel.clone();
         let rtc = self.build(config)?;
         let mut api = rtc.sdp_api();
         let mut mids = Vec::new();
@@ -104,6 +105,9 @@ impl Engine {
             let kind = rtc_kind(line.kind)
                 .ok_or_else(|| PeerError::Unsupported("a data track is not carried over WebRTC yet".into()))?;
             mids.push(api.add_media(kind, rtc_direction(line.direction), None, None, None));
+        }
+        if let Some(label) = channel {
+            api.add_channel(label);
         }
         let (offer, pending) = api.apply().ok_or_else(|| PeerError::Protocol("str0m made no offer".to_owned()))?;
         self.pending = Some(pending);

@@ -30,7 +30,7 @@ media path of each scheme is proven by the tests the table names.
 | `rtp://`, `udp+rtp://` | a source that **listens**: an encoder (FFmpeg `-f rtp`, GStreamer, an IPTV head-end) pushes RTP over UDP or multicast at a port of this server (F14 RAWNET2, D172); MediaMTX's `udp+rtp://` with its `rtpSDP`, see [below](#rtp-and-udprtp---an-encoder-pushes-rtp) | `crates/rawnet/tests/ffmpeg_rtp.rs`, `crates/rawnet/src/receiver_tests.rs` |
 | `udp://`, `udp+mpegts://` | a source that **listens** for MPEG-TS: an encoder (FFmpeg `-f mpegts udp://`, OBS, an IPTV head-end) pushes at a port or a multicast group; the tracks are discovered, the first sender of whole transport-stream packets is locked (D210) | `crates/rawnet/tests/ffmpeg_ts.rs`, `crates/rawnet/tests/udp_ts.rs` |
 | `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar, the driver and WHEP are built, the other dialects are not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
-| `hass:`, `hass://` | a Home Assistant camera by its live API (WebSocket, `wss://` verified, the Supervisor's proxy; the stream modes come with HASAPI3 to 5), see [below](#the-live-api-hasapi1-and-2-the-connection-tls-the-supervisor-the-token-the-stream-modes-come-with-hasapi3-to-5) | `crates/hass/tests/connect.rs`, `driver.rs` |
+| `hass:`, `hass://` | a Home Assistant camera by its live API (WebSocket, `wss://` verified, the Supervisor's proxy; WebRTC by `camera/webrtc/*`, the other modes come with HASAPI4 and 5), see [below](#the-live-api-hasapi1-and-2-the-connection-tls-the-supervisor-the-token-the-stream-modes-come-with-hasapi3-to-5) | `crates/hass/tests/connect.rs`, `driver.rs` |
 
 A source's options follow it as `#key=value` fragments, go2rtc's notation
 (`rtsp://cam/stream#timeout=15`). A credential is written in the URL
@@ -786,9 +786,34 @@ streams:
 
 What a source does today: it takes one shared connection to its instance (every source of an instance
 leases the same one, opened with the first and closed 30 s after the last), logs in, resolves the camera
-and reads `camera/capabilities`; then it ends with the reason "no stream mode yet" (an `Unsupported`:
-asking again does not help) until the modes land. go2rtc opens a new WebSocket for each request and never
-times one out; the tables are in [D128](DECISIONS.md) and [D145](DECISIONS.md).
+and reads `camera/capabilities`; then, for a camera that lists `web_rtc` (mode `auto` or `#mode=webrtc`), it reads
+it over WebRTC (below). A camera that does not list it ends with the reason "no stream mode yet ..." naming what it
+does offer (an `Unsupported`: asking again does not help) until the HLS, MJPEG and snapshot modes land (HASAPI5), and
+`#mode=webrtc` on a camera without `web_rtc` says "does not offer WebRTC through Home Assistant (it offers: hls)". go2rtc
+opens a new WebSocket for each request and never times one out; the tables are in [D128](DECISIONS.md) and
+[D145](DECISIONS.md).
+
+### Mode `webrtc` (HASAPI3): the current protocol of `camera/webrtc/*`
+
+The exchange of Home Assistant 2026.11.3 (`components/camera/webrtc.py`), recorded from it in
+`crates/hass/tests/fixtures/real_client_config.json`, `real_offer_provider.json` and `real_offer_native.json`:
+
+| step | what oxrtc sends or reads |
+|---|---|
+| 1 | `camera/capabilities` must list `web_rtc` (else the mode is refused naming what the camera offers) |
+| 2 | `camera/webrtc/get_client_config {entity_id}`: the ICE servers Home Assistant hands its browsers join `webrtc.ice_servers` (only `stun:`, `stuns:`, `turn:`, `turns:` URLs are kept, at most 8 servers of 8 URLs; a TURN credential is a secret and never shown), and a named `dataChannel` is opened in the offer as its `application` line (Nest, Ring and Matter cameras need it; the channel is opened and its messages are ignored) |
+| 3 | the offer: picture and sound, receive only, with **every host candidate already in the SDP** and sent at once. go2rtc's `hass://` waits for ICE gathering to finish before it sends anything |
+| 4 | `camera/webrtc/offer {entity_id, offer}` is a subscription: a null result, then the events `session` (the id the candidates name), `answer` (applied: at most 64 KiB), `candidate` (handed to the engine: at most 32 per session, the engine's own admission refuses a class of address that Home Assistant's address is not in), `error` (`webrtc_offer_failed`: `Declined` with Home Assistant's message) |
+| 5 | this side's own candidates found after the offer go with `camera/webrtc/candidate {entity_id, session_id, candidate}` (at most 32); an empty candidate ends them |
+| 6 | the session ends with `unsubscribe_events` on the offer's subscription: when the last reader leaves, on a failed ICE, after 30 s without an answer, after 15 s of the answer without ICE connected, and when the run is dropped for a stall, so Home Assistant's provider never keeps a session nobody reads |
+
+One session per source, on its own UDP socket (not the WHEP socket), at most `hass.max_sessions` together
+(`Limit`: "hass.max_sessions"). Frames reach the readers through the engine's depacketizers (H.264, H.265,
+Opus, G.711). The stream's listing shows `hass:<entity>`; the token is in no listing, log or error.
+
+go2rtc 1.9.15's `hass://` sends `camera/web_rtc_offer`, a command Home Assistant removed (measured, D126): its source
+fails against every release since 2024.11.0, so this mode is the only way a current Home Assistant's camera reaches
+an NVR through a gateway of this kind; MediaMTX has no Home Assistant source. The decision is [D230](DECISIONS.md).
 
 ## A source that is away: `always_available:`
 

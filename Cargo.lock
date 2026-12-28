@@ -2042,6 +2042,7 @@ dependencies = [
 name = "oxrtc-hass"
 version = "0.3.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "oxrtc-core",
  "oxrtc-hass",

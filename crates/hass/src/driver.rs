@@ -20,8 +20,9 @@ use oxrtc_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{Capabilities, HassApi};
+use crate::api::HassApi;
 use crate::error::HassError;
+use crate::modes::webrtc::{self, Dial, Peers};
 use crate::pool::Pool;
 use crate::seam::StaticSources;
 use crate::settings::Supervisor;
@@ -47,12 +48,13 @@ struct Plan {
 pub struct HassFactory {
     pool: Arc<Pool>,
     files: Option<Arc<dyn StaticSources>>,
+    peers: Option<Peers>,
 }
 
 impl HassFactory {
     /// A factory whose sources share `pool`'s connections.
     pub fn new(pool: Arc<Pool>) -> Self {
-        Self { pool, files: None }
+        Self { pool, files: None, peers: None }
     }
 
     /// The factory with Home Assistant's files behind it (`hass.config`): a
@@ -60,6 +62,14 @@ impl HassFactory {
     #[must_use]
     pub fn with_files(mut self, files: Arc<dyn StaticSources>) -> Self {
         self.files = Some(files);
+        self
+    }
+
+    /// The WebRTC engine the `webrtc` mode runs on. Without it a source that
+    /// would read over WebRTC is refused, naming the cause.
+    #[must_use]
+    pub fn with_peers(mut self, peers: Peers) -> Self {
+        self.peers = Some(peers);
         self
     }
 
@@ -166,6 +176,7 @@ impl SourceFactory for HassFactory {
             source: source.clone(),
             pool: self.pool.clone(),
             files: self.files.clone(),
+            peers: self.peers.clone(),
             ctx: ctx.clone(),
             current: Mutex::new(None),
         }))
@@ -179,6 +190,7 @@ pub struct HassDriver {
     source: SourceSpec,
     pool: Arc<Pool>,
     files: Option<Arc<dyn StaticSources>>,
+    peers: Option<Peers>,
     ctx: FactoryCtx,
     /// The child source being run, for what the stream says of its connection.
     current: Mutex<Option<Arc<dyn SourceDriver>>>,
@@ -213,9 +225,11 @@ impl HassDriver {
         static_run::decide(files, name, live_ok).await
     }
 
-    async fn work(&self) -> Result<Capabilities, HassError> {
+    /// Connects, finds the camera, asks what it can do and reads it in the mode
+    /// the source asks for. `Ok` when the source was stopped.
+    async fn live(&self, sink: ProducerSink, cancel: CancellationToken) -> Result<(), SourceError> {
         if let Some(why) = &self.plan.no_live {
-            return Err(HassError::Unsupported(why.clone()));
+            return Err(SourceError::Unsupported(why.clone()));
         }
         let lease = self.pool.lease(&self.plan.ws_url, &self.plan.token, self.plan.verify).await?;
         let api = lease.api();
@@ -226,7 +240,25 @@ impl HassDriver {
             hls = capabilities.hls(),
             "hass: the camera answered its capabilities"
         );
-        Ok(capabilities)
+        match (self.plan.spec.mode, capabilities.webrtc()) {
+            (Mode::Auto | Mode::Webrtc, true) => {
+                let peers = self.peers.clone().ok_or_else(|| {
+                    SourceError::Unsupported("hass: this build has no WebRTC client to read a camera with".to_owned())
+                })?;
+                let _place = self.pool.session()?;
+                let host = WsUrl::parse(&self.plan.ws_url).map(|u| u.host).unwrap_or_default();
+                webrtc::run(Dial { api, entity, peers, host, sink, cancel }).await
+            }
+            (Mode::Webrtc, false) => Err(SourceError::Unsupported(format!(
+                "hass: {entity} does not offer WebRTC through Home Assistant (it offers: {})",
+                capabilities.names()
+            ))),
+            (mode, _) => Err(SourceError::Unsupported(format!(
+                "hass: no stream mode yet for {entity} (#mode={}; it offers: {}); the HLS, MJPEG and snapshot modes come with HASAPI5",
+                mode.name(),
+                capabilities.names()
+            ))),
+        }
     }
 }
 
@@ -253,21 +285,10 @@ impl SourceDriver for HassDriver {
                 }
                 Decision::Live => {}
             }
-            let outcome = tokio::select! {
-                () = cancel.cancelled() => return Ok(()),
-                outcome = self.work() => outcome,
-            };
-            outcome.map_err(SourceError::from)?;
-            let mode = match self.plan.spec.mode {
-                Mode::Auto => "auto",
-                Mode::Webrtc => "webrtc",
-                Mode::Hls => "hls",
-                Mode::Mjpeg => "mjpeg",
-                Mode::Snapshot => "snapshot",
-            };
-            Err(SourceError::Unsupported(format!(
-                "hass: no stream mode yet (#mode={mode}); the stream modes come with HASAPI3 to 5"
-            )))
+            tokio::select! {
+                () = cancel.cancelled() => Ok(()),
+                outcome = self.live(sink, cancel.clone()) => outcome,
+            }
         })
     }
 }
