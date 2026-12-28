@@ -15,7 +15,7 @@
 'use strict';
 
 (function () {
-  const { rejectedKinds, mimeOf, backoffMs, orderCodecs, hintFor, sdpFragment, icePwd, summarise } = window.OXWhip;
+  const { rejectedKinds, mimeOf, backoffMs, orderCodecs, offeredCodecs, reorderOffer, hintFor, sdpFragment, icePwd, summarise } = window.OXWhip;
   /** ICE gathering is waited for this long, then the offer goes with what was found. */
   const GATHER_MS = 2000;
   /** A connection that has not come up this long after the answer is given up. */
@@ -75,6 +75,9 @@
       this.rejected = [];
       this.posted = false;
       this.patching = Promise.resolve();
+      this.senders = [];
+      this.munge = {};
+      this.skip = null;
     }
 
     /** Request headers: the credential only for the endpoint's own origin. */
@@ -133,7 +136,8 @@
           if (performance.now() - begun > STABLE_MS) this.attempts = 0;
           const wait = backoffMs(this.attempts++);
           this.setState('retrying', failure.message + ' - next attempt in ' + Math.round(wait / 1000) + ' s');
-          await pause(wait, signal);
+          await new Promise(resolve => { this.skip = resolve; pause(wait, signal).then(resolve); });
+          this.skip = null;
           if (!signal.aborted) this.setState('connecting');
         }
       }
@@ -160,6 +164,7 @@
         if (event.candidate && this.posted) this.late(event.candidate);
       });
       const senders = [];
+      this.munge = {};
       for (const track of this.stream.getTracks()) {
         const transceiver = pc.addTransceiver(track, { direction: 'sendonly', streams: [this.stream] });
         const codec = (this.options[track.kind] || {}).codec || null;
@@ -167,7 +172,8 @@
         senders.push([track.kind, transceiver.sender]);
       }
       if (!senders.length) throw new PublishError(0, 'There is nothing to send: choose a camera, a microphone or a screen.', '', true);
-      await pc.setLocalDescription(await pc.createOffer());
+      this.senders = senders;
+      await pc.setLocalDescription(this.reordered(await pc.createOffer()));
       await this.gathered(pc);
       if (signal.aborted) return;
       const offer = pc.localDescription.sdp;
@@ -208,7 +214,8 @@
     prefer(transceiver, kind, pinned) {
       const sender = window.RTCRtpSender;
       if (typeof transceiver.setCodecPreferences !== 'function' || !sender || typeof sender.getCapabilities !== 'function') {
-        if (pinned) throw new PublishError(0, 'This browser cannot choose the codec it sends.', 'Use Automatic.', true);
+        // No way to ask the transceiver: the offer's own m-line is put in order instead (see `reordered`).
+        this.munge[kind] = pinned || true;
         return;
       }
       const all = (sender.getCapabilities(kind) || { codecs: [] }).codecs;
@@ -217,6 +224,40 @@
         throw new PublishError(0, 'This browser cannot send ' + pinned + '.', 'Choose a codec from the list, or Automatic.', true);
       }
       if (ordered.length) transceiver.setCodecPreferences(ordered);
+    }
+
+    /**
+     * The offer, with the media sections of the kinds whose transceiver could
+     * not be asked put in the order wanted (`reorderOffer`); a codec pinned
+     * that the browser's own offer does not list is a refusal, as with
+     * `setCodecPreferences`.
+     */
+    reordered(offer) {
+      let sdp = offer.sdp;
+      for (const [kind, want] of Object.entries(this.munge)) {
+        const pinned = want === true ? null : want;
+        if (pinned && !offeredCodecs(sdp)[kind].some(name => kind + '/' + name.toLowerCase() === String(pinned).toLowerCase())) {
+          throw new PublishError(0, 'This browser cannot send ' + pinned + '.', 'Choose a codec from the list, or Automatic.', true);
+        }
+        sdp = reorderOffer(sdp, kind, pinned);
+      }
+      return { type: 'offer', sdp };
+    }
+
+    /**
+     * Sends another source in the place of one the session has, with no new
+     * offer (a camera switched for another, a screen shared in place of a
+     * camera): the RTP stream goes on, the encoder starts a new picture.
+     */
+    async replaceTrack(track) {
+      const found = this.senders.find(([kind]) => kind === track.kind);
+      if (!found) throw new PublishError(0, 'This session sends no ' + track.kind + ': stop and start again to add one.', '', true);
+      await found[1].replaceTrack(track);
+    }
+
+    /** Dials again now when the publisher is waiting out a pause (a page that came back to the front). */
+    nudge() {
+      if (this.skip) this.skip();
     }
 
     /** The cap on a sender's bit rate, by its parameters (not by rewriting the SDP). */

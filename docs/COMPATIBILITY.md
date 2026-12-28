@@ -442,6 +442,12 @@ and `display-capture` (to itself); on every other page they stay `()`. A page of
 another site that frames it needs `api.frame_ancestors` and an
 `allow="camera; microphone; display-capture"`. On a page the browser calls
 insecure (http on a name other than localhost) it says so and offers no Start.
+Run in Edge 159, Chromium 153, Firefox 159 and two device descriptors (BROWSERS.md,
+D227): a source switched with no new offer (`replaceTrack`), Mute picture and Mute
+sound, a browser with no `setCodecPreferences` served by a reorder of its own offer,
+a wake lock and a dial-again when a phone shows the page again, and a self-test of
+the browser to copy that names no device. Neither go2rtc's `webrtc.html` nor
+MediaMTX's publish page does any of these.
 Not done here: the page speaks WHIP to the endpoint of the server that serves
 it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
 is the one `POST /api/webrtc?dst=` gives today).

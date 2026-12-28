@@ -85,6 +85,8 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/whip_parts.js", "whip_parts.js", JS),
     asset!("/ui/whip.js", "whip.js", JS),
     asset!("/ui/publish.js", "publish.js", JS),
+    asset!("/ui/publish_capture.js", "publish_capture.js", JS),
+    asset!("/ui/selftest.js", "selftest.js", JS),
     asset!("/ui/webrtc_parts.js", "webrtc_parts.js", JS),
     asset!("/ui/webrtc.js", "webrtc.js", JS),
     asset!("/ui/webrtc.css", "webrtc.css", CSS),
