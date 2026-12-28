@@ -103,6 +103,13 @@ fn check_finished(target: &OnvifTarget, answer: &Resolved) -> Result<(), String>
     if followed.password().is_some() && followed.username() != "admin" {
         return Err("a password without the user's name".into());
     }
+    // What the stream's driver reads back from the user information is what the user wrote.
+    if let (Some(credentials), Some(password)) = (target.credentials(), followed.password()) {
+        let read = percent_encoding::percent_decode_str(password).decode_utf8_lossy();
+        if read != credentials.password() {
+            return Err("the password the stream reads is not the one the user wrote".into());
+        }
+    }
     if done.spec.expose().len() > uri::MAX_URI_LEN + 1024 {
         return Err("a resolved source far longer than the address it was made from".into());
     }
@@ -121,6 +128,8 @@ pub fn stream_uri(data: &[u8]) -> Result<(), String> {
     let sources = [
         format!("onvif://admin:{SECRET}@camera.example:8000"),
         format!("onvif://admin:{SECRET}@10.0.0.9"),
+        // A password that holds what looks like an escape once decoded (`p%41s:/@`).
+        "onvif://admin:p%2541s%3A%2F%40@10.0.0.9".to_owned(),
         format!("onvif://admin:{SECRET}@[fe80::9]:80#host=keep"),
         format!("onvif://admin:{SECRET}@10.0.0.9#host=encoder.lan"),
         format!("onvifs://admin:{SECRET}@camera.example#host={text}"),
