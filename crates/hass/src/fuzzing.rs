@@ -246,6 +246,8 @@ pub fn yaml_bytes(data: &[u8]) -> Result<(), String> {
         return Err("more candidates than cameras".to_owned());
     }
     list.iter().try_for_each(check_kind)
+}
+
 /// The `camera/webrtc/get_client_config` reader over any value: at most
 /// [`MAX_ICE_SERVERS`] servers of at most [`MAX_ICE_URLS`] URLs, each a STUN or
 /// TURN URL within [`MAX_FIELD_BYTES`], and a data channel label that is tidy.
