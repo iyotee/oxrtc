@@ -300,6 +300,14 @@ impl Walker {
                         _ => return Err(invalid(&path, "true or false")),
                     }
                 }
+                // MediaMTX's WebRTC URL layout (F11 WHIPR3): on unless turned off.
+                "mediamtx_routes" => {
+                    api.mediamtx_routes = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
                 // The RTSPtoWeb routes (HASSHM1).
                 "rtsp_to_web" => {
                     api.rtsp_to_web.enabled = match value {

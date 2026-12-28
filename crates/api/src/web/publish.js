@@ -276,7 +276,7 @@
       },
     };
     publisher = new OXWhip.WhipPublisher(ENDPOINT + OX.q(name), options);
-    history.replaceState(null, '', '?dst=' + OX.q(name) + (params.get('compact') ? '&compact=1' : ''));
+    history.replaceState(null, '', location.pathname + '?dst=' + OX.q(name) + (params.get('compact') ? '&compact=1' : ''));
     try {
       await publisher.start(captured.stream);
       clearInterval(statsTimer);

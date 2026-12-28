@@ -315,6 +315,27 @@ fn mpeg4_without_any_config_learns_it_from_the_stream_and_announces_it() {
 }
 
 #[test]
+fn mpeg4_does_not_start_on_an_intra_vop_while_no_layer_is_known() {
+    // No config= in the SDP and none in band yet: an intra VOP out now would be a
+    // random access point nobody can decode (no layer, no parameters). The stream
+    // starts at the first intra VOP once the layer has been seen.
+    let (config, units) = mpeg4_units(&es("mpeg4_bf0.m4v"));
+    assert!(key(&units[0]));
+    // An intra VOP and two others without the layer, then the layer with an intra VOP again.
+    let mut sequence = units[..3].to_vec();
+    let later = sequence.len();
+    sequence.push([&config.bytes[..], &units[0]].concat());
+    sequence.extend_from_slice(&units[1..3]);
+    let packets = cut(&sequence, 500, &[]);
+    let (out, d) = feed(depacketizer(spec("video", "mp4v-es", 90_000, None), Codec::Mpeg4Video), &packets, &[]);
+    assert!(!out.is_empty());
+    assert_eq!(out[0].pts, 3600 * later as i64, "nothing comes before the layer");
+    assert!(out[0].keyframe && out[0].new_parameters);
+    assert!(out[0].data.starts_with(&config.bytes));
+    assert_eq!(d.params(), config.params().unwrap());
+}
+
+#[test]
 fn mpeg4_waits_for_the_next_intra_vop_after_a_loss() {
     let stream = es("mpeg4_bf0.m4v");
     let (config, units) = mpeg4_units(&stream);

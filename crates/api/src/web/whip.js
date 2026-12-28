@@ -61,7 +61,7 @@
    */
   class WhipPublisher {
     constructor(endpoint, options) {
-      this.url = new URL(endpoint, location.href);
+      this.url = new URL(endpoint, document.baseURI);
       this.options = Object.assign({ iceServers: [], gatherMs: GATHER_MS, reconnect: true, video: {}, audio: {} }, options || {});
       this.state = 'idle';
       this.stream = null;

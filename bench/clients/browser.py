@@ -42,6 +42,9 @@ class Viewer:
     classify: bool = False
     # The viewer arrives this long after the run begins (AA02: twenty arrivals eight seconds apart; webrtc `stagger_ms`).
     start_ms: int = 0
+    # HA02: the offer is exchanged through the RTSPtoWeb shim (shim_keys.spec), not a WHEP POST: the viewer lists the
+    # streams, adds the camera's address, then posts its offer, as Home Assistant's older integration does.
+    shim: dict | None = None
 
     def job(self) -> dict:
         return {
@@ -51,6 +54,7 @@ class Viewer:
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
             "reconnect": self.reconnect, "classify": self.classify,
             "startDelayMs": self.start_ms,
+            "shim": self.shim,
         }
 
 
@@ -246,7 +250,8 @@ def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: floa
         # The first frame decomposed, from the POST (WR01): its answer, ICE connected, the first track, each of the
         # attempts that showed a picture (a server that pulls on demand answers after its upstream is connected).
         **{key: [a[src] for a in attempts if a.get("firstFrameMs") is not None and a.get(src) is not None]
-           for key, src in (("answer_ms", "answerMs"), ("ice_connected_ms", "iceConnectedMs"), ("track_ms", "trackMs"))},
+           for key, src in (("answer_ms", "answerMs"), ("ice_connected_ms", "iceConnectedMs"), ("track_ms", "trackMs"),
+                          ("shim_setup_ms", "shimSetupMs"), ("offer_ms", "offerMs"))},
         "frames_presented": len(frames),
         "error": viewer.get("error") or next((a.get("error") for a in attempts if a.get("error")), None),
     }

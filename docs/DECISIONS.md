@@ -11237,6 +11237,12 @@ Decisions:
 6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
    applies to all three.
 
+*The real client (HASSHM3, 2026-12-28).* Home Assistant 2024.10.4's `rtsp_to_webrtc` integration, its frontend in
+headless Edge, against the shim: `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc`,
+the picture plays (1280x720, no loss, first picture 2.2 to 2.6 s). go2rtc 1.9.15 as the server: the same page plays,
+first picture 2.1 to 3.1 s (three passes). Neither server needs a change on account of the real client; no defect found.
+The numbers come from a PC at 100 % CPU: they show the same order for the two servers, not a ranking.
+
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 
 go2rtc 1.9.15 (`internal/mpeg/mpeg.go` outputMpegTS, `pkg/mpegts/muxer.go`): `GET /api/stream.ts?src=` answers `video/mp2t`, writes the PAT and the PMT once
@@ -11592,8 +11598,8 @@ Edge, an H.265 camera derived to H.264 end to end on the real path (the filter i
 **Chosen (WP3a, admission).** `client/admit.rs`. A candidate of the peer, from the answer's SDP or from trickle, is
 dialled only when its address class (public, private (RFC 1918, 100.64/10, fc00::/7), link-local, loopback; an IPv4
 address written as IPv6 is the IPv4 one) is not more internal than the class of the address the signalling went to
-(`PeerConfig::signalling_ip`: a literal, `localhost`, or the first address the name resolves to within 5 s; unknown is
-public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
+(`PeerConfig::signalling_ip`: a literal, `localhost`, or, for a name, the least internal of the addresses it resolves to
+within 5 s; unknown is public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
 broadcast address, a host name (mDNS `.local` names included: str0m cannot resolve them), and the cloud metadata
 address (169.254.169.254, `fd00:ec2::254`) unless it is the signalling host itself. At most 64 candidates are taken
 over a session's life, SDP and trickle together. A refused candidate is removed from the SDP before str0m reads it and
@@ -12851,3 +12857,60 @@ table). The references' own pages, read from `refs/go2rtc/www/webrtc.html` (106 
 iOS and Android Chrome on a real phone (BROWSERS.md lists the two-minute manual check; the two device
 descriptors prove layout, touch and the page's logic, not their engines); the proof against oxrtc's
 own ingest (not wired in `apps/oxrtc`).
+
+## D224 - MediaMTX's WebRTC URL layout is the API's own routes under a wildcard first segment, in MediaMTX's words (F11 WHIPR3, 2026-12-28)
+
+MediaMTX 1.21.3 (`internal/servers/webrtc/http_server.go` `onRequest`, measured on the binary with `all_others`) names a
+stream by the first path segment: `OPTIONS` and `POST /<name>/whip` and `/whep`, `PATCH` and `DELETE` on
+`/<name>/whip/<secret>` and `/whep/<secret>`, the pages `GET /<name>/` and `/<name>/publish`, a `302` from `/<name>`
+to `/<name>/` with the query kept; its errors on those routes are `{"status":"error","error":"..."}` (`invalid
+Content-Type`, `method not allowed`, `invalid secret`, `session not found`, the parser's reason) and a method nothing
+takes is `405` (`404` on the resource and the pages). go2rtc 1.9.15 has none of it (`POST /api/webrtc?dst=`); OBS,
+FFmpeg's `whip` muxer, GStreamer's `whipclientsink` and every WHEP player written for MediaMTX are given this layout.
+
+oxrtc serves it, on the API's listener (`api.mediamtx_routes`, default `true`, a restart key like `api.v3`), and
+decides these points. 1. **They are the API's routes**: behind the same middleware (credential, cross-site rule, 64 KiB
+body, deadlines), the same backends (`WebRtcAnswerer` for `/whep`, `PublisherAnswerer` with `PublishVia::Http` for
+`/whip`) and the same sessions: a `Location` names `/<name>/whep/<id>`, and the id made by `POST /api/webrtc` is reached
+there too; `mediamtx_paths.rs` is wording and routing only, so a fix to the engine reaches both spellings. 2.
+**MediaMTX's words on these routes only**, in one function (`error`), because its clients read the `error` field; every
+other route keeps oxrtc's plain text. 3. **A wildcard first segment must not take another route's place**: a name is
+one segment of `A-Za-z0-9_.-` (128 bytes) that is not the first segment of any row of the authorization table or any
+file of the interface (`mediamtx_pages::usable`, computed from both, so a route added later is reserved without an
+edit); a row of the table that starts with `{name}` never classifies such a path (`authz::routes::row_of`: the login
+page's files would otherwise have been a `Grant` row); and a method these routes do not take answers the plain `404
+not found` of a path that is no route, not axum's `405` (`rtsptoweb_older` caught `POST /stream` turning into a `405`
+when RTSPtoWeb is off). A stream named `api`, or with a slash, a space or `ü` (D136 allows them in `streams:`), is
+reached through `/api/webrtc`, said in COMPATIBILITY; MediaMTX's slash names are the next step (ROADMAP). 4. **A stream
+is never made by a request** (`404 stream not found`): MediaMTX's `all_others` makes a path up, go2rtc 404s;
+`publish.create` is WHIPR1's key and these routes will follow it. 5. **A credential in the query is not read**
+(MediaMTX does not either, from its sources: its `internal/auth` takes the `Authorization` header only), a URL being
+logged by proxies and browsers; `?user=&pass=` is a `401` here, tested. 6. **The pages are oxrtc's own** (`stream.html`,
+`publish.html`), served at the layout's addresses as a copy that names the root as its `<base href="../">` (relative,
+so a reverse proxy's prefix is followed), the stream in `<meta name="oxrtc-query">`, and `base-uri 'self'` in the policy
+instead of `'none'`. The scripts changed by this step: `document.baseURI` where `location.href` was the base
+(`OX.wsUrl`, `hls.js`, `whip.js`), a seed read in `common.js`, the nav's current page and the login `next` taken
+relative to the base, `login.js` accepting `<name>/` and `<name>/publish`, and `publish.js`'s `replaceState` keeping the
+path. A page is served only for a stream that exists, so the publish page has nothing to publish to until
+`publish.create` or a `publisher:` stream does. 7. **A session id of another form is `400 invalid secret`** as
+MediaMTX's non-UUID ones are (an oxrtc id is 32 hexadecimal digits). 8. **CORS stays the API's own** (`api.origin`):
+MediaMTX's open `Access-Control-*` headers on `OPTIONS` are not copied, so a page of an origin the operator did not
+list gets none; the `OPTIONS` answer itself says what the endpoint takes (`Accept-Post`, `Allow`).
+
+**Checked.** `crates/api/tests/mediamtx_paths.rs` (18 tests over the router with fake backends: the statuses and
+headers above, the Content-Type rules, the reserved names with a stream of each name present, the pages and their
+policy, the `304`, `HEAD`, the redirect with its query and a proxy prefix, the login redirect from a page one level
+down, the credential never read from the query, the family turned off), `authz_routes`, `api_doc`, `openapi`,
+`rtsptoweb_older` and the 654 unit tests of `oxrtc-api`, `config_schema` and `docs_configuration`; the table of
+COMPATIBILITY measured on MediaMTX 1.21.3 by curl; and `scripts/mediamtx_pages_proof.mjs` (headless Edge on the real
+binary and a real camera, 15 checks: the login round trip from `/cam/publish`, the redirect, the player playing at
+`/cam/` with none of its requests under `/cam/`, the publish page naming its stream, the base, the skip link, the nav,
+390 px wide with no overflow, no failed request, no page error; screenshots looked at), and `slate_page_proof.mjs` still
+passing after the `common.js` changes.
+
+**Not done.** The session's stream is not compared with the name in front of the id (an id is the capability, D23);
+`Link: rel="ice-server"` and the `ID` header (WHIPR1); a differential run of the same requests against MediaMTX in
+`mediamtx_paths.rs` (the table is measured by hand, not replayed); MediaMTX's own page driving oxrtc in headless Edge
+and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
+behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
+trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.

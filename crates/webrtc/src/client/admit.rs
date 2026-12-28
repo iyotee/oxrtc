@@ -157,8 +157,42 @@ const RESOLVE_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 /// itself resolved it a moment ago, so the system's cache usually answers.
 pub(crate) async fn resolve(name: &str) -> Option<IpAddr> {
     let lookup = tokio::net::lookup_host((name, 0));
-    let mut found = tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?;
-    found.next().map(|a| a.ip())
+    let found = tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?;
+    strictest(found.map(|a| a.ip()))
+}
+
+/// The least internal of the addresses a name resolved to. The signalling
+/// went to one of them, which this session cannot tell: a name that lists a
+/// public address and a loopback one must not raise the ceiling to loopback,
+/// so the strictest class stands for the name.
+fn strictest(addresses: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
+    addresses.into_iter().min_by_key(|ip| class_of(*ip))
+}
+
+/// The lines of an SDP with their terminators, cut at `\r\n`, at `\n` and at
+/// a lone `\r`. str0m 0.25 ends a line at the first two only and refuses an
+/// SDP with a lone `\r` (measured, `tests/pull_admission.rs`), so a candidate
+/// hidden behind one is not reachable today; the rule does not lean on that
+/// and reads a lone `\r` as a line end too, so a parser that accepted it
+/// would find the candidate checked.
+fn lines_of(sdp: &str) -> impl Iterator<Item = &str> {
+    let mut rest = sdp;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(['\r', '\n']).map_or(rest.len(), |at| {
+            let after = at + 1;
+            if rest.get(at..after) == Some("\r") && rest.get(after..after + 1) == Some("\n") {
+                after + 1
+            } else {
+                after
+            }
+        });
+        let (line, tail) = rest.split_at(end);
+        rest = tail;
+        Some(line)
+    })
 }
 
 /// What the session admits from a peer: its signalling host's address, the
@@ -243,7 +277,7 @@ impl Admission {
     /// their order and their line ends are untouched.
     pub(crate) fn filter_sdp(&mut self, sdp: &str) -> String {
         let mut out = String::with_capacity(sdp.len());
-        for line in sdp.split_inclusive('\n') {
+        for line in lines_of(sdp) {
             if line.starts_with("a=candidate:")
                 && let Err(why) = self.admit(line)
             {
