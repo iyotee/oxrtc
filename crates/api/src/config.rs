@@ -293,6 +293,10 @@ pub struct ApiConfig {
     /// `api.v3` (oxrtc only, F21C3, default `true`): whether MediaMTX's control
     /// API is served under `/v3` on the API's listener.
     pub v3: bool,
+    /// `api.mediamtx_routes` (oxrtc only, F11 WHIPR3, default `true`): whether
+    /// MediaMTX's WebRTC URL layout (`/<name>/whip`, `/whep`, `/publish`, the
+    /// player page) is served.
+    pub mediamtx_routes: bool,
     /// `api.head_timeout_seconds`, `idle_timeout_seconds`,
     /// `request_timeout_seconds` and `slow_request_timeout_seconds` (oxrtc
     /// only): the deadlines the API held as constants until 0.3.0.
@@ -385,6 +389,7 @@ impl Default for ApiConfig {
             reported_version: ReportedVersion::default(),
             web_ui: true,
             v3: true,
+            mediamtx_routes: true,
             timeouts: ApiTimeouts::default(),
             tls: TlsSettings::default(),
             unix_listen: None,
@@ -715,6 +720,7 @@ impl fmt::Debug for ApiConfig {
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
             .field("v3", &self.v3)
+            .field("mediamtx_routes", &self.mediamtx_routes)
             .field("timeouts", &self.timeouts)
             .field("tls", &self.tls)
             .field("unix_listen", &self.unix_listen)

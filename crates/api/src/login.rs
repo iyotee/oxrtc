@@ -99,7 +99,10 @@ fn navigates(headers: &HeaderMap) -> bool {
 pub(crate) fn login_page_for(settings: &crate::live::Settings, request: &Request) -> Option<Response> {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let path = request.uri().path();
-    if !settings.web_ui || !reads || !crate::web::is_page(path) || !navigates(request.headers()) {
+    // The pages under `/<name>/` (MediaMTX's layout) are one level down: the
+    // login page is the root's.
+    let under_name = crate::mediamtx_pages::page_of(path).is_some();
+    if !settings.web_ui || !reads || !(crate::web::is_page(path) || under_name) || !navigates(request.headers()) {
         return None;
     }
     let page = path.trim_start_matches('/');
@@ -110,7 +113,7 @@ pub(crate) fn login_page_for(settings: &crate::live::Settings, request: &Request
     }
     let next: String = form_urlencoded::byte_serialize(next.as_bytes()).collect();
     // Relative: the same directory under a reverse proxy's path too.
-    let target = format!("login.html?next={next}");
+    let target = format!("{}login.html?next={next}", if under_name { "../" } else { "" });
     let ended = !crate::session::presented(request.headers()).is_empty();
     let mut response = if settings.auth.has_basic() && !ended {
         // `byte_serialize` leaves no quote, `<` or `&` in `target`.

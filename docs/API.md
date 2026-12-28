@@ -597,6 +597,110 @@ stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
 and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
 the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
 
+## MediaMTX's WebRTC layout
+
+MediaMTX 1.21.3's addresses for WebRTC, on this server's own listener
+(F11 WHIPR3, D224, `api.mediamtx_routes`, default `true`): a stream is named by
+the **first path segment**, as a path is in MediaMTX, so a program written
+for `http://host:8889/<name>/whep` or `/<name>/whip` (OBS, FFmpeg's `whip`
+muxer, GStreamer's `whipclientsink`, a WHEP player) needs only another host and
+port. They are the API's routes in every respect (credential, cross-site rule,
+body limit, deadline, `webrtc.max_sessions`, the same backends and sessions as
+[`POST /api/webrtc`](#post-apiwebrtc) and [`GET /api/ws`](#get-apiws)); only
+the wording differs: MediaMTX answers these routes
+`{"status":"error","error":"<reason>"}` (`Content-Type: application/json;
+charset=utf-8`), and so do these. The credential is an `Authorization` header
+(Basic, or the token as a Bearer, which is where OBS puts it) or the web
+interface's session cookie for the pages; **a credential in the query
+(`?user=&pass=`) is not read** (MediaMTX does not either), a URL being logged by proxies and browsers.
+The name is one segment of letters, digits, `-`, `_` and `.` (128 bytes at
+most); a name that is the first segment of another route (`api`, `ui`,
+`stream`, `streams`, `static`, `v3`, `metrics`, a page of the interface such as
+`index.html`, `favicon.ico`) is never one of these, and a stream so named is
+reached through `/api/webrtc` only, and so is a stream whose name has a
+character this layout does not take (`streams:` allows `a b` and `ü`, D136). A
+name with a slash (MediaMTX's `cam/sub`, which `streams:` allows too) is not
+matched by one segment: it is `404 not found` here and reached through
+`/api/webrtc` (ROADMAP). `api.mediamtx_routes: false` answers `404 not found`
+for all of it.
+
+### `POST /{name}/whip`
+
+A publisher's offer (WHIP, RFC 9725 for the other direction): the body is the
+SDP, `Content-Type: application/sdp` (parameters such as `; charset=utf-8`
+allowed) or `400 invalid Content-Type`. It goes to the publisher backend as
+`POST /api/webrtc?dst=` does. `201` with `Content-Type: application/sdp`, the
+answer, `ETag: *`, `Accept-Patch: application/trickle-ice-sdpfrag` and
+`Location: /<name>/whip/<id>` (under `X-Forwarded-Prefix` and
+`api.base_path` as the other `Location` headers). Refusals: `400` the offer
+cannot be parsed (the parser's reason), `404 stream not found`, `406` no usable
+track, `409` the stream has a publisher and overriding it is off, `413`
+the offer is over 64 KiB, `501 publishing is not enabled` (and, until the
+ingest engine is wired, its own words), `503` too many publishers (with
+`Retry-After`). The permission is `Publish` on the name.
+
+### `POST /{name}/whep`
+
+A viewer's offer, answered as `POST /api/webrtc?src=<name>` does (the
+SDP form only): `201`, `Location: /<name>/whep/<id>`. `400` for an offer that
+shares no codec with the stream, `404 stream not found`, `500` when no source
+opens, `503` past the session limits (with `Retry-After`). The permission is
+`Read` on the name.
+
+### `OPTIONS /{name}/whip`
+
+`204` with `Accept-Post: application/sdp` and `Allow: OPTIONS, POST`, the
+credential checked first, then the stream (`404`). The CORS headers are the
+API's (`api.origin`), not MediaMTX's open ones: a page of an origin the
+operator did not list gets none. Any method but `OPTIONS` and `POST` is
+`405 method not allowed` with `Allow`.
+
+### `OPTIONS /{name}/whep`
+
+As `OPTIONS /{name}/whip`.
+
+### `PATCH /{name}/whip/{id}`
+
+Trickled candidates for the publisher session `<id>`
+(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`. An id that is not
+the 32 hexadecimal digits of this server's is `400 invalid secret`, one that
+names no session `404 session not found`.
+
+### `DELETE /{name}/whip/{id}`
+
+Ends the publisher session: `200`; the errors of the `PATCH`.
+
+### `PATCH /{name}/whep/{id}`
+
+As `PATCH /{name}/whip/{id}`, for a viewer's session (the one
+`POST /api/webrtc` made is reached here too).
+
+### `DELETE /{name}/whep/{id}`
+
+As `DELETE /{name}/whip/{id}`, for a viewer's session.
+
+### `GET /{name}/publish`
+
+The page that turns the browser into a camera for the stream `<name>`
+(`publish.html` with `dst=<name>`): `200 text/html`, `no-cache`, an `ETag`,
+the web interface's policy with `base-uri 'self'` for the one `<base
+href="../">` the copy carries (the root of the interface, so that its relative
+addresses are the root's: the copy also follows a reverse proxy's prefix), and
+the camera and microphone permission of the capture pages. `HEAD` is the same
+without the body. `404 stream not found` for a name no stream has (a stream
+that does not exist cannot be published to: `publish.create` is WHIPR1's),
+`404 not found` with `api.web_ui: false`. A browser with no credential is sent
+to the root's `login.html` with `next=<name>/publish`.
+
+### `GET /{name}/`
+
+The player page for `<name>` (`stream.html` with `src=<name>`), as above.
+
+### `GET /{name}`
+
+`302` to `/<name>/` with the query kept (MediaMTX's answer), under the proxy's
+prefix when there is one; `404 stream not found` for a name no stream has.
+
 ## RTSPtoWeb routes
 
 RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs

@@ -57,6 +57,8 @@ mod listener;
 pub mod live;
 mod log_ring;
 mod login;
+mod mediamtx_pages;
+mod mediamtx_paths;
 mod metrics_api;
 mod metrics_route;
 pub mod mjpeg;
@@ -239,6 +241,8 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
     v3: bool,
+    /// Whether MediaMTX's WebRTC URL layout is served (`api.mediamtx_routes`, F11 WHIPR3).
+    mediamtx_routes: bool,
     /// The table of path entries the path API reads and changes (PA2).
     paths: Option<Arc<dyn PathsBackend>>,
     /// The changes it has taken, per address and minute.
@@ -357,6 +361,7 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             v3: true,
+            mediamtx_routes: true,
             paths: None,
             path_changes: Arc::new(paths_config_routes::Changes::new()),
             path_resolves: Arc::new(paths_config_routes::Changes::with_limit(
@@ -444,6 +449,13 @@ impl ApiState {
     /// default).
     pub fn with_v3(mut self, on: bool) -> Self {
         self.v3 = on;
+        self
+    }
+
+    /// Whether MediaMTX's WebRTC URL layout is served: `/<name>/whip`, `/whep`,
+    /// `/publish`, the player page (`api.mediamtx_routes`; on by default).
+    pub fn with_mediamtx_routes(mut self, on: bool) -> Self {
+        self.mediamtx_routes = on;
         self
     }
 
