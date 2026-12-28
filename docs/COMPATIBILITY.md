@@ -1346,7 +1346,11 @@ integration (`rtsp-to-webrtc` 0.6.1) first. Home Assistant 2026.11.3 no longer s
 among the 1564 components of the package, nor in `generated/config_flows.py`), so this serves older releases and
 other programs. go2rtc 1.9.15 answers a slice of it, measured against its binary in D125 (`/streams` always empty,
 `add` replacing any stream of the name, every other path read as an offer and answered `500`); MediaMTX 1.21.3 has
-none of it.
+none of it. go2rtc registers these routes (its `hass` module) several seconds **after** its API starts to answer: `GET
+/api` is `200` while `GET /static` and `GET /streams` are still `404`, so a client that probes the server at its start
+(the library's `get_adaptive_client`) finds "no server" when it comes first (measured 2026-12-28, bench HA02L: the
+runs wait for `GET /streams` before they ask). oxrtc answers them from the first request. The bench rows HA02 to
+HA02K (docs/BENCHMARKS.md) measure the exchange through the shim, the library's 50 offers and the registry under load.
 
 | Route | oxrtc |
 |---|---|
