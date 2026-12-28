@@ -1835,6 +1835,20 @@
           "default": true,
           "description": "serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is",
           "type": "boolean"
+        },
+        "y4m_max_fps": {
+          "default": 15,
+          "description": "the most pictures a second of `GET /api/stream.y4m`, and its rate when the request names none (the file is made constant rate: a YUV4MPEG2 file has no timestamps); a request for more is `400`",
+          "maximum": 240,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "y4m_max_pixels": {
+          "default": 2073600,
+          "description": "the most pixels in a picture of `GET /api/stream.y4m` (1920x1080 by default): a larger picture is scaled down to it, even sides and aspect kept, and a request that names a width and a height over it is `400` (raw video is large: 1080p at 15 pictures a second is 31 MB/s at one byte a pixel)",
+          "maximum": 268435456,
+          "minimum": 64,
+          "type": "integer"
         }
       },
       "type": "object"
