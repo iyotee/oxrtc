@@ -302,3 +302,24 @@ fn the_settings_are_the_apps() {
     assert!(!settings.watch);
     assert_eq!((settings.poll, settings.settle, settings.interval), (ms(250), ms(40), ms(1_000)));
 }
+
+/// A file replaced by a FIFO with no writer: opening it never returns, and
+/// the watcher looks with its lock held. The look must come back.
+#[cfg(unix)]
+#[test]
+fn a_file_replaced_by_a_fifo_does_not_hang_the_watcher() {
+    let dir = Dir::new("log: {level: warn}\n");
+    let mut watcher = dir.watcher();
+    std::fs::remove_file(&dir.file).expect("remove");
+    let made = std::process::Command::new("mkfifo").arg(&dir.file).status();
+    if !made.is_ok_and(|status| status.success()) {
+        return; // no mkfifo here: nothing to prove
+    }
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let looked = until_reload(&mut watcher, 5);
+        let _ = done.send(looked);
+    });
+    let looked = answer.recv_timeout(Duration::from_secs(10)).expect("the look came back");
+    assert!(looked, "the path changed from a file to a FIFO: that is a change to read");
+}

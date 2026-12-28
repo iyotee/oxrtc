@@ -341,3 +341,26 @@ async fn real_readers_are_never_cut_by_a_lowered_limit_and_a_raised_one_admits_t
     drop((one, two, refused, admitted));
     camera.stop().await;
 }
+
+#[tokio::test]
+async fn a_rotated_api_password_stops_opening_the_onvif_device_too() {
+    const GET_INFO: &str = r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tds:GetDeviceInformation xmlns:tds="http://www.onvif.org/ver10/device/wsdl"/></s:Body></s:Envelope>"#;
+    let first = Edit { limits: "", level: "info", v3: "true", streams: "  keep: \"publisher:\"\n" };
+    let run = Run::start("reload-onvif-credential", None, &first).await;
+    let api = run.ports.api();
+    // The device falls back to the API's Basic pair when it has none of its own.
+    let info = |password: &'static str| {
+        Request::new("POST", "/onvif/device_service")
+            .auth(API_USER, password)
+            .body("application/soap+xml", GET_INFO.as_bytes())
+    };
+    assert_eq!(info(API_PASS).send(api).await.status, 200, "the device answers the API's pair");
+    let rotated =
+        text(&run.ports, None, &first).replace(&format!("password: \"{API_PASS}\""), "password: \"rotated-password\"");
+    std::fs::write(&run.file, rotated).unwrap();
+    let report = Request::new("POST", "/api/reload").auth(API_USER, API_PASS).send(api).await;
+    assert_eq!(report.status, 200, "{}", report.text());
+    assert_eq!(report.json()["ok"], true, "{}", report.text());
+    assert_eq!(info(API_PASS).send(api).await.status, 401, "the replaced password no longer opens /onvif/");
+    assert_eq!(info("rotated-password").send(api).await.status, 200, "the new one does");
+}

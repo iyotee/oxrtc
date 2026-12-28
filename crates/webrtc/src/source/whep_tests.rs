@@ -166,7 +166,7 @@ async fn no_more_than_sixty_four_patches_go_out_in_one_session() {
     let mut registry = DialectRegistry::empty();
     registry.register(DialectKey::plain(Signalling::Http), Arc::new(Whep));
     let parsed = spec::parse(&SourceSpec::parse(&server_url(&server, "")).unwrap(), &registry).unwrap();
-    let (http, url) = Http::new(&parsed.options, &parsed.url).unwrap();
+    let (http, url) = Http::new(&parsed.options, &parsed.url, MAX_ANSWER_BYTES, REQUEST_TIMEOUT).unwrap();
     let resource = Arc::new(Resource { http: Arc::new(http), location: url });
     // The engine's own channel holds 64 lines at most; the bound is the client's, and holds without it.
     let (lines, candidates) = tokio::sync::mpsc::channel(200);

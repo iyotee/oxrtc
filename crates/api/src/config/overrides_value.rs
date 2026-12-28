@@ -43,9 +43,24 @@ fn scalar(kind: &Kind, text: &str) -> Result<Value, String> {
             Ok(n) => Value::Number(Number::from(n)),
             Err(_) => Value::String(text.to_owned()),
         }),
-        Kind::Ports if text.starts_with('[') => sequence(text, "two ports from 1 to 65535"),
+        Kind::Ports if text.starts_with('[') => sequence(text, PORTS),
+        Kind::Ports if text.contains(',') => ports(text),
         Kind::Origins => Ok(origins(text)),
         _ => Ok(Value::String(text.to_owned())),
+    }
+}
+
+/// What a pair of ports is expected to be.
+const PORTS: &str = "two ports from 1 to 65535";
+
+/// `40000,41000`: two ports, as a list (the form a list of numbers takes elsewhere).
+fn ports(text: &str) -> Result<Value, String> {
+    let numbers: Option<Vec<u64>> = items(text).map(|item| item.parse::<u64>().ok()).collect();
+    match numbers.as_deref() {
+        Some([first, last]) => {
+            Ok(Value::Sequence(vec![Value::Number(Number::from(*first)), Value::Number(Number::from(*last))]))
+        }
+        _ => Err(format!("expected {PORTS}")),
     }
 }
 
@@ -197,6 +212,16 @@ mod tests {
         assert_eq!(convert(&Kind::Origins, "https://a.example"), Ok(Value::String("https://a.example".into())));
         let two = Value::Sequence(vec!["https://a.example".into(), "https://b.example".into()]);
         assert_eq!(convert(&Kind::Origins, "https://a.example,https://b.example"), Ok(two));
+    }
+
+    #[test]
+    fn a_pair_of_ports_is_a_range_a_list_or_two_numbers_between_commas() {
+        let pair = Value::Sequence(vec![40000.into(), 41000.into()]);
+        assert_eq!(convert(&Kind::Ports, "40000, 41000"), Ok(pair.clone()));
+        assert_eq!(convert(&Kind::Ports, "[40000, 41000]"), Ok(pair));
+        assert_eq!(convert(&Kind::Ports, "40000-41000"), Ok(Value::String("40000-41000".into())));
+        assert_eq!(convert(&Kind::Ports, "40000,41000,42000"), Err("expected two ports from 1 to 65535".to_owned()));
+        assert_eq!(convert(&Kind::Ports, "40000,x"), Err("expected two ports from 1 to 65535".to_owned()));
     }
 
     #[test]

@@ -393,6 +393,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ingest_query"
+path = "fuzz_targets/ingest_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "paths_query"
 path = "fuzz_targets/paths_query.rs"
 test = false
@@ -857,6 +864,20 @@ bench = false
 [[bin]]
 name = "ws_signal"
 path = "fuzz_targets/ws_signal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "creality_envelope"
+path = "fuzz_targets/creality_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "milestone_json"
+path = "fuzz_targets/milestone_json.rs"
 test = false
 doc = false
 bench = false

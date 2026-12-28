@@ -109,6 +109,56 @@ pub async fn connect_publisher(
     Ok(PublisherClient { commands, local, answered, seen })
 }
 
+/// A camera that is the OFFERER of a session whose signalling something else carries: a vendor gateway
+/// that starts the exchange (Milestone XProtect). Its offer is [`Offerer::sdp`]; the answer it is given
+/// starts the media.
+pub struct Offerer {
+    pub sdp: String,
+    pub local: SocketAddr,
+    rtc: Rtc,
+    socket: UdpSocket,
+    pending: str0m::change::SdpPendingOffer,
+    mids: Vec<str0m::media::Mid>,
+}
+
+/// What an [`Offerer`] became once it was answered.
+#[derive(Clone)]
+pub struct OfferedPeer {
+    commands: mpsc::Sender<Command>,
+    pub seen: Arc<Seen>,
+}
+
+impl OfferedPeer {
+    pub async fn send(&self, units: Vec<Unit>) {
+        self.commands.send(Command::Send(units)).await.unwrap();
+    }
+
+    pub async fn hang_up(&self) {
+        let _ = self.commands.send(Command::Close).await;
+    }
+}
+
+/// An offering camera with `lines` (all sending), bound to a loopback port.
+pub async fn offerer(config: RtcConfig, lines: &[RtcKind]) -> Offerer {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let (rtc, sdp, pending, mids) = offer_of(config, lines, local);
+    Offerer { sdp, local, rtc, socket, pending, mids }
+}
+
+impl Offerer {
+    /// Applies the answer and starts driving the session. Must run inside the Tokio runtime.
+    pub fn answered(self, answer_sdp: &str) -> Result<OfferedPeer, String> {
+        let Offerer { mut rtc, socket, pending, mids, .. } = self;
+        let answer = SdpAnswer::from_sdp_string(answer_sdp).map_err(|e| e.to_string())?;
+        rtc.sdp_api().accept_answer(pending, answer).map_err(|e| e.to_string())?;
+        let (commands, commands_rx) = mpsc::channel(16);
+        let seen = Arc::new(Seen::default());
+        tokio::spawn(drive(rtc, socket, mids, commands_rx, seen.clone()));
+        Ok(OfferedPeer { commands, seen })
+    }
+}
+
 struct Scheduled {
     due: Instant,
     unit: Unit,

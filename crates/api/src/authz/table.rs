@@ -89,7 +89,7 @@ const fn only_with(action: Action, protocol: Protocol, name: Name, key: &'static
     Check { action, protocol, name, when_query: Some(key) }
 }
 
-use Action::{Api, Config, Playback, Pprof, Read, Streams, Talk};
+use Action::{Api, Config, Playback, Pprof, Publish, Read, Streams, Talk};
 use Name::{ById, Listing, Param, Query, QueryEither, QueryOrDerived, QueryOrListing};
 use Protocol::{Hls, Http, Webrtc};
 
@@ -121,6 +121,8 @@ const PRELOAD: &[Check] = &[check(Read, Http, Query("src"))];
 /// A sound played on a camera's speaker (F12C2): `dst` is the stream whose speaker plays.
 const TALK_DST: &[Check] = &[check(Talk, Http, Query("dst"))];
 const TALK_LIST: &[Check] = &[check(Talk, Http, Listing)];
+/// A sender pushing media into a stream over HTTP (F14 TSOUT3): `dst` is the stream it feeds.
+const INGEST: &[Check] = &[check(Publish, Http, Query("dst"))];
 const SHIM_LIST: &[Check] = &[check(Read, Http, Listing)];
 const SHIM_CHANGE: &[Check] = &[check(Streams, Http, Param("id"))];
 const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
@@ -210,6 +212,18 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/stream.aac", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.ts", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.y4m", Need::Checks(READ_SRC_HTTP), ""),
+    row(
+        POST,
+        "/api/stream.ts",
+        Need::Checks(INGEST),
+        "a sender pushes MPEG-TS into `dst`; also api.allow_ingest (F14 TSOUT3)",
+    ),
+    row(
+        POST,
+        "/api/stream",
+        Need::Checks(INGEST),
+        "a sender pushes any sniffed format into `dst`; also api.allow_ingest",
+    ),
     row(GET, "/api/stream.m3u8", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
     row(GET, "/api/stream.mpd", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
     row(GET, "/api/hls/playlist.m3u8", Need::Capability, "the session id"),
