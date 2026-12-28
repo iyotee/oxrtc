@@ -60,12 +60,12 @@ async fn failure_of(stream: &Arc<Stream>, within: Duration) -> String {
 }
 
 #[tokio::test]
-async fn a_source_logs_in_asks_the_capabilities_and_says_it_has_no_mode_yet() {
+async fn a_source_logs_in_asks_the_capabilities_and_says_it_has_no_webrtc_client_when_the_build_has_none() {
     let ha = FakeHa::start(FakeConfig::default()).await.unwrap();
     let hub = hub(&ha.url(), ha.token());
     let stream = hub.upsert("door", &["hass:camera.front_door"]).unwrap();
     let error = failure_of(&stream, Duration::from_secs(10)).await;
-    assert!(error.contains("no stream mode yet"), "{error}");
+    assert!(error.contains("no WebRTC client"), "{error}");
     assert_eq!(ha.logins(), (1, 0));
     assert_eq!(ha.commands("camera/capabilities"), 1);
 }
@@ -101,10 +101,10 @@ async fn an_unknown_camera_is_declined_and_a_wrong_token_is_one_attempt_not_a_st
 async fn the_sources_of_one_instance_share_its_connection() {
     let ha = FakeHa::start(FakeConfig::default()).await.unwrap();
     let hub = hub(&ha.url(), ha.token());
-    let a = hub.upsert("a", &["hass:camera.front_door"]).unwrap();
+    let a = hub.upsert("a", &["hass:camera.front_door"]).unwrap(); // no WebRTC client in this build
     let b = hub.upsert("b", &["hass:camera.garage"]).unwrap();
     let (ea, eb) = tokio::join!(failure_of(&a, Duration::from_secs(10)), failure_of(&b, Duration::from_secs(10)));
-    assert!(ea.contains("no stream mode") && eb.contains("no stream mode"));
+    assert!(ea.contains("no WebRTC client") && eb.contains("no stream mode"), "{ea} | {eb}");
     assert_eq!(ha.connections(), 1);
 }
 

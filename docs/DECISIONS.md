@@ -12812,3 +12812,52 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 **Not done.** UDP, the choice among several formats of a line, the shared-session mode and the cameras' quirks (Reolink's
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
+
+## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers (N-HASS HASAPI3, 2026-12-28)
+
+**Decision.** Mode `webrtc` of a `hass:` source (and `auto` for a camera whose `camera/capabilities` lists `web_rtc`) speaks the
+exchange of `components/camera/webrtc.py` of Home Assistant 2026.11.3: `camera/webrtc/get_client_config`, then the subscription
+`camera/webrtc/offer`, whose events are the session, the answer and the camera's candidates, and `camera/webrtc/candidate` for this
+side's later candidates (an empty one ends them). It is built on the shared client engine (`PeerConnector`, C-PEER: one session
+on its own UDP socket, the engine's address admission and its 64 KiB SDP bound) and adds no second WebRTC stack.
+
+1. *The offer goes whole and at once.* Every host candidate is already in the SDP (the engine adds them before it makes the offer); go2rtc's
+   `hass://` waits for ICE gathering to finish (`CreateCompleteOffer`) before it sends anything. Candidates found later (a server
+   reflexive or relayed one) go as trickle, at most 32.
+2. *Home Assistant's own ICE servers join ours.* `get_client_config` gives the STUN and TURN servers Home Assistant hands its browsers; they
+   are appended to `webrtc.ice_servers` for this session only. Only `stun:`, `stuns:`, `turn:` and `turns:` URLs are kept (8 servers of
+   8 URLs, 512 bytes each), so a hostile or confused answer cannot make this server dial anything else; a TURN credential is a `Secret`.
+3. *A data channel when the camera needs one.* A named `dataChannel` in the configuration (Nest, Ring and Matter cameras) becomes the
+   `application` line of the offer, as the browser's frontend does (the probe camera of the rig proves the offer carries it); the channel is
+   opened and its messages are ignored.
+4. *The session is Home Assistant's resource, so it is always given back.* `unsubscribe_events` on the offer's subscription is sent when the
+   run ends for any reason, including being dropped for a stall (a guard, not a branch of the happy path); 30 s without an answer and
+   15 s of the answer without ICE connected end it too. Tested against the stand-in with the counter of sessions Home Assistant would hold.
+5. *Bounded.* One session per source, at most `hass.max_sessions` together (`Limit`), 32 candidates each way, the answer at the engine's
+   SDP bound, every string read from Home Assistant tidy and cut (fuzz harness `ws_message` now reads the configuration and the events too).
+   `webrtc_offer_failed` is `Declined` with Home Assistant's message (the slow backoff); a camera without `web_rtc` is `Unsupported` naming what it has.
+
+**What the references do (measured on the references' own binaries, D126).** go2rtc 1.9.15's `hass://` sends `camera/web_rtc_offer`, a command
+Home Assistant stopped answering in 2024.11.0: against 2026.11.3 it fails with `streams: hass: wrong response` after 0.3 to 1.9 s for a
+WebRTC camera, an RTSP camera and an unknown entity alike, so it reads no camera of a current Home Assistant; it also waits for gathering,
+has no TURN from Home Assistant, no data channel for a native camera (it adds an `app` media always), no timeout and no end of
+session. MediaMTX 1.21.3 has no Home Assistant source at all. So this mode is the same where go2rtc works (the legacy window, HASAPI4) and
+better everywhere else: it works on the current protocol, sends the offer without waiting, uses Home Assistant's own relay, and leaves no
+session behind.
+
+**Checked on the real path.** The engine on real packets: `apps/oxrtc/tests/hass_webrtc.rs` has the stand-in Home Assistant hand the offer to a second
+oxrtc fed by a real camera (go2rtc and FFmpeg), FFmpeg reads the first oxrtc's RTSP, the pictures advance, Home Assistant holds one session
+while they are read and none after, the offer carries the data channel and its candidates, and the token is in no listing. The exchange itself
+against the stand-in and the contract's scripted peer (`crates/hass/tests/webrtc.rs`, 10 tests: trickle both ways, the ice servers and the
+channel reaching the engine, an error event, a camera without WebRTC, an answer that never comes, a connection that fails, the session cap, a
+cut connection, the 30 s and 15 s waits on a paused clock). The wire is the recorded conversation of the real 2026.11.3
+(`real_client_config.json`, `real_offer_*.json`: the answer arrives 0.5 to 2.8 s after the offer, the candidates carry `sdpMLineIndex` and no
+`sdpMid`, the first one is TCP).
+
+**Not done here and why.** The real Home Assistant 2026.11.3 of HASRIG1 is not on this PC any more (its WSL distribution is gone): the proofs
+(a) to (e) of the plan against it, Home Assistant's own frontend playing the same camera, and go2rtc's `hass://` re-measured are not redone; the
+stand-in and the recorded fixtures stand for it, and the report says so. The legacy protocol and the choice of a mode are HASAPI4; MJPEG,
+snapshots and HLS are HASAPI5.
+
+Changes if: Home Assistant changes `camera/webrtc/*` (the recorded fixtures and the stand-in change with it, the table in COMPATIBILITY.md
+says from which release), or the engine's session cap (`webrtc.max_pull_sessions`) becomes the one bound for every pulled source.

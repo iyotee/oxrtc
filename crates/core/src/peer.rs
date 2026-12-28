@@ -201,6 +201,10 @@ pub struct PeerConfig {
     /// Caps the bitrate str0m asks a sender to use (REMB/transport-cc), when
     /// the peer can be told; `None` leaves it to str0m's own estimate.
     pub max_bitrate: Option<u32>,
+    /// The label of one data channel the offer opens (the `application`
+    /// line): Home Assistant names one for the cameras that need it (Nest,
+    /// Ring). The channel is opened and its messages are ignored.
+    pub data_channel: Option<String>,
 }
 
 /// Which way a media line goes, from this session's point of view (an offer

@@ -448,7 +448,9 @@ impl App {
         let pull_servers = pull.defaults();
         drivers.register(Arc::new(pull));
         // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
-        drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
+        drivers.register(
+            crate::hass::factory(&config.hass, peers.clone(), pull_servers.clone()).map_err(StartError::Config)?,
+        );
         // Sources that listen: an encoder pushes RTP at a port (RAWNET2).
         drivers.register(Arc::new(oxrtc_rawnet::RawnetFactory::new(
             config.sources.registry(),

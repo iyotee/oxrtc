@@ -41,6 +41,19 @@ pub enum Mode {
     Snapshot,
 }
 
+impl Mode {
+    /// Its name in a fragment (`#mode=hls`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Webrtc => "webrtc",
+            Self::Hls => "hls",
+            Self::Mjpeg => "mjpeg",
+            Self::Snapshot => "snapshot",
+        }
+    }
+}
+
 /// Which side of the resolver to use (`#live`, `#static`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Force {

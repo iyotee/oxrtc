@@ -120,7 +120,12 @@ impl Client {
 
     /// Ends a subscription at Home Assistant (`unsubscribe_events`); never waits.
     pub fn unsubscribe(&self, subscription: Subscription) {
-        let _ = self.tx.try_send(Cmd::Unsubscribe { id: subscription.id });
+        self.unsubscribe_id(subscription.id);
+    }
+
+    /// The same by the subscription's id, for a guard that outlives its events.
+    pub fn unsubscribe_id(&self, id: u64) {
+        let _ = self.tx.try_send(Cmd::Unsubscribe { id });
     }
 
     /// Closes the connection in order.

@@ -40,6 +40,8 @@ struct Slot {
 pub struct Pool {
     settings: Settings,
     tls: Tls,
+    /// WebRTC sessions running over them (`hass.max_sessions`).
+    sessions: AtomicUsize,
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     /// Refusals per (address, token fingerprint).
     refused: Mutex<HashMap<String, u32>>,
@@ -98,16 +100,50 @@ impl Drop for Lease {
     }
 }
 
+/// A place among the WebRTC sessions, given back when it is dropped.
+#[derive(Debug)]
+pub struct SessionPermit {
+    pool: Arc<Pool>,
+}
+
+impl Drop for SessionPermit {
+    fn drop(&mut self) {
+        self.pool.sessions.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Pool {
     /// A pool with `settings`' bounds and `settings.extra_roots` as extra trust.
     pub fn new(settings: Settings) -> Arc<Self> {
         let tls = Tls::new(settings.extra_roots.clone());
-        Arc::new(Self { settings, tls, slots: Mutex::new(HashMap::new()), refused: Mutex::new(HashMap::new()) })
+        Arc::new(Self {
+            settings,
+            tls,
+            sessions: AtomicUsize::new(0),
+            slots: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
+        })
     }
 
     /// The settings it runs with.
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// A place among the WebRTC sessions (`hass.max_sessions` together, whatever
+    /// the instance): [`HassError::Limit`] when they are all taken. Dropping the
+    /// permit gives the place back.
+    pub fn session(self: &Arc<Self>) -> Result<SessionPermit, HassError> {
+        let max = self.settings.max_sessions;
+        self.sessions
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max).then_some(n + 1))
+            .map_err(|_| HassError::Limit(format!("{max} WebRTC sessions are already running (hass.max_sessions)")))?;
+        Ok(SessionPermit { pool: self.clone() })
+    }
+
+    /// WebRTC sessions running now.
+    pub fn sessions(&self) -> usize {
+        self.sessions.load(Ordering::SeqCst)
     }
 
     /// Instances held right now.
