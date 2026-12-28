@@ -269,6 +269,15 @@ fn outputs_oxrtc_cannot_carry_are_refused() {
     ] {
         assert!(refused(spec).contains("not supported"), "{spec}");
     }
+    // Raw video points to the route that makes it, with go2rtc's own format names.
+    for spec in [
+        "ffmpeg:rtsp://cam/x#video=raw",
+        "ffmpeg:rtsp://cam/x#video=raw/gray8",
+        "ffmpeg:rtsp://cam/x#video=raw/yuv444p",
+    ] {
+        let said = refused(spec);
+        assert!(said.contains("/api/stream.y4m") && said.contains("format=gray8"), "{spec}: {said}");
+    }
     assert!(refused("ffmpeg:rtsp://cam/x#video=opus").contains("not a video codec"));
 }
 

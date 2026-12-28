@@ -442,6 +442,12 @@ and `display-capture` (to itself); on every other page they stay `()`. A page of
 another site that frames it needs `api.frame_ancestors` and an
 `allow="camera; microphone; display-capture"`. On a page the browser calls
 insecure (http on a name other than localhost) it says so and offers no Start.
+Run in Edge 159, Chromium 153, Firefox 159 and two device descriptors (BROWSERS.md,
+D227): a source switched with no new offer (`replaceTrack`), Mute picture and Mute
+sound, a browser with no `setCodecPreferences` served by a reorder of its own offer,
+a wake lock and a dial-again when a phone shows the page again, and a self-test of
+the browser to copy that names no device. Neither go2rtc's `webrtc.html` nor
+MediaMTX's publish page does any of these.
 Not done here: the page speaks WHIP to the endpoint of the server that serves
 it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
 is the one `POST /api/webrtc?dst=` gives today).
@@ -1346,7 +1352,11 @@ integration (`rtsp-to-webrtc` 0.6.1) first. Home Assistant 2026.11.3 no longer s
 among the 1564 components of the package, nor in `generated/config_flows.py`), so this serves older releases and
 other programs. go2rtc 1.9.15 answers a slice of it, measured against its binary in D125 (`/streams` always empty,
 `add` replacing any stream of the name, every other path read as an offer and answered `500`); MediaMTX 1.21.3 has
-none of it.
+none of it. go2rtc registers these routes (its `hass` module) several seconds **after** its API starts to answer: `GET
+/api` is `200` while `GET /static` and `GET /streams` are still `404`, so a client that probes the server at its start
+(the library's `get_adaptive_client`) finds "no server" when it comes first (measured 2026-12-28, bench HA02L: the
+runs wait for `GET /streams` before they ask). oxrtc answers them from the first request. The bench rows HA02 to
+HA02K (docs/BENCHMARKS.md) measure the exchange through the shim, the library's 50 offers and the registry under load.
 
 | Route | oxrtc |
 |---|---|
@@ -1500,7 +1510,7 @@ FFmpeg for the five on both. Firefox 159 and Edge draw a webcam's pictures that 
 tables from both servers; oxrtc writes the standard tables into them anyway (D46).
 
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
-`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once).
+`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once); with `format=gray8|yuv420p|yuv422p|yuv444p` (go2rtc's `raw/` names), `fps` and `start` it writes a constant-rate file whose header names its rate, where go2rtc's `YUV4MPEG2 W640 H360 Cmono` names none and its `Content-Type` is `text/plain` (F16 FFRAW3, D225).
 
 ## `stream.ts` (F14 TSOUT2, D183)
 
@@ -2245,6 +2255,21 @@ yes or no found in the release's own `components/` list and `components/camera/*
 | 2024.11.0 (2024-11-06) to 2025.5.3 (2025-05-23) | yes | no | yes | yes | **fails**: `unknown command` |
 | 2025.6.0 (2025-06-11) to 2026.12.2 (2026-12-10, the newest read) | no | no | yes | no | fails (and no Home Assistant client of the shim is left) |
 
+A release that still has the integration, run for real (HASSHM3, 2026-12-28: Home Assistant 2024.10.4, its own frontend in
+headless Edge on a live camera card, the camera's `frontend_stream_type` `web_rtc`). Home Assistant 2026.11 does not use these
+routes; they serve older releases and RTSPtoWeb clients.
+
+| Server behind the integration | What Home Assistant calls | The card |
+|---|---|---|
+| oxrtc | `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc` (the library's `WebClient`); the answer in 0.2 to 0.5 s | 1280x720, 21 to 26 fps decoded, no packet lost, first picture 2.2 and 2.6 s after the dashboard opened; the stream is removed after `api.rtsp_to_web_idle_s` with no viewer |
+| go2rtc 1.9.15 | the same routes (it answers `add` and the offer) | 1280x720, no loss, first picture 3.0, 2.1 and 3.1 s |
+| none | nothing: the integration is not set up | `frontend_stream_type` is `hls`, no WebRTC card, no `RTCPeerConnection` |
+
+The first-picture times are from a PC at 100 % CPU and are not a ranking. go2rtc 1.9.15's `hass://` source against the same
+Home Assistant: with go2rtc as the provider Home Assistant answers `RTSPtoWeb server communication failure: Server
+disconnected` and the source fails in 5 s with `hass: wrong response`; with oxrtc as the provider the session is negotiated
+and go2rtc's RTSP reader gets no track in 25 s (open, see ROADMAP HASSHM3).
+
 What Home Assistant 2026.11.3 answers, as recorded by `python scripts/hass/record_fixtures.py` (the files are
 `crates/hass/tests/fixtures/real_*.json`, with the tokens and this PC's addresses replaced):
 
@@ -2400,6 +2425,34 @@ description's ceiling sends no more than the server takes; MediaMTX 1.21.3 write
 `goog-remb` is not (this side sends no estimate). A keyframe whose SPS or PPS differ from the track's re-announces the
 track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
 MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
+
+## MediaMTX's WebRTC URL layout: `/<name>/whip`, `/whep`, `/publish` (F11 WHIPR3, D224)
+
+Measured on MediaMTX 1.21.3 (`webrtcAddress`, `all_others` path, curl) against oxrtc's own routes
+(`crates/api/tests/mediamtx_paths.rs`, `api.mediamtx_routes`, default `true`).
+
+| Request | MediaMTX 1.21.3 | oxrtc | Why |
+|---|---|---|---|
+| `OPTIONS /<name>/whip`, `/whep` | `204`, `Accept-Post: application/sdp`, `Access-Control-Allow-Methods: OPTIONS, GET, POST, PATCH, DELETE`, `-Allow-Headers: Authorization, Content-Type, If-Match`, `-Expose-Headers: Accept-Post, Link`; no stream checked | `204`, `Accept-Post: application/sdp`, `Allow: OPTIONS, POST`; the credential is checked first, then the stream (`404`); the CORS headers are the API's (`api.origin`: the preflight of a listed page is answered by the CORS layer, `Access-Control-Expose-Headers` there is `Location, Accept-Patch, ETag`) | MediaMTX's are open to every page; oxrtc's are the operator's list |
+| `POST` with a `Content-Type` other than `application/sdp` (parameters allowed) | `400 {"status":"error","error":"invalid Content-Type"}` | the same | |
+| `POST` with an SDP that does not parse | `400` the parser's reason (`sdp: syntax error at pos 1: "a"`) | `400` the engine's reason | the words are each engine's |
+| `POST` with an SDP with no usable media | `406 no valid tracks found` | `406` with the codec lists of both sides (`/whip`), `400 streams: codecs not matched` (`/whep`) | oxrtc's answers are go2rtc's (D43) |
+| `POST /whep` of a path nobody publishes | `404 no stream is available on path 'cam'` | `404 stream not found` | there is no path to make up |
+| `POST` | `201`, `Content-Type: application/sdp`, `ETag: *`, `ID: <uuid>`, `Accept-Patch`, `Location: /cam/whip/<uuid>`, `Link: <stun:...>; rel="ice-server"` | `201`, the same but `ID` and `Link` (the ICE servers of WHIP's specification are WHIPR1's, with the `client` flag that keeps a TURN password from a caller that did not ask), `Location: /cam/whip/<32 hex>` under `X-Forwarded-Prefix` and `api.base_path` | the id is the session resource of D23, 128 random bits |
+| `GET`, `PUT`, `HEAD`, `PATCH`, `DELETE` on `/whip`, `/whep` | `405 method not allowed` (JSON) | the same, with `Allow` | |
+| `DELETE`, `PATCH` on `/whip/<id>`, `/whep/<id>` | `400 invalid secret` for an id that is not a UUID, `404 session not found` for an unknown one; `OPTIONS`, `GET`, `POST` there `404` | `400 invalid secret` for an id that is not 32 hexadecimal digits, `404 session not found` for an unknown one; any other method `405`; `PATCH` needs `application/trickle-ice-sdpfrag` (`415`) | the id of an oxrtc session is not a UUID; a name segment that differs from the session's stream is **not** compared (the id is the capability, D23) |
+| `GET /<name>` | `302 Location: /cam/` for any name, the query kept | the same for a name that is a stream, under the proxy's prefix; `404 stream not found` otherwise | MediaMTX makes a path up (`all_others`) |
+| `GET /<name>/`, `/<name>/whip/` | `200 text/html`, `no-cache`, MediaMTX's reader page (`/cam/whip/` answers it too) | `200`, oxrtc's player page for `/<name>/` (`/<name>/whip/` is `404`); `404 stream not found` for a name no stream has | the page is oxrtc's own, `stream.html` with `src=<name>` |
+| `GET /<name>/publish`, `HEAD` | `200 text/html`, `no-cache`; `HEAD` `404` (Go's mux), `POST` and `OPTIONS` `404` | `200`, oxrtc's publish page (`publish.html` with `dst=<name>`); `HEAD` is a `GET` without a body; `POST` and `OPTIONS` `405` | |
+| a name with a slash (`cam/sub`, `live/cam1`), a name that is another route's first segment | the slash name is accepted (`OPTIONS /a/b/c/whip` `204`); no other route to clash with | `404 not found`: this layout takes one segment of letters, digits, `-`, `_`, `.`; a stream named with a slash (`streams:` allows it, D136), a space or `ü`, or named `api`, `ui`, `stream`..., is reached through `/api/webrtc` only | **behind MediaMTX** for slash names: listed in ROADMAP (a catch-all route and a suffix parser) |
+| a credential in the query (`?user=&pass=`) | not read (checked in `internal/auth` and `internal/servers/webrtc/http_server.go`: the `Authorization` header only) | not read: `401` | the same, said here because a client may try: a URL is logged by proxies and browsers |
+| auth | Basic, a Bearer token (user:pass), JWT | Basic, the token as a Bearer (OBS's field), the web session's cookie for pages; JWT is F20's, plugged into the same function | |
+
+The pages are this server's own, not MediaMTX's (`publish_index.html` is not copied or served). Under `/<name>/` a
+relative address would resolve under the name, so the copy of the page that is served names the root as its `<base
+href="../">` (a relative base: a reverse proxy's prefix is followed), carries the stream in `<meta
+name="oxrtc-query">` (read by `common.js`, a query of the address overrides it), and its Content-Security-Policy says
+`base-uri 'self'` instead of `'none'`: nothing else in the policy changes.
 
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 

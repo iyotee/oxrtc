@@ -53,6 +53,7 @@ mod play_url;
 mod process;
 mod protocols;
 mod raw;
+mod raw_options;
 mod rawargs;
 mod relay;
 mod spawner;
@@ -60,6 +61,9 @@ pub mod split;
 mod stills;
 mod templates;
 mod x264;
+#[cfg(any(test, feature = "fuzzing"))]
+mod y4m_fuzz;
+mod y4m_out;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -86,6 +90,7 @@ pub use protocols::{
 pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
+pub use y4m_out::{Chroma, Frames, Header as Y4mHeader, Y4mError, parse_header as parse_y4m_header};
 
 /// Settings shared by the transcoders and the stills.
 #[derive(Clone)]

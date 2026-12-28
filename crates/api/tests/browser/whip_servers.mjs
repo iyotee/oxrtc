@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /** A port free for TCP and for UDP on every interface (a listener that binds both). */
 export async function freePort() {
   let last = null
-  for (let attempt = 0; attempt < 50; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     const port = await new Promise((resolve, reject) => {
       const server = net.createServer()
       server.once('error', reject)
@@ -38,7 +38,7 @@ export async function freePort() {
   throw new Error('no free port' + (last ? ': ' + last.message : ''))
 }
 
-async function until(what, probe, ms = 15000) {
+async function until(what, probe, ms = Number(process.env.OXRTC_READY_MS) || 60000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
     try {

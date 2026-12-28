@@ -519,6 +519,14 @@ fn codec_args(templates: &Templates, kind: MediaKind, value: &str) -> Result<Str
     // go2rtc sends these to a pipe in formats oxrtc does not read (Motion
     // JPEG it reads: [`Plan::pipes`]); RTP cannot
     // carry little-endian PCM or MP3 here, and `auto` needs a negotiation.
+    // Raw video is not a track oxrtc carries (its core has no RAW codec, D225): a
+    // consumer that wants decoded pictures reads them from the route that makes them.
+    if family == "raw" && kind == MediaKind::Video {
+        return Err(invalid(format!(
+            "ffmpeg: #video={} is not supported: oxrtc carries no raw video track; read the decoded pictures of any stream from GET /api/stream.y4m?src=<stream>&format=gray8 (or yuv420p, yuv422p, yuv444p)",
+            shown(value)
+        )));
+    }
     if matches!(family, "raw" | "pcml" | "mp3" | "auto") || (family == "mjpeg" && kind == MediaKind::Audio) {
         return Err(invalid(format!("ffmpeg: #{}={} is not supported", kind.as_str(), shown(value))));
     }

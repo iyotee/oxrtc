@@ -153,6 +153,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.local_auth", s(&true)),
         ("api.max_connections", s(&oxrtc_api::MAX_CONNECTIONS)),
         ("api.max_connections_per_ip", s(&oxrtc_api::MAX_CONNECTIONS_PER_IP)),
+        ("api.y4m_max_pixels", s(&oxrtc_core::raw_video::DEFAULT_MAX_PIXELS)),
+        ("api.y4m_max_fps", s(&oxrtc_core::raw_video::DEFAULT_FPS)),
         ("api.max_streams", s(&limits.max_streams)),
         ("api.max_dynamic_streams", s(&api.streams.dynamic_streams())),
         ("api.max_consumers_per_stream", s(&limits.max_consumers_per_stream)),

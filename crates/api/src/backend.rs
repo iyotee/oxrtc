@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
+use oxrtc_core::raw_video::RawOptions;
 use oxrtc_core::{BoxFuture, ConsumerTag, Start, Stream};
 use thiserror::Error;
 
@@ -176,13 +177,13 @@ pub trait Snapshotter: Send + Sync + 'static {
 
 /// Produces a stream's picture as raw video (`GET /api/stream.y4m`).
 pub trait RawVideo: Send + Sync + 'static {
-    /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read
+    /// The stream's picture as YUV4MPEG2, made as `options` ask, read
     /// through `tag`'s subscription; resolves once the file's first bytes
     /// are there, and ends with the chunks (dropping them ends the process).
     fn y4m(
         &self,
         stream: Arc<Stream>,
-        shape: Shape,
+        options: RawOptions,
         tag: ConsumerTag,
     ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>>;
 }

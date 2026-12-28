@@ -72,6 +72,7 @@ pub(crate) struct Unread {
     frame_jpeg: Refusals,
     stream_mp4: Refusals,
     stream_ts: Refusals,
+    stream_y4m: Refusals,
 }
 
 /// A route whose query values may be set aside.
@@ -80,6 +81,7 @@ pub(crate) enum Route {
     FrameJpeg,
     StreamMp4,
     StreamTs,
+    StreamY4m,
 }
 
 impl Route {
@@ -88,6 +90,7 @@ impl Route {
             Self::FrameJpeg => "frame.jpeg",
             Self::StreamMp4 => "stream.mp4",
             Self::StreamTs => "stream.ts",
+            Self::StreamY4m => "stream.y4m",
         }
     }
 }
@@ -98,6 +101,7 @@ impl Unread {
             frame_jpeg: Refusals::every(REPORT_EVERY),
             stream_mp4: Refusals::every(REPORT_EVERY),
             stream_ts: Refusals::every(REPORT_EVERY),
+            stream_y4m: Refusals::every(REPORT_EVERY),
         }
     }
 
@@ -111,6 +115,7 @@ impl Unread {
             Route::FrameJpeg => &self.frame_jpeg,
             Route::StreamMp4 => &self.stream_mp4,
             Route::StreamTs => &self.stream_ts,
+            Route::StreamY4m => &self.stream_y4m,
         };
         if let Some(requests) = spacing.refused() {
             let list: Vec<String> = ignored.iter().map(ToString::to_string).collect();
