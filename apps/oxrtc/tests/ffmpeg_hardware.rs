@@ -1,7 +1,9 @@
 //! `#hardware` on the real path (F16 FFHW3): real FFmpeg encodes with this
 //! machine's NVENC and what comes out is read back by ffprobe. Skipped (and
-//! passed) when FFmpeg, go2rtc (the fake camera) or an NVIDIA encoder is absent,
-//! as on the CI jobs, which have no GPU.
+//! passed) when FFmpeg, go2rtc (the fake camera) or an NVIDIA encoder is absent.
+//! A missing GPU is not a failure under `OXRTC_NO_SKIP` (the hosted CI jobs
+//! have none, and no program can be installed there to make one), unlike a
+//! missing program: the test says so and ends; the owner's PC runs it.
 //!
 //! What proves the encoder is the stream itself: x264 writes its own
 //! version and settings in an SEI of the first picture, NVENC writes none.
@@ -16,6 +18,12 @@ use common::http::Request;
 use common::launch::{API_PASS, API_USER, Ports, wait_healthy};
 use common::*;
 use tokio::process::Command;
+
+/// Says that no NVIDIA encoder runs here and the test ends. Not `skip`: that
+/// fails where `OXRTC_NO_SKIP` is set, and a hosted runner has no GPU.
+fn no_gpu() {
+    eprintln!("no NVIDIA encoder here (h264_nvenc does not run): this test needs a GPU and ends");
+}
 
 /// Whether this FFmpeg encodes on an NVIDIA GPU here: the probe's own line.
 async fn nvenc_works(tools: &Tools) -> bool {
@@ -65,7 +73,7 @@ fn config(dir: &std::path::Path, tools: &Tools, camera: &FakeCamera, ports: &Por
 async fn the_cuda_engine_encodes_on_the_gpu_and_the_picture_keeps_its_shape() {
     let Some(tools) = Tools::find() else { return };
     if !nvenc_works(&tools).await {
-        skip("no NVIDIA encoder here (h264_nvenc does not run)");
+        no_gpu();
         return;
     }
     let camera = FakeCamera::start(&tools).await;
@@ -144,7 +152,7 @@ async fn edge_plays_the_gpus_h264_and_h265_over_webrtc() {
     use base64::Engine as _;
     let Some(tools) = Tools::find() else { return };
     if !nvenc_works(&tools).await {
-        skip("no NVIDIA encoder here (h264_nvenc does not run)");
+        no_gpu();
         return;
     }
     let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/clients/codec_probe.mjs");
