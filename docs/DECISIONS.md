@@ -11237,6 +11237,12 @@ Decisions:
 6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
    applies to all three.
 
+*The real client (HASSHM3, 2026-12-28).* Home Assistant 2024.10.4's `rtsp_to_webrtc` integration, its frontend in
+headless Edge, against the shim: `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc`,
+the picture plays (1280x720, no loss, first picture 2.2 to 2.6 s). go2rtc 1.9.15 as the server: the same page plays,
+first picture 2.1 to 3.1 s (three passes). Neither server needs a change on account of the real client; no defect found.
+The numbers come from a PC at 100 % CPU: they show the same order for the two servers, not a ranking.
+
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 
 go2rtc 1.9.15 (`internal/mpeg/mpeg.go` outputMpegTS, `pkg/mpegts/muxer.go`): `GET /api/stream.ts?src=` answers `video/mp2t`, writes the PAT and the PMT once
@@ -11994,7 +12000,7 @@ the operator's own file says otherwise.
    nothing carries "where the source came from".
 2. `crates/ffmpeg/src/paths.rs`: text refused when empty, over 4096 bytes, holding a control character, or starting with `-`; on Windows also
    `\\?\` and `\\.\` prefixes, UNC shares, NTFS alternate streams (`clip.mp4:x`), reserved names (`CON`, `NUL`, `COM1`...), a name that ends in a
-   dot or a space, 8.3 short names and wildcard characters. Then the path is resolved (links followed, `..` removed) and must be a regular file
+   dot or a space and wildcard characters (an 8.3 short name is not refused as text: see the amendment below). Then the path is resolved (links followed, `..` removed) and must be a regular file
    under one root, compared without regard to case on Windows. FFmpeg is handed `file:<canonical path>`, so no name can parse as an option or a
    protocol (`-i.mp4`, `100%.mp4`, `%03d.mp4`, `a,b.mp4` play as themselves: tested on the real FFmpeg). The path is resolved again just before
    each start, so a file swapped for a link after the source was built is refused. The talk player's `talk.media_dirs` resolves through the
@@ -12015,6 +12021,14 @@ folder is the one loss against go2rtc: it needs a reader that checks each segmen
 **Not in this decision.** The `Input::File` variant that calls the check (FFIN4), the listing and the options of devices (FFIN6, FFIN7), the
 scheme table and listen forms (FFIN8). The check, the lists and the confinement are built and proven here so that they plug in.
 
+
+
+**Amended 2026-12-28 (FFIN3 review).** The refusal of 8.3 short names as text is withdrawn. It protected nothing - what is compared with the
+roots is the path after resolution, and the volume spells a short name out in full there (`C:\PROGRA~1` resolves to `C:\Program Files`, measured
+through `std::fs::canonicalize` on this PC; a short name of a file outside the roots is `Outside` like any other spelling) - and it refused a
+GitHub runner's own temporary directory (`C:\Users\RUNNER~1\...`), which failed `names_that_look_like_options_or_patterns_play_as_the_file_they_are`
+on the Windows job of CI run 51976285266. A relative name is also tried under every root in turn, and a link in the first root that leaves all
+of them no longer hides the file of the second.
 
 ## D187 - The API's settings are one swappable value, read once per request (F22RL3, 2026-12-26)
 
@@ -12417,6 +12431,58 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D221 - A stack route that names its tasks, a panic counter that never keeps a message, and a support bundle with no secret in it (F21D4, 2026-12-27)
+
+F21 D4: `GET /api/stack`, `oxrtc_core::tasks`, `oxrtc_core::panics`, `GET /api/v1/diagnostics`.
+
+**What the references do, measured on the binaries.** go2rtc 1.9.15's `GET /api/stack` answers `200 text/plain`: a
+`runtime.Stack` dump of every goroutine but those on a skip list of its own listeners, then `Total: N, Skipped: M`. On a
+fresh instance with no stream (one pass, loopback) the body is the 20 bytes `Total: 7, Skipped: 7`: every goroutine is
+skipped, so the route says how many there are and not what any of them does, and a stuck camera is in it only as a
+goroutine with no name. Any caller is answered when go2rtc has no credential. MediaMTX 1.21.3 has no such route; its
+nearest is the goroutine profile of `pprof: yes` (`/debug/pprof/goroutine?debug=1`), which needs the profiler on and a
+Go tool to read. The attempt to measure it here failed: the binary stopped at start on a port this machine already
+held (`listen tcp :8892: Only one usage of each socket address`), with my minimal configuration, so its figures are
+the plan's reference and not measured.
+
+**What oxrtc does, and why it is the same or better.**
+- The census names tasks. A Tokio task has no name, so the tasks that matter (listeners, a source's run, a session)
+  start through `oxrtc_core::tasks::spawn_named` or `track`: a guard registers kind, label and start, and leaves when
+  the future ends, is aborted or panics. The route lists them by kind, the 40 oldest with their label and age, and
+  ends `Total: N tasks, M threads` as go2rtc's ends with its count. A label is a kind, a stream name and an index:
+  every label goes through `spec::redact`, loses its control characters and is cut at 80 characters, so no address
+  or credential is in it. The registry lists 4,096 tasks at most; past the cap a task is still counted (by kind and in
+  the total) and the text says how many are not listed, so a flood of sessions cannot grow it. Measured by test:
+  5,000 registered, 4,096 listed, all 5,000 counted, the count back to its baseline after each wave.
+- Beside the tasks the text carries what a goroutine dump cannot: the threads with their CPU seconds (Linux reads
+  `/proc/self/task/<tid>/stat`; the other systems do not list threads without an operating system call and `unsafe` is
+  forbidden, so the total there counts the runtime's workers and the text says so), the runtime's numbers, every
+  stream's sources with state and the age of the last frame (a stuck source is an age that only grows), the FFmpeg
+  processes with pid, role and age, the readers by kind, and the panic counter. Authenticated like the rest of the API.
+- Tokio's blocking-pool counts are behind `tokio_unstable`, which the workspace does not turn on: they are not
+  shown; the blocking threads are in the thread table on Linux.
+- Which spawns are named today: the sources (`source <stream> run <n> <scheme>`), the listeners started by the
+  binary (`listener api`, `listener rtsp`...), an RTSP connection, a WebRTC session and every FFmpeg process (a role
+  among `source`, `stills`, `play`, `pipe`, `raw`, `probe`). The other spawns (HLS, recording, hooks, ONVIF, push)
+  are listed in `docs/PROFILING.md` for the lane that next touches each.
+- The panic hook counts (`oxrtc_panics_total`), keeps WHERE the last one happened (`file:line:column`), never the
+  message (it may hold what a client sent) and then runs the hook that was there, so the log line and the default
+  report are what they were.
+- The bundle is a zip written by hand, stored entries only, 8 MiB at most, no dependency (a CRC-32 table of
+  eight lines and the three records of the format; two bundles of the same state are the same bytes). Each file goes
+  through the process's redaction, which hides URL user information, secret query values and every value the
+  server registered as a secret, and the effective configuration, which already hides the registry's secret keys.
+  A user name is neither a registered secret nor a secret key, so the bundle also masks the value of every key
+  naming a user and hides each name found there wherever it stands as a whole word (three characters or more: a
+  shorter name is masked in the configuration only, and the README says nothing of it; replacing `ab` everywhere
+  would break every line). Client addresses are in `sessions.txt` only with `?addresses=1`. It is
+  `api.allow_config_read` (a bundle holds the configuration's shape) and one at a time (`429`, `Retry-After`).
+- `crates/api/build.rs` records the compiler's version for `versions.txt`: the first build script of the crate,
+  which only runs `rustc --version`.
+
+**Not done, and said.** Windows does not list threads (the table is Linux only); MediaMTX's goroutine profile was not
+measured; the heap profile's `goroutine` and `allocs` stay `404` pointing at the census (F21D2).
 
 ## D214 - Creality and Milestone XProtect are two dialects of the pulled WebRTC source, written from go2rtc's clients and Milestone's own sample, with the HTTP of WHEP shared (F29 WH3, 2026-12-27)
 
@@ -12861,3 +12927,149 @@ snapshots and HLS are HASAPI5.
 
 Changes if: Home Assistant changes `camera/webrtc/*` (the recorded fixtures and the stand-in change with it, the table in COMPATIBILITY.md
 says from which release), or the engine's session cap (`webrtc.max_pull_sessions`) becomes the one bound for every pulled source.
+
+## D227 - The publish page in every browser this PC has: a bounded reorder of the offer where `setCodecPreferences` is missing, `replaceTrack` for a switched source, mute by `track.enabled`, and a self-test to copy (F11 WHIPW3, 2026-12-28)
+
+F11, WHIPW3. D106's page was proven in one browser (Edge 158); a publish page is used from phones,
+kiosks and Firefox. Run in Edge 159, Playwright's Chromium 153, Firefox 159 and two device
+descriptors against MediaMTX 1.21.3 and go2rtc 1.9.15 by `whip_coverage.mjs` (BROWSERS.md has the
+table). The references' own pages, read from `refs/go2rtc/www/webrtc.html` (106 lines) and
+`refs/mediamtx/internal/servers/webrtc/publish_index.html` + `publisher.js` (469 + 494 lines):
+
+| | go2rtc 1.9.15's page | MediaMTX 1.21.3's page | oxrtc (D227) |
+|---|---|---|---|
+| A browser with no `setCodecPreferences` | no codec choice at all: the browser's own order | a codec list the page rewrites into the SDP | the offer's m-line is put in the order wanted by `OXWhip.reorderOffer`; a pin keeps the codec and its retransmission; a codec the offer lacks is refused before any POST |
+| Another camera or the screen while publishing | none: stop and start again | none: restarts the connection | `RTCRtpSender.replaceTrack`: no new offer, one session, the encoder starts a new picture (Edge, Chromium, Firefox, both device descriptors: the server counted one producer throughout) |
+| Mute | none | none | Mute picture and Mute sound by `track.enabled`: black frames and silence, the stream's bytes keep growing (measured, luma 0) |
+| A phone that hides the tab | none (no `visibilitychange`, no wake lock in either page) | none | wake lock where it exists, dial again at once when the page is shown, a capture the phone ended taken again |
+| What the browser can do | nothing said | nothing said | a self-test printed and copied: user agent, secure context, capabilities, codecs sent with their profiles, device counts; no label, no deviceId, nothing sent |
+| Audio only / video only | accepted (measured: bytes grow, one producer) | accepted (the same) | the page publishes either; what a server does with it is the server's |
+
+**Chosen.**
+
+- The reorder is a pure function of the browser's own offer, with limits (SDP over 256 KB, over 128
+  payload types in a section, a non-numeric type, an unknown pinned codec: the offer comes back
+  unchanged), never throws, and is idempotent. It is proven on written cases (Chromium's shape, Firefox's,
+  Safari's) and on 20,000 generated offers (a seeded generator, so every run is the same) that check
+  that no payload type is invented or repeated, nothing is dropped unless a codec is pinned, the
+  other media is untouched, and an offer only shrinks. Proof on the real path: with the method
+  deleted from `RTCRtpTransceiver.prototype` before the page runs, automatic sent H.264 and VP9
+  pinned sent VP9 in three engines.
+- The screen is asked for before the devices (a picker spends the click Firefox and Safari want),
+  and the page never names a device in its report: a label is a fingerprint.
+- A browser that lists H.264 and sends no picture (Firefox with no OpenH264 plugin, which is how
+  Playwright's profile starts) is told so on the page; the page does not fall back to VP8 on its own,
+  because oxrtc's ingest takes H.264 and H.265 only until WHIPE5 and a silent retry would end in
+  "codecs not matched" with the cause hidden.
+
+**Not done.** WebKit (Playwright's build is not downloaded; the owner has not agreed to it), Safari,
+iOS and Android Chrome on a real phone (BROWSERS.md lists the two-minute manual check; the two device
+descriptors prove layout, touch and the page's logic, not their engines); the proof against oxrtc's
+own ingest (not wired in `apps/oxrtc`).
+
+## D225 - `stream.y4m` is a constant-rate, bounded file in a format the request names, checked as it passes; `#video=raw` stays refused and points to it (F16 FFRAW3, 2026-12-28)
+
+**What go2rtc 1.9.15 does (measured, the route's code at `internal/mjpeg/mjpeg.go` L218 and a run on the reference binary).**
+`GET /api/stream.y4m?src=<stream>` adds a YUV4MPEG2 consumer that wants a RAW track, so only a source that produces raw video
+serves it: `ffmpeg:<camera>#video=raw/gray8` (its `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p` and `raw/yuv444p` templates
+and `output/raw`, `-f yuv4mpegpipe -`). On a 640x360 H.264 camera read through `ffmpeg:rtsp://...#video=raw/gray8#width=640#height=360`:
+`200`, `Content-Type: text/plain; charset=utf-8` (Go sniffs the first line), the first byte 3.2 to 3.9 s after the request, the
+camera's own rate (25 a second, 5.8 MB/s of gray), and a header of three tags, `YUV4MPEG2 W640 H360 Cmono`: no rate, no
+interlacing, no aspect, so a reader assumes one. With `#video=raw` and no format on a source whose pictures are RGB (a lavfi test pattern) it fails (`yuv4mpeg can only handle
+yuv444p, yuv422p, yuv420p, yuv411p and gray8 pixel formats`, FFmpeg's, the answer an empty `200`); a stream with an H.264 source
+(`#video=h264`) answers an empty `200` too (D69's measure). Each format is a template of the file, so a consumer wanting two formats needs two
+streams, each with its own FFmpeg, running while anyone reads. MediaMTX has no raw route.
+
+**Already in oxrtc before this step (P7, D69).** One FFmpeg a reader fed the stream's pictures on its standard input, `width`,
+`height` and `rotate`, 4 readers at once and 2 an address, a queue that fills and then drops at the subscription. Kept.
+
+**Decision.** (1) *The file is a YUV4MPEG2 file a reader can trust.* It is made constant rate (`fps=` in FFmpeg's chain, the
+camera's pictures dated by their arrival so the rate is real time): a YUV4MPEG2 file has no timestamps, and go2rtc's header names no
+rate at all. The header says it (`F15:1 Ip A1:1 Cmono`). (2) *The request names the format*, `format=gray8|yuv420p|yuv422p|yuv444p`
+(go2rtc's template names, so a go2rtc user's `raw/gray8` is `format=gray8`), one stream for every format, and `fps`, `width`,
+`height`, `rotate` and `start=cache|next`. A value that is not one of the list, a rate above `api.y4m_max_fps` and both sides over
+`api.y4m_max_pixels` are `400` naming the key: go2rtc has no such value to keep, so no go2rtc answer is kept. (3) *The file is
+small by default.* 4:2:0, 15 a second, at most `api.y4m_max_pixels` pixels (1920x1080; two keys, `api.y4m_max_fps` 15): a larger
+picture is scaled down to the bound with even sides and its aspect kept (an FFmpeg expression, so a camera at 3840x2160 gives
+1920x1080 and a 4:3 one 1662x1246). 1080p of one byte a pixel at 15 a second is 31 MB/s, where the camera's own 25 or 30 would be
+52 to 62: the bound is the operator's to raise. (4) *The bytes are checked as they pass.* The one parser is `crates/ffmpeg/src/
+y4m_out.rs`: the header line (`YUV4MPEG2` within 256 bytes, sides 1 to 32768, the colour space's frame size) and a walk of the
+`FRAME` lines whatever way the chunks are cut. A file that is not YUV4MPEG2 (an operator's `raw` template that writes something
+else), a header over `api.y4m_max_pixels` (a template that scales up) or a frame that is not where the header puts it is cut,
+not passed to a client that parses it. Fuzz target `y4m_header` with its proptest twins (they found a panic on a tag that begins
+with a multi-byte character before this commit). (5) *`#video=raw` as a source stays refused*, with a sentence that names the
+route and the formats: oxrtc's core has no RAW codec (every codec match of the workspace would grow, and a hub queue is not a
+place for 78 MB/s), and a raw track on a stream would serve nobody who cannot already read `stream.y4m` of any stream. The
+templates `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p`, `raw/yuv444p` and `output/raw` stay in the table: `raw` is what the
+route runs (`-c:v rawvideo`, read from the file's `ffmpeg:` section when the operator overrides it).
+
+**What is not as the plan wrote it.** The plan's slot bound was 64 in all and 16 an address (the MP4 response class); D69's 4 and
+2 stay, because each reader is an FFmpeg decoding a camera and `ffmpeg.max_processes` is the bound the operator turns for the
+machine. The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
+or Motion JPEG pictures only, as before.
+
+**Measured.** `apps/oxrtc/tests/stream_y4m.rs` on the real binary's API with go2rtc and FFmpeg as the camera (1280x720 H.264
+25 a second): every format's frame size is the header's (gray 57600 at 320x180, 4:2:0 86400, 4:2:2 115200, 4:4:4 172800), the rate
+the header names, FFmpeg's `-xerror` decode and ffprobe (`rawvideo`, `gray`, 320x180, `10/1`) read the file, a third reader from
+one address is `503` at once, and a reader that goes frees its place for a request sent in under a second. Against go2rtc
+1.9.15 on the same camera, 640x360 gray, three passes of 8 s in alternation (a debug build of oxrtc, the PC shared with other
+lanes): first byte 1.8 to 3.0 s against 3.0 to 3.9 s; rate 25 a second both; the FFmpeg child's CPU 0.8 to 1.4 s against 0.9 to
+1.3 s; oxrtc's own process 0.2 to 0.6 s of a debug build, go2rtc's 0.16 to 0.25 s. No release build was measured for this step: no
+bench scenario reads this route.
+
+## D224 - MediaMTX's WebRTC URL layout is the API's own routes under a wildcard first segment, in MediaMTX's words (F11 WHIPR3, 2026-12-28)
+
+MediaMTX 1.21.3 (`internal/servers/webrtc/http_server.go` `onRequest`, measured on the binary with `all_others`) names a
+stream by the first path segment: `OPTIONS` and `POST /<name>/whip` and `/whep`, `PATCH` and `DELETE` on
+`/<name>/whip/<secret>` and `/whep/<secret>`, the pages `GET /<name>/` and `/<name>/publish`, a `302` from `/<name>`
+to `/<name>/` with the query kept; its errors on those routes are `{"status":"error","error":"..."}` (`invalid
+Content-Type`, `method not allowed`, `invalid secret`, `session not found`, the parser's reason) and a method nothing
+takes is `405` (`404` on the resource and the pages). go2rtc 1.9.15 has none of it (`POST /api/webrtc?dst=`); OBS,
+FFmpeg's `whip` muxer, GStreamer's `whipclientsink` and every WHEP player written for MediaMTX are given this layout.
+
+oxrtc serves it, on the API's listener (`api.mediamtx_routes`, default `true`, a restart key like `api.v3`), and
+decides these points. 1. **They are the API's routes**: behind the same middleware (credential, cross-site rule, 64 KiB
+body, deadlines), the same backends (`WebRtcAnswerer` for `/whep`, `PublisherAnswerer` with `PublishVia::Http` for
+`/whip`) and the same sessions: a `Location` names `/<name>/whep/<id>`, and the id made by `POST /api/webrtc` is reached
+there too; `mediamtx_paths.rs` is wording and routing only, so a fix to the engine reaches both spellings. 2.
+**MediaMTX's words on these routes only**, in one function (`error`), because its clients read the `error` field; every
+other route keeps oxrtc's plain text. 3. **A wildcard first segment must not take another route's place**: a name is
+one segment of `A-Za-z0-9_.-` (128 bytes) that is not the first segment of any row of the authorization table or any
+file of the interface (`mediamtx_pages::usable`, computed from both, so a route added later is reserved without an
+edit); a row of the table that starts with `{name}` never classifies such a path (`authz::routes::row_of`: the login
+page's files would otherwise have been a `Grant` row); and a method these routes do not take answers the plain `404
+not found` of a path that is no route, not axum's `405` (`rtsptoweb_older` caught `POST /stream` turning into a `405`
+when RTSPtoWeb is off). A stream named `api`, or with a slash, a space or `ü` (D136 allows them in `streams:`), is
+reached through `/api/webrtc`, said in COMPATIBILITY; MediaMTX's slash names are the next step (ROADMAP). 4. **A stream
+is never made by a request** (`404 stream not found`): MediaMTX's `all_others` makes a path up, go2rtc 404s;
+`publish.create` is WHIPR1's key and these routes will follow it. 5. **A credential in the query is not read**
+(MediaMTX does not either, from its sources: its `internal/auth` takes the `Authorization` header only), a URL being
+logged by proxies and browsers; `?user=&pass=` is a `401` here, tested. 6. **The pages are oxrtc's own** (`stream.html`,
+`publish.html`), served at the layout's addresses as a copy that names the root as its `<base href="../">` (relative,
+so a reverse proxy's prefix is followed), the stream in `<meta name="oxrtc-query">`, and `base-uri 'self'` in the policy
+instead of `'none'`. The scripts changed by this step: `document.baseURI` where `location.href` was the base
+(`OX.wsUrl`, `hls.js`, `whip.js`), a seed read in `common.js`, the nav's current page and the login `next` taken
+relative to the base, `login.js` accepting `<name>/` and `<name>/publish`, and `publish.js`'s `replaceState` keeping the
+path. A page is served only for a stream that exists, so the publish page has nothing to publish to until
+`publish.create` or a `publisher:` stream does. 7. **A session id of another form is `400 invalid secret`** as
+MediaMTX's non-UUID ones are (an oxrtc id is 32 hexadecimal digits). 8. **CORS stays the API's own** (`api.origin`):
+MediaMTX's open `Access-Control-*` headers on `OPTIONS` are not copied, so a page of an origin the operator did not
+list gets none; the `OPTIONS` answer itself says what the endpoint takes (`Accept-Post`, `Allow`).
+
+**Checked.** `crates/api/tests/mediamtx_paths.rs` (18 tests over the router with fake backends: the statuses and
+headers above, the Content-Type rules, the reserved names with a stream of each name present, the pages and their
+policy, the `304`, `HEAD`, the redirect with its query and a proxy prefix, the login redirect from a page one level
+down, the credential never read from the query, the family turned off), `authz_routes`, `api_doc`, `openapi`,
+`rtsptoweb_older` and the 654 unit tests of `oxrtc-api`, `config_schema` and `docs_configuration`; the table of
+COMPATIBILITY measured on MediaMTX 1.21.3 by curl; and `scripts/mediamtx_pages_proof.mjs` (headless Edge on the real
+binary and a real camera, 15 checks: the login round trip from `/cam/publish`, the redirect, the player playing at
+`/cam/` with none of its requests under `/cam/`, the publish page naming its stream, the base, the skip link, the nav,
+390 px wide with no overflow, no failed request, no page error; screenshots looked at), and `slate_page_proof.mjs` still
+passing after the `common.js` changes.
+
+**Not done.** The session's stream is not compared with the name in front of the id (an id is the capability, D23);
+`Link: rel="ice-server"` and the `ID` header (WHIPR1); a differential run of the same requests against MediaMTX in
+`mediamtx_paths.rs` (the table is measured by hand, not replayed); MediaMTX's own page driving oxrtc in headless Edge
+and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
+behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
+trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.

@@ -104,10 +104,11 @@ pub(crate) async fn accept_loop(
         let (acceptor, shared, limits) = (acceptor.clone(), shared.clone(), limits.clone());
         let token = cancel.child_token();
         let silent = limits.silent.enter();
-        tracker.spawn(async move {
+        // Counted by kind in `GET /api/stack`: no address in its label.
+        tracker.spawn(oxrtc_core::tasks::track("session", "rtsp connection", async move {
             serve(socket, peer, acceptor, early, shared, limits, token, silent).await;
             drop(permit);
-        });
+        }));
     }
 }
 

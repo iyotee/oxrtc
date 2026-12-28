@@ -204,6 +204,13 @@ class Server:
         (`webrtc`, `mjpeg`, `hls`, `snapshot`), or None. 'Unsupported by the reference' is said with its cause."""
         return f"the {cls.name} adapter has no Home Assistant source"
 
+    # -- a camera asked for through the RTSPtoWeb shim (shim_keys.py) ------------------
+    @classmethod
+    def shim_unsupported(cls, protocol: str) -> str | None:
+        """Why this contender has no RTSPtoWeb API (`rtsptoweb`) or older RTSPtoWebRTC `POST /stream` (`rtsptowebrtc`),
+        or None. 'Unsupported by the reference' is said with its cause."""
+        return f"the {cls.name} adapter has no RTSPtoWeb shim"
+
     @classmethod
     def hass_source(cls, url: str, mode: str) -> str:
         """The source line of the stand-in's camera `url` (`hass://host:port?entity_id=...&token=...`) for this contender."""

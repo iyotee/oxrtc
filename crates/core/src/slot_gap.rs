@@ -191,6 +191,11 @@ impl GapLink {
         Self { hub, stream: stream.to_owned() }
     }
 
+    /// The stream this source belongs to.
+    pub(super) fn stream_name(&self) -> &str {
+        &self.stream
+    }
+
     /// The maintenance slate set on this stream.
     pub(super) fn forced(&self) -> Option<ForcedGap> {
         self.hub.forced(&self.stream)

@@ -9,7 +9,7 @@ use tokio::io::AsyncReadExt;
 
 use oxrtc_core::BoxFuture;
 
-use crate::process::{Launch, command, spawn};
+use crate::process::{Launch, command, spawn_as};
 
 /// Longest reason kept for an engine that failed.
 pub const WHY_BYTES: usize = 200;
@@ -80,7 +80,7 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
 /// otherwise its last error lines. A process still running at `limit` is
 /// killed with everything it started.
 pub(crate) async fn run_process(launch: &Launch, args: &[String], limit: Duration) -> Outcome {
-    let mut process = match spawn(command(launch, args, Stdio::null(), Stdio::null()), &launch.bin).await {
+    let mut process = match spawn_as("probe", command(launch, args, Stdio::null(), Stdio::null()), &launch.bin).await {
         Ok(process) => process,
         Err(why) => return Outcome::failed(why),
     };
@@ -146,7 +146,8 @@ pub(crate) fn reason_of(kept: &[u8]) -> Option<String> {
 /// FFmpeg's standard output, at most `max` bytes, `None` when it could not be
 /// started, did not finish within `limit` or failed.
 pub(crate) async fn read_stdout(launch: &Launch, args: &[String], limit: Duration, max: usize) -> Option<String> {
-    let mut process = spawn(command(launch, args, Stdio::null(), Stdio::piped()), &launch.bin).await.ok()?;
+    let mut process =
+        spawn_as("probe", command(launch, args, Stdio::null(), Stdio::piped()), &launch.bin).await.ok()?;
     let mut stdout = process.child.stdout.take()?;
     let drained = process.child.stderr.take().map(|stderr| tokio::spawn(first_lines(stderr)));
     let mut text = Vec::new();

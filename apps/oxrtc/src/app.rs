@@ -604,6 +604,7 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_v3(config.api.v3)
+            .with_mediamtx_routes(config.api.mediamtx_routes)
             // The table `/api/paths/config` reads and changes: the file's own, kept in memory
             // (nothing applies it to the streams until PC4, so a change answers what it would be).
             .with_paths(Arc::new(oxrtc_api::MemoryPaths::new(config.paths.clone())))
@@ -612,6 +613,10 @@ impl App {
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
             .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
+            .with_raw_limits(
+                config.api.y4m_max_pixels.unwrap_or(oxrtc_core::raw_video::DEFAULT_MAX_PIXELS),
+                config.api.y4m_max_fps.unwrap_or(oxrtc_core::raw_video::DEFAULT_FPS),
+            )
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
             .with_ffmpeg(Arc::new(probes))
@@ -628,6 +633,7 @@ impl App {
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
+        api = api.with_process(Arc::new(crate::diag::Process));
         api = crate::diag::apply(config, api, &cancel)?;
         api = crate::observe::apply(config, api, &hub, VERSION, launch.logs.clone())?;
         if let Some(logs) = launch.logs {
@@ -652,25 +658,29 @@ impl App {
 
         let tasks = TaskTracker::new();
         crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
-        tasks.spawn(crate::memory::refresh(output_memory, cancel.child_token()));
+        tasks.spawn(oxrtc_core::tasks::track(
+            "worker",
+            "output memory",
+            crate::memory::refresh(output_memory, cancel.child_token()),
+        ));
         let token = cancel.child_token();
-        tasks.spawn(async move {
+        tasks.spawn(oxrtc_core::tasks::track("listener", "rtsp", async move {
             if let Err(error) = rtsp.run(token).await {
                 tracing::error!("rtsp: server stopped: {error}");
             }
-        });
+        }));
         let router = oxrtc_api::router(api.clone());
         let limits = serve_limits(config);
         let edge = |tls| oxrtc_api::Edge { tls, trusted_proxies: config.api.trusted_proxies.clone() };
         let serve =
             |what: &'static str, binding: oxrtc_api::Binding, edge: oxrtc_api::Edge, guard: Option<Box<dyn Send>>| {
                 let (router, token) = (router.clone(), cancel.child_token());
-                tasks.spawn(async move {
+                tasks.spawn(oxrtc_core::tasks::track("listener", what, async move {
                     if let Err(error) = oxrtc_api::serve_on(binding, router, token, limits, edge).await {
                         tracing::error!("{what}: server stopped: {error}");
                     }
                     drop(guard);
-                });
+                }));
             };
         if let Some(listener) = api_listener {
             serve("api", oxrtc_api::Binding::Tcp(listener), edge(None), None);

@@ -590,6 +590,13 @@ paths:
       responses:
         "200": { description: OK, content: { text/plain: { schema: { const: OK } } } }
 
+  /api/stack:
+    get:
+      tags: [Application]
+      summary: The long-lived tasks, the threads, every stream's sources with the age of their last frame, the FFmpeg processes and the panic counter, as text ending in Total N tasks M threads
+      responses:
+        "200": { description: OK, content: { text/plain: { schema: { type: string } } } }
+
   /api/restart:
     post:
       tags: [Application]
@@ -1432,14 +1439,19 @@ paths:
   /api/stream.y4m:
     get:
       tags: [Media]
-      summary: The stream's picture as raw video, YUV4MPEG2, chunked (decoded by one FFmpeg per reader; go2rtc's needs a source that is raw already)
+      summary: The stream's picture as raw video, YUV4MPEG2, chunked, at a constant rate (decoded by one FFmpeg per reader; go2rtc's needs a source that is raw already)
       parameters:
         - { $ref: "#/components/parameters/src" }
         - { name: width, in: query, schema: { type: integer } }
         - { name: height, in: query, schema: { type: integer } }
         - { name: rotate, in: query, schema: { type: integer, enum: [0, 90, 180, 270, -90] } }
+        - { name: format, in: query, description: "go2rtc's raw/ templates; yuv420p when absent (oxrtc only)", schema: { type: string, enum: [gray8, yuv420p, yuv422p, yuv444p] } }
+        - { name: fps, in: query, description: "pictures a second of the file, 1 to api.y4m_max_fps (15 when absent; oxrtc only)", schema: { type: integer, minimum: 1 } }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { video/x-yuv4mpeg: {} } }
+        "400": { description: a format, a rate or a size over api.y4m_max_pixels that is not allowed, the key named }
+        "503": { description: too many raw responses (4 at once, 2 an address) }
 
   /api/stream.m3u8:
     get:
@@ -1795,6 +1807,20 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/V1Limit" } }
+
+  /api/v1/diagnostics:
+    get:
+      tags: [Control v1]
+      summary: The support bundle, a zip of the configuration (secrets and user names hidden), versions, listeners, limits, stack, metrics and the last log lines (api.allow_config_read)
+      parameters:
+        - { name: addresses, in: query, description: "1 adds the readers' peer addresses to sessions.txt; they are left out otherwise.", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The archive, at most 8 MiB.
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "429": { description: Another bundle is being made; Retry-After says when to ask again. }
 
   /api/v1/profile:
     get:

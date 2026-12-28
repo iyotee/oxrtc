@@ -17,14 +17,15 @@
 //! Raw video is large (a 1080p picture at 25 a second is 78 MB/s), so the
 //! processes are few ([`MAX_READERS`], and `ffmpeg.max_processes` still counts
 //! them), and a reader may ask the picture scaled and turned as `frame.jpeg`
-//! does ([`Shape`]): the `template` `raw` of the configuration names the codec
+//! does ([`oxrtc_core::raw_video::RawOptions`]): the `template` `raw` of the configuration names the codec
 //! (`-c:v rawvideo`).
 
 use std::process::Stdio;
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
-use oxrtc_core::jpeg::{Shape, with_huffman_tables};
+use oxrtc_core::jpeg::with_huffman_tables;
+use oxrtc_core::raw_video::{PixelFormat, RawOptions};
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, MediaWant, Stream, SubEnd, SubscribeError, Want};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -34,10 +35,12 @@ use tokio::time::Duration;
 
 use crate::FfmpegConfig;
 use crate::limiter::Limiter;
-use crate::process::{Launch, Tail, command, drain, spawn};
+use crate::process::{Launch, Tail, command, drain, spawn_as};
+use crate::raw_options::{filters, pix_fmt};
 use crate::split::quote_split;
-use crate::stills::{MAX_WIDTH, annex_b, shape_filters};
+use crate::stills::{MAX_WIDTH, annex_b};
 use crate::templates::Templates;
+use crate::y4m_out::{Frames, Header, Y4mError, parse_header};
 
 /// Raw readers at once, every address together: each is an FFmpeg process
 /// that decodes a camera and a pipe of decoded pictures.
@@ -77,6 +80,20 @@ pub enum RawError {
     /// FFmpeg ended with no output; its last error line, redacted.
     #[error("ffmpeg failed: {0}")]
     Ffmpeg(String),
+    /// What FFmpeg wrote first is not a YUV4MPEG2 file (a `raw` template of the
+    /// configuration that writes something else).
+    #[error("ffmpeg did not write a YUV4MPEG2 file: {0}")]
+    NotY4m(Y4mError),
+    /// The picture FFmpeg wrote is over `api.y4m_max_pixels`.
+    #[error("the picture is {width}x{height}, over api.y4m_max_pixels ({max})")]
+    TooLarge {
+        /// Pixels wide.
+        width: u32,
+        /// Pixels high.
+        height: u32,
+        /// The key's value.
+        max: u64,
+    },
     /// [`MAX_READERS`] or `ffmpeg.max_processes` reached.
     #[error("ffmpeg: {0} raw readers already running")]
     Busy(usize),
@@ -99,18 +116,34 @@ impl std::fmt::Debug for RawVideo {
 pub struct RawStream {
     first: Option<Bytes>,
     chunks: mpsc::Receiver<Bytes>,
+    header: Header,
+    frames: Frames,
     // Dropped with the stream: the task ends, FFmpeg is killed.
     task: JoinHandle<()>,
 }
 
 impl RawStream {
-    /// The next chunk of the file; `None` when it ends (FFmpeg exited, or
-    /// the stream closed).
+    /// The next chunk of the file; `None` when it ends (FFmpeg exited, the
+    /// stream closed, or what FFmpeg writes stopped being frames of the header's
+    /// size: the file is cut there, not passed on).
     pub async fn next(&mut self) -> Option<Bytes> {
-        match self.first.take() {
-            Some(first) => Some(first),
-            None => self.chunks.recv().await,
+        let (chunk, from) = match self.first.take() {
+            Some(first) => (first, self.header.length),
+            None => (self.chunks.recv().await?, 0),
+        };
+        match self.frames.feed(chunk.get(from..)?) {
+            Ok(_) => Some(chunk),
+            Err(error) => {
+                tracing::warn!(%error, frames = self.frames.done(), "raw video: the file is cut");
+                None
+            }
         }
+    }
+
+    /// The file's header.
+    #[must_use]
+    pub fn header(&self) -> &Header {
+        &self.header
     }
 }
 
@@ -133,7 +166,8 @@ impl RawVideo {
 
     /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read through
     /// `tag`'s subscription, with the file's first chunk already there.
-    pub async fn y4m(&self, stream: Arc<Stream>, shape: Shape, tag: ConsumerTag) -> Result<RawStream, RawError> {
+    pub async fn y4m(&self, stream: Arc<Stream>, asked: RawOptions, tag: ConsumerTag) -> Result<RawStream, RawError> {
+        let shape = asked.shape;
         if [shape.width, shape.height].into_iter().flatten().any(|side| side == 0 || side > MAX_WIDTH) {
             return Err(RawError::Width);
         }
@@ -171,16 +205,27 @@ impl RawVideo {
         first?;
         let Some(format) = format else { return Err(RawError::Closed) };
         let mut args = split("global", "-hide_banner")?;
-        args.extend(["-fflags", "nobuffer", "-flags", "low_delay", "-f", format, "-i", "pipe:0"].map(String::from));
-        let filters = shape_filters(shape);
-        if !filters.is_empty() {
-            args.extend(["-vf".to_owned(), filters.join(",")]);
+        // The camera's pictures are dated by when they arrive, so that the rate
+        // filter makes the file's rate from real time (the bitstream has none).
+        args.extend(
+            ["-fflags", "nobuffer", "-flags", "low_delay", "-use_wallclock_as_timestamps", "1"].map(String::from),
+        );
+        args.extend(["-f", format, "-i", "pipe:0", "-vf"].map(String::from));
+        args.push(filters(&asked).join(","));
+        // 4:2:0 unless the request names a format; a `raw` template that names
+        // one of its own is read after the default, the request's after it.
+        if asked.format.is_none() {
+            args.extend(["-pix_fmt".to_owned(), pix_fmt(PixelFormat::Yuv420p).to_owned()]);
         }
         args.extend(split("raw", "-c:v rawvideo")?);
+        if let Some(wanted) = asked.format {
+            args.extend(["-pix_fmt".to_owned(), pix_fmt(wanted).to_owned()]);
+        }
         args.extend(["-f", "yuv4mpegpipe", "pipe:1"].map(String::from));
-        let mut process = spawn(command(&self.launch, &args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
-            .await
-            .map_err(RawError::Spawn)?;
+        let mut process =
+            spawn_as("raw", command(&self.launch, &args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
+                .await
+                .map_err(RawError::Spawn)?;
         let child = &mut process.child;
         let (Some(mut stdin), Some(mut stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -188,7 +233,7 @@ impl RawVideo {
             return Err(RawError::Spawn("no pipes".into()));
         };
         let tail = Tail::default();
-        let (tx, rx) = mpsc::channel::<Bytes>(QUEUED_CHUNKS);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(QUEUED_CHUNKS);
         let jpeg = format == "mjpeg";
         let codec = if format == "h264" { Codec::H264 } else { Codec::H265 };
         let log_tail = tail.clone();
@@ -248,17 +293,42 @@ impl RawVideo {
             }
             process.kill();
         });
-        let mut stream = RawStream { first: None, chunks: rx, task };
-        // Nothing is answered before FFmpeg's first bytes: a stream it cannot read is an error.
-        match tokio::time::timeout(FIRST_BYTES, stream.chunks.recv()).await {
-            Ok(Some(first)) => stream.first = Some(first),
-            Ok(None) => {
-                let why = tail.joined().unwrap_or_else(|| "no error output".into());
-                return Err(RawError::Ffmpeg(why));
+        // Nothing is answered before FFmpeg's header: a stream it cannot read is an
+        // error, and so is a file that is not the one promised or is over the
+        // pixels `api.y4m_max_pixels` allows (whatever the `raw` template writes).
+        let header = tokio::time::timeout(FIRST_BYTES, async {
+            let mut head = BytesMut::new();
+            loop {
+                let Some(chunk) = rx.recv().await else {
+                    let why = tail.joined().unwrap_or_else(|| "no error output".into());
+                    return Err(RawError::Ffmpeg(why));
+                };
+                head.extend_from_slice(&chunk);
+                match parse_header(&head) {
+                    Ok(header) => return Ok((header, head.freeze())),
+                    Err(Y4mError::Incomplete) => {}
+                    Err(error) => return Err(RawError::NotY4m(error)),
+                }
             }
-            Err(_) => return Err(RawError::Timeout(FIRST_BYTES)),
-        }
-        Ok(stream)
+        })
+        .await;
+        let (header, first) = match header {
+            Ok(Ok((header, first))) if header.pixels() <= asked.max_pixels => (header, first),
+            Ok(Ok((header, _))) => {
+                task.abort();
+                return Err(RawError::TooLarge { width: header.width, height: header.height, max: asked.max_pixels });
+            }
+            Ok(Err(error)) => {
+                task.abort();
+                return Err(error);
+            }
+            Err(_) => {
+                task.abort();
+                return Err(RawError::Timeout(FIRST_BYTES));
+            }
+        };
+        let frames = Frames::after(&header);
+        Ok(RawStream { first: Some(first), chunks: rx, header, frames, task })
     }
 }
 

@@ -103,6 +103,26 @@ what it measures is what ships) with `debug = 1` (line tables) and
 when you want lines from the native sampler. The CI builds it on Linux with
 the sampler and keeps the binary as an artifact of the `profiling-sampler` job.
 
+## The task census and `GET /api/stack` (F21D4, D221)
+
+`oxrtc_core::tasks::spawn_named(kind, label, future)` is `tokio::spawn` with the task in a bounded census (4,096 listed;
+past it a task is counted, not listed); `tasks::track(kind, label, future)` wraps a future that a `TaskTracker` or a
+`JoinSet` starts. `GET /api/stack` lists them (by kind, the oldest forty with their age), beside the threads, the
+runtime's numbers, every source's state and last-frame age, the FFmpeg processes and the panic counter, and ends
+`Total: N tasks, M threads`. The same numbers are `oxrtc_tasks{kind}` and `oxrtc_panics_total` on the metrics page.
+
+A label is a kind, a stream name and an index, never an address; it is redacted and cut at 80 characters anyway.
+
+**Named today:** `source` (a source's run, per stream), `listener` (the API's and the RTSP server's), `session` (an RTSP
+connection, a WebRTC session), `worker` (the output-memory refresh), and every FFmpeg process by role in the
+`ffmpeg processes` section (`oxrtc_core::children`). **Not yet** (a lane that next touches one of these spawns converts it,
+one line): the HLS session tasks (`crates/api/src/hls/open.rs`), the recording manager (`crates/record/src/manager.rs`), the
+hooks engine, the ONVIF and WS-Discovery services (`crates/wsd`, `crates/onvif-client`), the push supervisor
+(`crates/core/src/push_registry.rs`), the WebRTC server's loops (`crates/webrtc/src/server.rs`), the TURN servers, the
+RTSP outbox writers and the Home Assistant clients.
+
+`GET /api/v1/diagnostics` is the same text as one file of a zip a person sends with a bug report (see SECURITY.md).
+
 ## The heap profile
 
 Not an allocator's profile: every bound the server keeps has an owner, and the

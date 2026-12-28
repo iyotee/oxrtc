@@ -11,6 +11,8 @@
 <script src="ui/common.js" defer></script>
 <script src="ui/whip_parts.js" defer></script>
 <script src="ui/whip.js" defer></script>
+<script src="ui/publish_capture.js" defer></script>
+<script src="ui/selftest.js" defer></script>
 <script src="ui/publish.js" defer></script>
 </head>
 <body>
@@ -97,12 +99,22 @@
 <button id="start" type="submit" class="primary">Start publishing</button>
 <button id="stop" type="button" disabled>Stop</button>
 </div>
+<div class="row">
+<button id="mute-video" type="button" disabled aria-pressed="false">Mute picture</button>
+<button id="mute-audio" type="button" disabled aria-pressed="false">Mute sound</button>
+</div>
 </form>
 <section class="card publish-live" aria-label="Preview and state">
 <video id="preview" muted playsinline autoplay></video>
 <p class="row"><span id="state" class="badge state-idle" role="status">idle</span> <span id="message" class="muted" aria-live="polite"></span></p>
 <p id="hint" class="notice" hidden></p>
 <dl id="numbers" class="numbers" aria-label="Measures"></dl>
+<details id="selftest">
+<summary>Self-test of this browser</summary>
+<p class="muted">What this browser can do for publishing, as text to copy and send to whoever runs the server. It holds no device name and nothing leaves the page by itself.</p>
+<p class="row"><button id="selftest-run" type="button">Run the self-test</button> <button id="selftest-copy" type="button" disabled>Copy</button></p>
+<pre id="selftest-out" aria-live="polite"></pre>
+</details>
 </section>
 </div>
 </main>

@@ -145,6 +145,20 @@ impl oxrtc_api::MetricsSource for HubSource {
         let started = self.started.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         out.gauge_f("oxrtc_start_time_seconds", "When the server started, in seconds since the epoch.", &[], started);
         out.gauge("oxrtc_streams", "Streams the hub holds.", &[], snapshots.len() as u64);
+        out.counter(
+            "oxrtc_panics_total",
+            "Panics since the server started: the workspace denies a panic on input, so a non-zero value is a bug.",
+            &[],
+            oxrtc_core::panics::count(),
+        );
+        for (kind, count) in oxrtc_core::tasks::census(0).by_kind {
+            out.gauge(
+                "oxrtc_tasks",
+                "Long-lived tasks alive, by kind (GET /api/stack lists them).",
+                &[("kind", kind)],
+                count,
+            );
+        }
         if let Some(logs) = &self.logs {
             for (level, count) in oxrtc_api::LOG_LEVELS.iter().zip(logs.counts()) {
                 out.counter(

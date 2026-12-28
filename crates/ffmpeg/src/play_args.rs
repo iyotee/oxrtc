@@ -122,7 +122,14 @@ pub(crate) fn play_args(input: &PlayInput, limits: &PlayLimits) -> Vec<String> {
         args.extend(["-rtsp_transport", "tcp"].map(String::from));
     }
     let protocols = if input.is_file() { FILE_PROTOCOL } else { URL_PROTOCOLS };
-    args.extend(["-protocol_whitelist", protocols, "-i", input.argument()].map(String::from));
+    args.extend(["-protocol_whitelist", protocols].map(String::from));
+    if input.is_file() {
+        // The demuxers of single files, as for an `ffmpeg:` file (D203): a local
+        // playlist or list that names other files is not read, whatever the
+        // protocol list says.
+        args.extend(["-format_whitelist", crate::protocols::FILE_DEMUXERS].map(String::from));
+    }
+    args.extend(["-i", input.argument()].map(String::from));
     args.extend(["-vn", "-sn", "-dn", "-map", "0:a:0"].map(String::from));
     if let Some(volume) = limits.volume {
         args.extend(["-af".to_owned(), format!("volume={volume:.3}")]);

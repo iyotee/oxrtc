@@ -126,6 +126,35 @@ async fn a_wav_that_claims_four_gigabytes_is_cut_at_its_duration() {
 
 /// A WAV over HTTP whose server never answers: a cancel is heard while the
 /// player waits for it, not 15 s later.
+/// A playlist in `talk.media_dirs` that names a sound outside the directory
+/// plays nothing of it (F16 FFIN3 review): the player reads a local file with
+/// the single-file demuxers of `ffmpeg:` files, as that policy does, and not
+/// with every demuxer of the build. What refuses it on FFmpeg 8.0.1 is also
+/// the player's `file` list with no `crypto` (measured: with `file,crypto` and
+/// no demuxer list the same playlist reads the outside file), so this test
+/// holds the two together: it keeps failing if either is widened alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_playlist_naming_a_sound_outside_the_directory_plays_nothing_of_it() {
+    let Some(bin) = ffmpeg() else { return };
+    let outer = tempfile::tempdir().unwrap();
+    let media = outer.path().join("media");
+    std::fs::create_dir(&media).unwrap();
+    std::fs::write(outer.path().join("secret.wav"), wav(16_000, 1, 1.0, 440.0)).unwrap();
+    std::fs::write(media.join("ok.wav"), wav(16_000, 1, 1.0, 440.0)).unwrap();
+    let secret = outer.path().join("secret.wav").display().to_string().replace('\\', "/");
+    for (name, segment) in [("absolute.m3u8", secret.as_str()), ("relative.m3u8", "../secret.wav")] {
+        let list =
+            format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXTINF:1,\n{segment}\n#EXT-X-ENDLIST\n");
+        std::fs::write(media.join(name), list).unwrap();
+        let played = play(&player(&bin, false), name, Pacing::Auto, &media, limits()).await;
+        assert!(played.pcm.is_empty(), "{name} played {} bytes of a file outside the directory", played.pcm.len());
+    }
+    // The sound beside it, by FFmpeg itself, still plays.
+    let played = play(&player(&bin, false), "ok.wav", Pacing::Auto, &media, limits()).await;
+    assert!(played.error.is_none(), "{:?}", played.error);
+    assert!(tone(&played.samples()[1000..], 16_000, 440.0) > 0.8);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_is_heard_while_a_wav_is_being_asked_for() {
     let server = stand(vec![("/slow.wav", route("audio/wav", Body::Silent))]).await;

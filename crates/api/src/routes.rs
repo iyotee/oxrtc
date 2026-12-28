@@ -180,6 +180,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/slate", post(crate::slate::post).delete(crate::slate::delete))
         .route("/api/publish", get(crate::publish::list).delete(crate::publish::delete))
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
+        // The stack: tasks, threads, sources and processes (F21D4).
+        .route("/api/stack", get(crate::stack::stack))
         .route("/api/restart", post(crate::control::restart))
         .route("/api/exit", post(crate::control::exit))
         .route("/api/webrtc/ice", put(crate::ice::put_ice_servers))
@@ -208,8 +210,12 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::talk_routes::stop())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
+        // The support bundle: configuration, versions, stack, metrics, log (F21D4).
+        .route("/api/v1/diagnostics", get(crate::diagnostics::get))
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
         .route("/api/webrtc", post(webrtc))
+        // MediaMTX's WebRTC URL layout, unless `api.mediamtx_routes` is off (F11 WHIPR3).
+        .merge(crate::mediamtx_paths::router(&state))
         // Awaited up to 30 s for the engine's report (F22RL1, 4.2); the
         // quick group's 10 s would cut it short.
         .route("/api/reload", post(crate::reload_routes::reload).get(crate::reload_routes::reload_status))

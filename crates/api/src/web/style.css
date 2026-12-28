@@ -251,3 +251,14 @@ ul.tally li + li { margin-top: 0; }
 ul.tally .word { color: var(--muted); }
 .totals { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; margin-bottom: 0.75rem; }
 pre.sample, pre.excerpt { background: var(--code); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.6rem 0.8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The add page's finders and test-pattern builder (F16 FFAPI3). */
+section.finders { display: grid; gap: 0.5rem; min-width: 0; }
+section.finders h2 { font-size: 1.05rem; margin: 0; }
+.finder-out { min-height: 1.5rem; overflow-x: auto; }
+.finder-out button[aria-pressed="true"], section.finders .row button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+table.finder-table { min-width: 36rem; }
+table.finder-table caption { text-align: left; padding: 0.3rem 0; caption-side: top; }
+table.finder-table th[scope="row"] { font-weight: 600; overflow-wrap: anywhere; }
+table.finder-table td code { overflow-wrap: anywhere; }
+table.finder-table tr.probe-error td.error-text { font-size: 0.86rem; overflow-wrap: anywhere; }
+details.virtual > .stack { display: grid; gap: 0.6rem; margin-top: 0.5rem; max-width: 28rem; }

@@ -107,7 +107,14 @@ async fn the_publish_page_publishes_to_this_server_only() {
     // The page carries no field for an endpoint and its scripts name no other origin: a
     // page that published to an address of the visitor's choosing would be a relay.
     let api = Api::new();
-    for path in ["/publish.html", "/ui/publish.js", "/ui/whip.js", "/ui/whip_parts.js"] {
+    for path in [
+        "/publish.html",
+        "/ui/publish.js",
+        "/ui/publish_capture.js",
+        "/ui/selftest.js",
+        "/ui/whip.js",
+        "/ui/whip_parts.js",
+    ] {
         let reply = api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         let text = reply.text();
@@ -118,6 +125,30 @@ async fn the_publish_page_publishes_to_this_server_only() {
     let script = api.send_with(Method::GET, "/ui/publish.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await;
     let script = script.text();
     assert!(script.contains("const ENDPOINT = 'api/webrtc?dst='"), "the one endpoint, relative to the page");
+}
+
+#[tokio::test]
+async fn the_publish_page_carries_its_live_controls_and_loads_every_script_it_needs() {
+    // F11 WHIPW3: Mute picture and Mute sound, the self-test to copy, and the scripts that hold
+    // the capture and the report; each script the page loads is one the server serves.
+    let api = Api::new();
+    let page = api.send_with(Method::GET, "/publish.html", Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    for id in ["mute-video", "mute-audio", "selftest-run", "selftest-copy", "selftest-out"] {
+        assert!(page.contains(&format!("id=\"{id}\"")), "publish.html has no {id}");
+    }
+    for script in
+        page.split("src=\"").skip(1).filter_map(|rest| rest.split('"').next()).filter(|src| src.ends_with(".js"))
+    {
+        let reply = api.send_with(Method::GET, &format!("/{script}"), Vec::new(), Some(&basic(USER, PASS)), &[]).await;
+        assert_eq!(reply.status, StatusCode::OK, "{script} is loaded by the page and not served");
+    }
+    let capture =
+        api.send_with(Method::GET, "/ui/publish_capture.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    let display = capture.find("getDisplayMedia(").expect("the screen is asked for");
+    let devices = capture.find("getUserMedia(").expect("the devices are asked for");
+    assert!(display < devices, "the screen is asked for before the devices: its picker needs the click");
+    let report = api.send_with(Method::GET, "/ui/selftest.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    assert!(!report.contains(".label") && !report.contains(".deviceId"), "the self-test names no device");
 }
 
 #[tokio::test]

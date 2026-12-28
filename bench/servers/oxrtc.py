@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 from pathlib import Path
+from typing import ClassVar
 
 import always_keys
 from servers import oxrtc_probe
@@ -98,6 +99,12 @@ class Oxrtc(Go2rtc):
     def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
         return None  # both protocols and every mode: what the binary lacks is asked of it (`lacks`: hass-source)
 
+    unsupported: ClassVar[dict[str, str]] = {}
+
+    @classmethod
+    def shim_unsupported(cls, protocol: str) -> str | None:
+        return None  # both protocols: what the binary lacks is asked of it (`lacks`: rtsptoweb-shim, rtsptowebrtc-shim)
+
     @classmethod
     def hass_source(cls, url: str, mode: str) -> str:
         return f"{url}#mode={mode}"
@@ -131,6 +138,9 @@ class Oxrtc(Go2rtc):
         if self.options.get("max_consumers"):
             # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
             config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
+        for key in ("rtsp_to_web_max", "rtsp_to_web_idle_s"):
+            if self.options.get(key):
+                config["api"][key] = int(self.options[key])  # HA02K: the shim's registry cap and idle removal
         if self.options.get("rtsp_publish"):
             config["rtsp"]["publish"] = self.options["rtsp_publish"]  # the record probe publishes over RTSP
         if self.options.get("rtsp_connections"):
