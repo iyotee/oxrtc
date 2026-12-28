@@ -28,10 +28,15 @@
 use std::net::IpAddr;
 
 use oxrtc_core::{SourceError, SourceSpec};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use url::Url;
 
 use crate::source::Resolved;
 use crate::spec::{HostPolicy, OnvifTarget};
+
+/// What is escaped in the user and the password put in an address: everything
+/// but the unreserved characters of RFC 3986, so that `%` is escaped too.
+const USERINFO: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// The longest stream address accepted from a camera, in bytes.
 pub const MAX_URI_LEN: usize = 2048;
@@ -109,8 +114,11 @@ pub fn finish(target: &OnvifTarget, answer: &Resolved) -> Result<Finished, Sourc
     let _ = url.set_password(None);
     url.set_fragment(None);
     if let Some(credentials) = target.credentials() {
-        let _ = url.set_username(credentials.user());
-        let _ = url.set_password(Some(credentials.password()));
+        // Escaped here, not left to the URL crate: it leaves a bare `%` as it is, so
+        // a password `pa%41ss` would reach the stream's driver, which decodes the
+        // user information, as `paAss`.
+        let _ = url.set_username(&utf8_percent_encode(credentials.user(), USERINFO).to_string());
+        let _ = url.set_password(Some(&utf8_percent_encode(credentials.password(), USERINFO).to_string()));
     }
     let tls = matches!(url.scheme(), "rtsps" | "https");
     let rtsp = matches!(url.scheme(), "rtsp" | "rtsps");
