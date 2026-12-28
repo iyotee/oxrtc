@@ -301,9 +301,8 @@ impl DeviceService {
             "GetUsers" => {
                 GetUsers::parse_request(body).map_err(invalid)?;
                 let users = self
-                    .settings
                     .auth
-                    .credential
+                    .credential()
                     .iter()
                     .map(|c| User { username: c.username.clone(), level: "Administrator".to_string() })
                     .collect();

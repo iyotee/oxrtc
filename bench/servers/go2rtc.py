@@ -121,6 +121,17 @@ class Go2rtc(Server):
                     "no Home Assistant since 2024.11 has (D126: measured against 2026.11.3, it fails)")
         return None
 
+    #: HA02K checks oxrtc's shim registry (its cap, its idle removal): go2rtc has none, its add replaces a stream.
+    unsupported = {"shim_leak": "unsupported by the reference: go2rtc 1.9.15's RTSPtoWeb add has no registry or cap "
+                                "(it replaces the stream of that name), so there is no cap or leak to check"}
+
+    @classmethod
+    def shim_unsupported(cls, protocol: str) -> str | None:
+        if protocol == "rtsptowebrtc":
+            return ("unsupported by the reference: go2rtc 1.9.15 does not serve the older RTSPtoWebRTC server's POST /stream "
+                    "(it answers 307 to /stream/ and then 400, measured 2026-12-22: D125)")
+        return None
+
     @staticmethod
     def source_line(url: str) -> str:
         """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one is written as is."""

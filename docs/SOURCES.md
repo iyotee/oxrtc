@@ -198,14 +198,15 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 | `webrtc:http://host:1984/api/webrtc?src=hall`, `webrtc:https://...` | WHEP over HTTP, go2rtc's spelling |
 | `whep://host:8889/hall/whep`, `wheps://host/hall/whep` | WHEP over HTTP and over TLS, MediaMTX's spelling |
 | `webrtc:ws://host:1984/api/ws?src=hall`, `webrtc:wss://...` | go2rtc's own WebSocket signalling |
-| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis`, `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
+| `webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=<id>` | Amazon Kinesis Video Streams' WebRTC as a viewer, the signed URL given as go2rtc takes it |
+| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis` (built), `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
 
 **What is built, and what is not.** The address, every fragment below, the
 credentials' redaction, the driver (one run is one session, closed at the peer
 when the source stops, listed with go2rtc's `protocol` word `http+udp` or
 `ws+udp`), the dialect registry, WHEP over HTTP (`whep://`, `wheps://`,
-`webrtc:http(s)://`, D174) and go2rtc's WebSocket (`webrtc:ws(s)://`, D197) are
-in this build. The media engine is built
+`webrtc:http(s)://`, D174), go2rtc's WebSocket (`webrtc:ws(s)://`, D197) and
+Amazon Kinesis as a viewer (`#format=kinesis`, D222) are in this build. The media engine is built
 (`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the vendors'
 dialects are the next steps of the F29 programme ([ROADMAP.md](ROADMAP.md)).
 A `#format=` whose
@@ -369,7 +370,8 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 | `webrtc:http://host:1984/api/webrtc?src=hall`, `webrtc:https://...` | WHEP over HTTP, go2rtc's spelling |
 | `whep://host:8889/hall/whep`, `wheps://host/hall/whep` | WHEP over HTTP and over TLS, MediaMTX's spelling |
 | `webrtc:ws://host:1984/api/ws?src=hall`, `webrtc:wss://...` | go2rtc's own WebSocket signalling |
-| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis`, `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
+| `webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=<id>` | Amazon Kinesis Video Streams' WebRTC as a viewer, the signed URL given as go2rtc takes it |
+| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis` (built), `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
 
 **What is built, and what is not.** The address, every fragment below, the
 credentials' redaction, the driver (one run is one session, closed at the peer
@@ -382,6 +384,29 @@ spellings is accepted, checked, and listed. The media engine is built
 never played as something else. A `#format=` whose
 dialect is not built is refused when the source is read, naming the step that
 brings it: go2rtc plays an unknown `#format` as the plain dialect.
+
+**Amazon Kinesis Video Streams, in the order it goes** (D222): the signed
+socket is opened exactly as go2rtc's is (the same 10 s, no redirect, no `Origin`;
+the URL is the credential, so no header is added unless `#token` or `#header=`
+says so); video and audio are offered receive-only, `{"action": "SDP_OFFER",
+"recipientClientId": <client id>, "messagePayload": <base64 of {"type":
+"offer", "sdp": ...}>}` goes first and the viewer's candidates follow as
+`ICE_CANDIDATE` (the payload is the candidate as a browser's
+`RTCIceCandidateInit`, named by the offer's first section), never before the
+offer; the master's `SDP_ANSWER` and `ICE_CANDIDATE` are read in whichever order
+they arrive (a candidate before the answer is held and given to the engine
+after it), 64 candidates each way, the answer awaited 10 s. A message the service
+cut short, a payload that is not base64 or not the JSON its type names, a
+`GO_AWAY`, a `RECONNECT_ICE_SERVER` and any message type nobody knows are
+skipped; a `STATUS_RESPONSE` whose code is not 200 is kept and quoted when no
+answer comes. The client id is `#client_id=`, else the signed URL's
+`X-Amz-ClientId`; a source with neither is refused when it is read, naming
+`#client_id`. The servers are `#ice_servers=` (the TURN list the service hands
+out, `turns:` over TLS included; at most 8, none by default, never put in a
+message). The socket stays until ICE is up and 5 s more, so a candidate the
+master finds last is not lost (go2rtc closes at the connection). A signed URL
+expires: the upgrade refused with `401` or `403` is `authentication refused`
+and the log says a signed URL expires. Nothing signs a URL yet (WS4).
 
 | Fragment | Default | What it does |
 |---|---|---|
@@ -479,6 +504,24 @@ streams:
   shed: "ffmpeg:rtsp://user:pass@192.168.1.104/stream1#video=copy#audio=aac#input=low_delay#timeout=10"
   attic: "ffmpeg:http://192.168.1.53/mjpg/video.mjpg#video=h264"
 ```
+
+### HLS through FFmpeg (HSPR2, D223)
+
+`ffmpeg:https://host/live/index.m3u8#video=copy#audio=aac` reads an HLS playlist with FFmpeg, as go2rtc's own
+README advises for what its reader cannot (fMP4 segments, AES-128, a master playlist, an AAC that FFmpeg must
+re-wrap): it is the fallback for what the native HLS reader refuses. A URL whose path ends in `.m3u8` is given
+the `hls` input template ([CONFIGURATION.md](CONFIGURATION.md)); any other URL that is a playlist (a token path, a
+`/playlist` route) says `#input=hls`. Proven on the real path with FFmpeg 8.0.1 packaging a live window: MPEG-TS and
+fMP4 segments, a master playlist, AES-128 (FFmpeg fetches the key and decrypts), a playlist that has ended
+(`#EXT-X-ENDLIST`, read with `-re` as a template of the file), the picture copied or transcoded to H.264, a WebRTC viewer
+decoding it from a keyframe (`apps/oxrtc/tests/hls_source_ffmpeg.rs`).
+
+What FFmpeg does not do, and the native reader does: it exits when the origin's playlist answers an error for ten
+seconds (oxrtc starts it again, and the viewer waits for the next first picture), it cannot be asked to start at the
+newest segment without waiting a segment for it (`-live_start_index -1` made the first picture 2.4 s later,
+measured), and it reads a playlist's segments from any http host the playlist names. Every http input runs under
+`-protocol_whitelist http,https,tcp,tls,crypto`, so a playlist cannot send FFmpeg to a file or a socket
+([THREAT_MODEL.md](THREAT_MODEL.md)).
 
 ## `rtp://` and `udp+rtp://` - an encoder pushes RTP
 

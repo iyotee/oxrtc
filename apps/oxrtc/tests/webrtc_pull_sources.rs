@@ -46,10 +46,9 @@ async fn the_spellings_of_go2rtcs_readme_and_mediamtxs_are_read_as_written() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_vendor_formats_of_the_readme_name_the_step_that_brings_them() {
+async fn the_vendor_formats_of_the_readme_not_built_yet_name_the_step_that_brings_them() {
     let app = start("  keep: webrtc:http://192.168.1.123:1984/api/webrtc?src=camera1\n").await;
     for (source, step) in [
-        ("webrtc:wss://x.amazonaws.com/?a=b#format=kinesis#client_id=c#ice_servers=[{\"urls\":\"stun:s\"}]", "WS3"),
         ("webrtc:ws://192.168.1.123/webrtc_ws#format=openipc#ice_servers=[{\"urls\":\"stun:s\"}]", "WS5"),
         ("webrtc:wss://x.amazonaws.com/?a=b#format=switchbot#resolution=hd#play_type=0#client_id=c", "WS5"),
         ("webrtc:http://192.168.1.123:5000/signaling/camera1?kvs#format=wyze", "WS6"),
@@ -62,6 +61,9 @@ async fn the_vendor_formats_of_the_readme_name_the_step_that_brings_them() {
         }
     }
     assert!(app.hub().get("vendor").is_none(), "a refused source made no stream");
+    // Kinesis is built (F29 WS3): the README's own example is read, and made into a stream that dials when it is watched.
+    let kinesis = "webrtc:wss://x.amazonaws.com/?a=b#format=kinesis#client_id=c#ice_servers=[{\"urls\":\"stun:s\"}]";
+    assert!(app.hub().upsert("kinesis", &[kinesis]).is_ok());
     assert!(app.shutdown().await);
 }
 

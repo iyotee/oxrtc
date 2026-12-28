@@ -255,3 +255,17 @@ fn a_bad_value_stops_the_load_with_the_variable_named() {
     let said = load_layers_tree_with(&[Layer::Inline("{}".into())], &vars).map(|_| String::new()).unwrap_or_else(plain);
     assert_eq!(said, "OXRTC_HLS_SEGMENT_MS: expected a whole number of milliseconds from 200 to 10000");
 }
+
+#[test]
+fn a_credential_the_environment_sets_is_hidden_from_every_log() {
+    // `metrics.token` is a credential the typed configuration's own list of secrets does not
+    // carry: the variable itself must register it (D186, point 5).
+    let token = "env-metrics-token-ky3-review-9f2c";
+    let vars =
+        env(&[("OXRTC_METRICS_TOKEN", token), ("OXRTC_PATHS_CAM_SRTREADPASSPHRASE", "env-srt-passphrase-ky3-review")]);
+    load_layers_tree_with(&[Layer::Inline("{}".into())], &vars).unwrap_or_else(|e| panic!("{e}"));
+    let line = format!("config: bad value {token} and env-srt-passphrase-ky3-review");
+    let shown = oxrtc_core::secret_values::scrub_values(&line);
+    assert!(!shown.contains(token), "{shown}");
+    assert!(!shown.contains("env-srt-passphrase-ky3-review"), "{shown}");
+}

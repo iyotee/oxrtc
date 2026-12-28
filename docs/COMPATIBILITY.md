@@ -944,6 +944,26 @@ WebSocket source.
 | the listing of the consumer | `ws+udp` | the source lists `ws+udp` |
 | the socket after the connection | closed by the client | closed by the client; also on stop, on `error`, on a missing answer |
 
+### Amazon Kinesis Video Streams as a viewer: `webrtc:wss://...#format=kinesis#client_id=` (F29 WS3, D222)
+
+**Not tested on AWS**: no AWS account was used. Proven against a stand-in channel written from the service's developer guide and from what
+go2rtc's own client sends and reads (`crates/webrtc/tests/common/kinesis_master.rs`: a WebSocket server whose master is MediaMTX 1.21.3 fed
+by an FFmpeg camera), against which go2rtc 1.9.15's own Kinesis client plays too (the oracle), and with scripted frames that break the
+exchange the ways the service is known to. The owner may run it once on his own channel. MediaMTX 1.21.3 has no Kinesis or WebSocket source.
+
+| What | go2rtc 1.9.15 (`internal/webrtc/kinesis.go`, run 2026-12-27) | oxrtc |
+|---|---|---|
+| the address | `webrtc:wss://...amazonaws.com/?X-Amz-...#format=kinesis#client_id=...#ice_servers=[...]` | the same; `#client_id` may be left out when the signed URL carries `X-Amz-ClientId`; with neither the source is refused naming `#client_id` (go2rtc sends an empty `recipientClientId`) |
+| the offer | `SDP_OFFER`, `recipientClientId`, `messagePayload` the base64 of `{type: offer, sdp}`; video and audio receive-only | the same bytes; the media lines as `#media=` and `#codecs=` allow |
+| candidates | `ICE_CANDIDATE`, the payload pion's `ToJSON` (`candidate`, `sdpMid`, `sdpMLineIndex`, `usernameFragment`), held until the offer is sent | the same fields, `sdpMid` and `usernameFragment` taken from the offer's first section; none before the offer; 64 at most |
+| the answer and the master's candidates | read as they come; a candidate before the answer is added to a connection with no remote description and fails the session | read as they come; a candidate before the answer is held and handed over after it |
+| a message cut short | `ReadJSON` returns `ErrUnexpectedEOF` and the loop goes on; any other undecodable payload ends the session | any frame or payload that is not what its type names is skipped (also a payload that is not base64), the wait for the answer decides |
+| a message type nobody knows | ignored | ignored (`GO_AWAY`, `RECONNECT_ICE_SERVER`); a `STATUS_RESPONSE` that is not 200 is kept and quoted if no answer comes |
+| the ICE servers | `#ice_servers` (JSON), errors only warned | the same JSON, strict: at most 8, 4 URLs each, `turns:` over TLS accepted, a malformed list refuses the source; none by default |
+| the socket | closed when the connection is up | stays 5 s more |
+| an expired URL | the upgrade fails, the error is the dialer's, with the URL | `authentication refused`, never the URL; the log says a signed URL expires |
+| the signed URL in logs and listings | printed (`prod.URL = rawURL`) | `X-Amz-Signature`, `X-Amz-Credential` and `X-Amz-Security-Token` are redacted everywhere |
+
 ### A page's microphone (M6 F12B1, D68)
 
 A page that sends its microphone (go2rtc's `video+audio+microphone` option, the
@@ -1326,7 +1346,11 @@ integration (`rtsp-to-webrtc` 0.6.1) first. Home Assistant 2026.11.3 no longer s
 among the 1564 components of the package, nor in `generated/config_flows.py`), so this serves older releases and
 other programs. go2rtc 1.9.15 answers a slice of it, measured against its binary in D125 (`/streams` always empty,
 `add` replacing any stream of the name, every other path read as an offer and answered `500`); MediaMTX 1.21.3 has
-none of it.
+none of it. go2rtc registers these routes (its `hass` module) several seconds **after** its API starts to answer: `GET
+/api` is `200` while `GET /static` and `GET /streams` are still `404`, so a client that probes the server at its start
+(the library's `get_adaptive_client`) finds "no server" when it comes first (measured 2026-12-28, bench HA02L: the
+runs wait for `GET /streams` before they ask). oxrtc answers them from the first request. The bench rows HA02 to
+HA02K (docs/BENCHMARKS.md) measure the exchange through the shim, the library's 50 offers and the registry under load.
 
 | Route | oxrtc |
 |---|---|
@@ -2199,6 +2223,21 @@ yes or no found in the release's own `components/` list and `components/camera/*
 | 2024.11.0 (2024-11-06) to 2025.5.3 (2025-05-23) | yes | no | yes | yes | **fails**: `unknown command` |
 | 2025.6.0 (2025-06-11) to 2026.12.2 (2026-12-10, the newest read) | no | no | yes | no | fails (and no Home Assistant client of the shim is left) |
 
+A release that still has the integration, run for real (HASSHM3, 2026-12-28: Home Assistant 2024.10.4, its own frontend in
+headless Edge on a live camera card, the camera's `frontend_stream_type` `web_rtc`). Home Assistant 2026.11 does not use these
+routes; they serve older releases and RTSPtoWeb clients.
+
+| Server behind the integration | What Home Assistant calls | The card |
+|---|---|---|
+| oxrtc | `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc` (the library's `WebClient`); the answer in 0.2 to 0.5 s | 1280x720, 21 to 26 fps decoded, no packet lost, first picture 2.2 and 2.6 s after the dashboard opened; the stream is removed after `api.rtsp_to_web_idle_s` with no viewer |
+| go2rtc 1.9.15 | the same routes (it answers `add` and the offer) | 1280x720, no loss, first picture 3.0, 2.1 and 3.1 s |
+| none | nothing: the integration is not set up | `frontend_stream_type` is `hls`, no WebRTC card, no `RTCPeerConnection` |
+
+The first-picture times are from a PC at 100 % CPU and are not a ranking. go2rtc 1.9.15's `hass://` source against the same
+Home Assistant: with go2rtc as the provider Home Assistant answers `RTSPtoWeb server communication failure: Server
+disconnected` and the source fails in 5 s with `hass: wrong response`; with oxrtc as the provider the session is negotiated
+and go2rtc's RTSP reader gets no track in 25 s (open, see ROADMAP HASSHM3).
+
 What Home Assistant 2026.11.3 answers, as recorded by `python scripts/hass/record_fixtures.py` (the files are
 `crates/hass/tests/fixtures/real_*.json`, with the tokens and this PC's addresses replaced):
 
@@ -2260,6 +2299,44 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 <!-- hls-src-matrix -->
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
+
+### HLS through FFmpeg: go2rtc's `http` template against oxrtc's `hls` (N-HLS-SRC HSPR2, D223)
+
+go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
+-i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
+MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
+bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
+builds were using, so the figures are said to the tenth of a second only):
+
+| Row | What | go2rtc's template | oxrtc's `hls` |
+|---|---|---|---|
+| a segment URL with no extension (`/seg0`, a token path) | go2rtc 1.9.15 `ffmpeg:http://.../noext.m3u8#video=copy`, FFmpeg 8.0.1 | refused: `URL .../seg0 is not in allowed_segment_extensions` (go2rtc's log, no stream) | read |
+| first picture, cold, TS | seconds to the first video packet | 0.51 | 0.48 |
+| age of a picture once flowing | seconds behind the packager (the constant of the packager's start delay is in every figure) | 2.87 | 2.93 |
+| a segment that answers `500` once | pictures received in 30 s (25 fps, 2 s segments), largest jump between two pictures' timestamps | 798, 0.04 s (no hole: FFmpeg asks again by itself) | 798, 0.04 s |
+| a segment the origin holds for 60 s | the last picture of a 32 s run, the longest silence | none after 12.6 s (the reader is blocked for the rest of the run, 3 runs of 3) | 30.1 s, 7.2 s (flowing again, 3 runs of 3) |
+| the playlist answers `503` for 10 s | the reader | exits, as every template does (`-reconnect` did not help: it is for connections, not for answers) | exits: oxrtc starts it again |
+| `-live_start_index -1` or `-2` instead of FFmpeg's default of `-3` | first picture, age once flowing | | 2.37 s and 0.78 s to the first picture against 0.48 s; no difference once flowing (2.9 to 3.2): the default is kept |
+
+What was measured and found to change nothing, so left out of the template: `-http_persistent 1` (FFmpeg's default
+already: 4 connections for 31 requests with or without it), `-http_multiple 1`, `-reconnect*` (a playlist that answers an
+error is not a dropped connection), `-seg_max_retry 3` (a segment that answers `500` once or drops its connection leaves
+no hole in the timestamps with FFmpeg's default of 0, three runs of 3 each), `-live_start_index -3` (the default). The `hls` template applies to a URL whose path
+ends in `.m3u8` (and `#input=hls`), unless the file has its own `http` template, which wins for every http input
+(go2rtc's rule); the playlist read in full on the real path is `apps/oxrtc/tests/hls_source_ffmpeg.rs`.
+
+**Hardening, measured.** FFmpeg 8.0.1's HLS demuxer refuses by itself, for a playlist read over HTTP, a segment, a key or a
+map that names `tcp:`, `udp:`, `rtp:`, `file:`, `concat:`, `subfile` or `data:` (it opens only `http`, `https`, `crypto`
+and, for a local playlist, `file`; "Invalid data found when processing input", no connection made, with and without
+`-extension_picky 0` and with `-protocol_whitelist` of go2rtc's kind): measured with a listening socket as the
+witness. go2rtc 1.9.15 passes the URL to that same FFmpeg unchecked, so it is as safe as the FFmpeg it runs. oxrtc's own
+`-protocol_whitelist http,https,tcp,tls,crypto` (F16 FFIN3, D203) is the layer that holds for an `ffmpeg.bin` that is
+older or built differently; the test names nine hostile playlists (a socket, a datagram, a file, `concat:`, `subfile`,
+`crypto:`, `data:` with real pictures) and asserts no picture and no connection, beside a lawful playlist of the same shape
+that plays. `-allowed_extensions` is left at FFmpeg's own default: only the extension filter `-extension_picky` is
+off, and only for a playlist.
 
 ## The metrics page against MediaMTX's (F21O3, D166)
 

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-/// go2rtc's defaults, verbatim, minus `bin` (a separate setting here), the
+/// go2rtc's defaults, verbatim (and `hls`, which is oxrtc's), minus `bin` (a separate setting here), the
 /// hardware encoders (`#hardware=` is not supported), and `-fflags nobuffer`
 /// in `rtsp` (D11).
 const DEFAULTS: &[(&str, &str)] = &[
@@ -16,6 +16,13 @@ const DEFAULTS: &[(&str, &str)] = &[
     // inputs
     ("file", "-re -i {input}"),
     ("http", "-fflags nobuffer -flags low_delay -i {input}"),
+    // Not go2rtc's: an HLS playlist (HSPR2, D223). FFmpeg 8.0.1, measured against an HLS origin that
+    // misbehaves on purpose (`bench/hls_src/ffmpeg_path.py`): a segment URL with no extension is refused
+    // unless `-extension_picky 0` (token URLs, `/segment/123`), and a segment the origin holds blocks
+    // the reader for as long as the origin holds it unless `-rw_timeout` ends it (60 s held: no picture
+    // for the rest of a 32 s run, against 7 s of silence). Local files and other protocols stay out of
+    // reach: `protocols::HTTP` is the whitelist of every http input, this one included.
+    ("hls", "-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}"),
     // Without go2rtc's -fflags nobuffer (D11): FFmpeg then discards the
     // packets it read while probing its input, so the keyframe a new
     // subscriber is sent first (the GOP cache) was lost and the transcode
@@ -108,6 +115,12 @@ impl Templates {
     /// A template by name; an empty one counts as absent (go2rtc's rule).
     pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.map.get(name).map(String::as_str).filter(|text| !text.is_empty())
+    }
+
+    /// Whether the configuration replaced the built-in template `name` (an operator who wrote their own
+    /// `http` template gets it for every http input, playlists too: go2rtc's rule).
+    pub(crate) fn is_changed(&self, name: &str) -> bool {
+        !self.is_default(name)
     }
 
     /// Whether the template `name` is go2rtc's built-in one, unchanged by

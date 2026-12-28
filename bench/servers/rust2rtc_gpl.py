@@ -28,6 +28,10 @@ class Rust2rtcGpl(Go2rtc):
     def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
         return f"the {cls.name} adapter has no Home Assistant source (never run)"
 
+    @classmethod
+    def shim_unsupported(cls, protocol: str) -> str | None:
+        return f"the {cls.name} adapter has no RTSPtoWeb shim (never run)"
+
     def version(self) -> str | None:
         from common import binary_version
 

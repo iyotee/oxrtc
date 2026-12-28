@@ -144,3 +144,39 @@ a=candidate:1 1 UDP 1 93.184.216.34 5000 typ host\r\na=end-of-candidates\r\n"
     let mut bare = Admission::new(None, false);
     assert_eq!(bare.filter_sdp("a=mid:0\n"), "a=mid:0\n", "an SDP with no candidates is unchanged");
 }
+
+#[test]
+fn a_candidate_behind_a_lone_cr_is_filtered_though_str0m_refuses_such_an_sdp() {
+    // str0m 0.25 refuses an SDP whose lines end in a lone \r; the rule reads
+    // the lone \r as a line end all the same, so a reader that accepted it
+    // would not find a candidate that `\n`-cutting hides.
+    let sdp = "v=0\ra=mid:0\ra=candidate:1 1 UDP 1 93.184.216.34 5000 typ host\r\
+a=candidate:2 1 UDP 1 127.0.0.1 6379 typ host\ra=candidate:3 1 UDP 1 10.0.0.9 80 typ host\n";
+    let mut admission = Admission::new(Some(ip("93.184.216.34")), false);
+    assert_eq!(admission.filter_sdp(sdp), "v=0\ra=mid:0\ra=candidate:1 1 UDP 1 93.184.216.34 5000 typ host\r");
+    assert_eq!((admission.taken(), admission.refused()), (1, 2));
+}
+
+#[test]
+fn lines_are_cut_at_each_of_the_three_ends_and_lose_nothing() {
+    for sdp in ["", "a\r\nb\nc\rd", "\r\r\n\n\r", "a=x\r\n\r\n", "no end", "é\rü\r\n"] {
+        let lines: Vec<&str> = lines_of(sdp).collect();
+        assert_eq!(lines.concat(), sdp);
+        assert!(lines.iter().all(|l| !l.is_empty()));
+        assert!(lines.iter().all(|l| {
+            l.find(['\r', '\n']).is_none_or(|at| at + 1 == l.len() || l.ends_with("\r\n") && at + 2 == l.len())
+        }));
+    }
+    assert_eq!(lines_of("a\r\nb\rc\n").collect::<Vec<_>>(), ["a\r\n", "b\r", "c\n"]);
+}
+
+#[test]
+fn a_name_that_resolves_to_several_addresses_stands_for_its_strictest() {
+    let loopback = ip("127.0.0.1");
+    let public = ip("93.184.216.34");
+    assert_eq!(strictest([loopback, public]), Some(public));
+    assert_eq!(strictest([public, loopback]), Some(public));
+    assert_eq!(strictest([ip("10.0.0.2"), ip("fe80::1")]), Some(ip("10.0.0.2")));
+    assert_eq!(strictest([loopback]), Some(loopback));
+    assert_eq!(strictest([]), None);
+}
