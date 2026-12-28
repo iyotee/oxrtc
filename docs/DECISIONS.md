@@ -12000,7 +12000,7 @@ the operator's own file says otherwise.
    nothing carries "where the source came from".
 2. `crates/ffmpeg/src/paths.rs`: text refused when empty, over 4096 bytes, holding a control character, or starting with `-`; on Windows also
    `\\?\` and `\\.\` prefixes, UNC shares, NTFS alternate streams (`clip.mp4:x`), reserved names (`CON`, `NUL`, `COM1`...), a name that ends in a
-   dot or a space, 8.3 short names and wildcard characters. Then the path is resolved (links followed, `..` removed) and must be a regular file
+   dot or a space and wildcard characters (an 8.3 short name is not refused as text: see the amendment below). Then the path is resolved (links followed, `..` removed) and must be a regular file
    under one root, compared without regard to case on Windows. FFmpeg is handed `file:<canonical path>`, so no name can parse as an option or a
    protocol (`-i.mp4`, `100%.mp4`, `%03d.mp4`, `a,b.mp4` play as themselves: tested on the real FFmpeg). The path is resolved again just before
    each start, so a file swapped for a link after the source was built is refused. The talk player's `talk.media_dirs` resolves through the
@@ -12021,6 +12021,14 @@ folder is the one loss against go2rtc: it needs a reader that checks each segmen
 **Not in this decision.** The `Input::File` variant that calls the check (FFIN4), the listing and the options of devices (FFIN6, FFIN7), the
 scheme table and listen forms (FFIN8). The check, the lists and the confinement are built and proven here so that they plug in.
 
+
+
+**Amended 2026-12-28 (FFIN3 review).** The refusal of 8.3 short names as text is withdrawn. It protected nothing - what is compared with the
+roots is the path after resolution, and the volume spells a short name out in full there (`C:\PROGRA~1` resolves to `C:\Program Files`, measured
+through `std::fs::canonicalize` on this PC; a short name of a file outside the roots is `Outside` like any other spelling) - and it refused a
+GitHub runner's own temporary directory (`C:\Users\RUNNER~1\...`), which failed `names_that_look_like_options_or_patterns_play_as_the_file_they_are`
+on the Windows job of CI run 51976285266. A relative name is also tried under every root in turn, and a link in the first root that leaves all
+of them no longer hides the file of the second.
 
 ## D187 - The API's settings are one swappable value, read once per request (F22RL3, 2026-12-26)
 

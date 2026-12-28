@@ -13,8 +13,11 @@
 //!   character, or starts with `-` (an option, whatever the path under it);
 //! - on Windows, the forms that name more than a file: `\\?\` and `\\.\`
 //!   prefixes, UNC shares, NTFS alternate streams (`clip.mp4:x`), reserved
-//!   device names (`CON`, `NUL`, `COM1`...), names ending in a dot or a space,
-//!   8.3 short names (`MEDIA~1`) and wildcard characters;
+//!   device names (`CON`, `NUL`, `COM1`...), names ending in a dot or a space
+//!   and wildcard characters. An 8.3 short name (`MEDIA~1`) is not one of
+//!   them: the volume expands it when the path is resolved, and what is
+//!   compared with the roots is the long path it names (a CI runner's own
+//!   temporary directory is `C:\Users\RUNNER~1\...`);
 //! - a path that does not resolve (symbolic links followed, `..` removed) to a
 //!   regular file under one root, compared without regard to case on Windows.
 //!
@@ -168,14 +171,6 @@ fn reserved(stem: &str) -> bool {
     numbered.is_some_and(|n| matches!(n.chars().collect::<Vec<_>>().as_slice(), [d] if d.is_ascii_digit() || matches!(d, '\u{b9}' | '\u{b2}' | '\u{b3}')))
 }
 
-/// An 8.3 short name: a `~` and digits before the extension.
-fn short_name(component: &str) -> bool {
-    let stem = component.split('.').next().unwrap_or_default();
-    stem.rsplit_once('~').is_some_and(|(before, digits)| {
-        !before.is_empty() && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-    })
-}
-
 fn windows_form(text: &str) -> Result<(), PathError> {
     let slashed = text.replace('\\', "/");
     if ["//?/", "//./"].iter().any(|prefix| slashed.starts_with(prefix)) {
@@ -202,9 +197,6 @@ fn windows_form(text: &str) -> Result<(), PathError> {
         if reserved(component.split('.').next().unwrap_or_default()) {
             return Err(PathError::Form("a reserved device name (CON, NUL, COM1...)"));
         }
-        if short_name(component) {
-            return Err(PathError::Form("an 8.3 short name (MEDIA~1)"));
-        }
     }
     Ok(())
 }
@@ -222,11 +214,16 @@ pub(crate) fn resolve_under_as(text: &str, roots: &[PathBuf], fold: bool) -> Res
     let roots: Vec<PathBuf> = roots.iter().filter_map(|root| std::fs::canonicalize(root).ok().map(plain)).collect();
     let candidates: Vec<PathBuf> =
         if given.is_absolute() { vec![given.to_owned()] } else { roots.iter().map(|root| root.join(given)).collect() };
-    let real = candidates
-        .iter()
-        .find_map(|candidate| std::fs::canonicalize(candidate).ok().map(plain))
-        .ok_or(if roots.is_empty() { PathError::Outside } else { PathError::NotFound })?;
-    if roots.iter().any(|root| contains(root, &real, fold)) { Ok(real) } else { Err(PathError::Outside) }
+    // The first candidate that exists under a root: a name that a link in the
+    // first root sends elsewhere is not the answer while a later root has it.
+    let mut outside = false;
+    for real in candidates.iter().filter_map(|candidate| std::fs::canonicalize(candidate).ok().map(plain)) {
+        if roots.iter().any(|root| contains(root, &real, fold)) {
+            return Ok(real);
+        }
+        outside = true;
+    }
+    Err(if outside || roots.is_empty() { PathError::Outside } else { PathError::NotFound })
 }
 
 /// Whether `path` is `root` or lies beneath it; with `fold`, letters compare

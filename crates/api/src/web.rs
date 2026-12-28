@@ -72,6 +72,8 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/player.js", "player.js", JS),
     asset!("/ui/hls.js", "hls.js", JS),
     asset!("/ui/links.js", "links.js", JS),
+    asset!("/ui/add_finders.js", "add_finders.js", JS),
+    asset!("/ui/add_virtual.js", "add_virtual.js", JS),
     asset!("/ui/add.js", "add.js", JS),
     asset!("/ui/config.js", "config.js", JS),
     asset!("/ui/log.js", "log.js", JS),

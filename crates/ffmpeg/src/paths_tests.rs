@@ -120,6 +120,24 @@ fn a_link_that_leaves_the_root_is_refused_and_one_that_stays_is_followed() {
     assert_eq!(check("in.mp4", &root).unwrap().path(), root.join("a.mp4"));
 }
 
+/// A relative name is the first root's only while that root really holds it: a
+/// link in the first root that leaves every root does not hide the file of the second.
+#[test]
+fn a_link_out_in_the_first_root_does_not_hide_the_name_of_the_second() {
+    let (_first_guard, first) = media();
+    let (_second_guard, second) = media();
+    let (_other_guard, other) = media();
+    if !link(&other.join("a.mp4"), &first.join("x.mp4")) {
+        eprintln!("NOTE: this account may not make a symbolic link; the link test is not run");
+        return;
+    }
+    fs::write(second.join("x.mp4"), b"x").unwrap();
+    let roots = [first.clone(), second.clone()];
+    assert_eq!(check_file_as("x.mp4", &roots, false).unwrap().path(), second.join("x.mp4"));
+    // With no second copy it is still outside, not "no such file".
+    assert_eq!(check_file_as("x.mp4", &roots[..1], false).unwrap_err(), PathError::Outside);
+}
+
 #[test]
 fn a_file_swapped_for_a_link_after_the_check_is_caught_before_the_run() {
     let (_guard, root) = media();
@@ -156,8 +174,6 @@ fn windows_forms_that_name_more_than_a_file_are_refused() {
         (r"C:\media\a.mp4.", "dot or a space"),
         (r"C:\media\a.mp4 ", "dot or a space"),
         (r"C:\media \a.mp4", "dot or a space"),
-        (r"C:\MEDIA~1\a.mp4", "8.3"),
-        (r"C:\media\CLIP~12.MP4", "8.3"),
         (r"C:\media\*.mp4", "wildcard"),
         (r"C:\media\a?.mp4", "wildcard"),
         (r"C:\media\a|b.mp4", "wildcard"),
@@ -169,9 +185,17 @@ fn windows_forms_that_name_more_than_a_file_are_refused() {
         }
     }
     // Ordinary names, and the same texts on a platform where they are only odd names.
-    for text in
-        [r"C:\media\clip.mp4", "C:/media/sub/clip.mp4", r"media\clip.mp4", "clips/a~b.mp4", "console.mp4", "com10.mp4"]
-    {
+    for text in [
+        r"C:\media\clip.mp4",
+        "C:/media/sub/clip.mp4",
+        r"media\clip.mp4",
+        "clips/a~b.mp4",
+        "console.mp4",
+        "com10.mp4",
+        // A short name is resolved to the long one and compared with the roots, not refused as text.
+        r"C:\Users\RUNNER~1\AppData\Local\Temp\a.mp4",
+        r"C:\MEDIA~1\CLIP~12.MP4",
+    ] {
         assert_eq!(check_text(text, true), Ok(()), "{text}");
     }
     for (text, _) in cases {
@@ -180,18 +204,12 @@ fn windows_forms_that_name_more_than_a_file_are_refused() {
 }
 
 #[test]
-fn reserved_names_and_short_names_are_told_apart_from_names_that_only_look_like_them() {
+fn reserved_names_are_told_apart_from_names_that_only_look_like_them() {
     for name in ["con", "CON", "Nul", "aux", "prn", "com1", "LPT3", "com\u{b9}", "con ", "CONOUT$"] {
         assert!(reserved(name), "{name}");
     }
     for name in ["console", "com", "com0x", "com10", "lpt", "nulls", "a"] {
         assert!(!reserved(name), "{name}");
-    }
-    for name in ["MEDIA~1", "clip~12.mp4", "A~1.TXT"] {
-        assert!(short_name(name), "{name}");
-    }
-    for name in ["~1", "a~", "a~b", "clip.mp4", "a~1x"] {
-        assert!(!short_name(name), "{name}");
     }
 }
 
@@ -215,4 +233,45 @@ fn the_prefix_of_a_verbatim_path_is_removed_and_nothing_else_is() {
     assert_eq!(plain(PathBuf::from(r"\\?\UNC\h\s\a.mp4")), PathBuf::from(r"\\h\s\a.mp4"));
     assert_eq!(plain(PathBuf::from(r"\\?\GLOBALROOT\a")), PathBuf::from(r"\\?\GLOBALROOT\a"));
     assert_eq!(plain(PathBuf::from("/media/a.mp4")), PathBuf::from("/media/a.mp4"));
+}
+
+/// The 8.3 name of `path` as `cmd` spells it (`%~s`), or `None` when the volume
+/// makes none (the same text comes back).
+#[cfg(windows)]
+fn short_spelling(path: &Path) -> Option<String> {
+    let script = format!("for %I in (\"{}\") do @echo %~sI", path.display());
+    let output = std::process::Command::new("cmd").args(["/C", &script]).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (text.contains('~')).then_some(text)
+}
+
+/// A short name is no way round the roots: it is spelled out in full when the
+/// path is resolved, so a file under a root is the one it names and a file
+/// outside is outside (F16 FFIN3 review: refusing the text refused a CI runner's
+/// own `C:\Users\RUNNER~1\...` temporary directory).
+#[cfg(windows)]
+#[test]
+fn a_short_name_is_resolved_to_the_long_path_and_compared_with_the_roots() {
+    // The one short name every Windows installation has, when its volume makes them.
+    let programs = Path::new(r"C:\PROGRA~1");
+    if programs.is_dir() {
+        let root = [PathBuf::from(r"C:\Program Files")];
+        let long = resolve_under_as(r"C:\PROGRA~1", &root, true).unwrap();
+        assert_eq!(long, Path::new(r"C:\Program Files"));
+        assert_eq!(resolve_under_as(r"C:\PROGRA~1", &[PathBuf::from(r"C:\Windows")], true), Err(PathError::Outside));
+    }
+    let (_dir, root) = media();
+    let inside = root.join("a long clip name.mp4");
+    fs::write(&inside, b"x").unwrap();
+    let outer = tempfile::tempdir().unwrap();
+    let outside = outer.path().join("another long name.mp4");
+    fs::write(&outside, b"x").unwrap();
+    let (Some(short_inside), Some(short_outside)) = (short_spelling(&inside), short_spelling(&outside)) else {
+        eprintln!("NOTE: this volume makes no 8.3 names, the short spelling is not checked");
+        return;
+    };
+    let read = check(&short_inside, &root).unwrap();
+    assert_eq!(read.path(), plain(fs::canonicalize(&inside).unwrap()));
+    assert!(!read.argument().contains('~'), "{}", read.argument());
+    assert_eq!(check(&short_outside, &root), Err(PathError::Outside));
 }

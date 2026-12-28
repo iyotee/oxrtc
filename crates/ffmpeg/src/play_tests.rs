@@ -23,6 +23,8 @@ fn a_file_over_http_is_played_at_its_rate_with_the_whitelist_and_one_input() {
     assert!(args.contains(&"-nostdin".to_owned()) && args.contains(&"-re".to_owned()));
     assert!(!args.contains(&"-fflags".to_owned()));
     assert_eq!(pair(&args, "-protocol_whitelist"), Some(URL_PROTOCOLS));
+    // A stream over HTTP may be a playlist: the single-file demuxer list is for local files.
+    assert_eq!(pair(&args, "-format_whitelist"), None);
     assert_eq!(pair(&args, "-i"), Some("http://example.com/a.mp3"));
     // The whitelist is named before the input it governs.
     let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
@@ -61,6 +63,7 @@ fn a_local_file_reads_the_file_protocol_only() {
     let limits = PlayLimits { looped: true, volume: Some(0.5), rate: 8000, ..PlayLimits::default() };
     let args = play_args(&input, &limits);
     assert_eq!(pair(&args, "-protocol_whitelist"), Some(FILE_PROTOCOL));
+    assert_eq!(pair(&args, "-format_whitelist"), Some(crate::protocols::FILE_DEMUXERS));
     assert!(args.contains(&"-re".to_owned()));
     assert_eq!(pair(&args, "-stream_loop"), Some("-1"));
     assert_eq!(pair(&args, "-af"), Some("volume=0.500"));
