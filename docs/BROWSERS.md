@@ -120,7 +120,7 @@ What the measurements changed in the page:
   in Edge, Chromium and Firefox. The function is bounded (an SDP over 256 KB, 128 payload types in
   a section, a type that is not a number or an unknown pinned codec comes back unchanged) and
   never throws: `tests/browser/whip_parts.mjs` runs it on written cases and 20,000 generated
-  offers, from `cargo test -p oxrtc-api --test web_js_parts`.
+  offers, from `python3 -m unittest discover -s scripts/tests` (the CI `scripts` job).
 - **Switching a source while publishing** (a camera for another, the screen for the camera)
   goes through `RTCRtpSender.replaceTrack`: no new offer, the same RTP stream, the encoder starts a
   new picture; the screen is asked for before the devices because Firefox and Safari spend the
