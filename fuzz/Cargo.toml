@@ -848,6 +848,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "y4m_header"
+path = "fuzz_targets/y4m_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hls_playlist"
 path = "fuzz_targets/hls_playlist.rs"
 test = false

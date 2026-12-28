@@ -66,6 +66,89 @@
     return out;
   }
 
+  const SDP_LIMIT = 262144;
+  const PAYLOAD_LIMIT = 128;
+  /** The payload types an offer may leave without an `a=rtpmap` line (RFC 3551). */
+  const STATIC_NAMES = { 0: 'pcmu', 8: 'pcma', 9: 'g722' };
+
+  /** One media section of an offer rewritten in the codec order wanted (see `reorderOffer`). */
+  function reorderSection(section, kind, want) {
+    const order = kind === 'audio' ? AUDIO_ORDER : VIDEO_ORDER;
+    const head = section[0].split(' ');
+    const types = head.slice(3);
+    if (types.length < 2 || types.length > PAYLOAD_LIMIT || !types.every(type => /^\d{1,3}$/.test(type))) return section;
+    const name = new Map();
+    const apt = new Map();
+    const mode1 = new Set();
+    for (const line of section) {
+      const map = /^a=rtpmap:(\d+) ([^/\s]+)/.exec(line);
+      if (map) name.set(map[1], map[2].toLowerCase());
+      const fmtp = /^a=fmtp:(\d+) (.*)$/.exec(line);
+      if (fmtp) {
+        const target = /(?:^|;\s*)apt=(\d+)/.exec(fmtp[2]);
+        if (target) apt.set(fmtp[1], target[1]);
+        if (/packetization-mode=1(?:;|$)/.test(fmtp[2])) mode1.add(fmtp[1]);
+      }
+    }
+    const mime = type => kind + '/' + (name.get(type) || STATIC_NAMES[type] || '?');
+    const companion = type => COMPANIONS.test(mime(type));
+    const primaries = types.filter(type => !companion(type));
+    const keep = new Set(primaries.filter(type => !want || mime(type) === want));
+    // A pinned codec that this browser's offer does not hold leaves the section as it is: the caller reports it.
+    if (want && !keep.size) return section;
+    const rank = type => { const at = order.indexOf(mime(type)); return at < 0 ? order.length : at; };
+    const sorted = primaries.filter(type => keep.has(type))
+      .map((type, index) => ({ type, index }))
+      .sort((a, b) => rank(a.type) - rank(b.type) || Number(!mode1.has(a.type)) - Number(!mode1.has(b.type)) || a.index - b.index)
+      .map(({ type }) => type);
+    const final = [];
+    for (const type of sorted) {
+      final.push(type);
+      for (const other of types) if (apt.get(other) === type && mime(other) === kind + '/rtx') final.push(other);
+    }
+    // Retransmission of a codec dropped goes with it; redundancy goes when a codec is pinned; the rest stays, last.
+    for (const type of types) {
+      if (final.includes(type) || !companion(type)) continue;
+      const id = mime(type);
+      if (id === kind + '/rtx') continue;
+      if (want && id === kind + '/red') continue;
+      final.push(type);
+    }
+    const dropped = new Set(types.filter(type => !final.includes(type)));
+    const lines = section.slice(1).filter(line => {
+      const own = /^a=(?:rtpmap|fmtp|rtcp-fb):(\d+)\s/.exec(line);
+      return !(own && dropped.has(own[1]));
+    });
+    return [head.slice(0, 3).concat(final).join(' ')].concat(lines);
+  }
+
+  /**
+   * The offer's media sections of `kind` with their payload types in the order
+   * the page wants, for a browser whose transceivers have no
+   * `setCodecPreferences` (the same order as `orderCodecs`: H.264 first, the
+   * packetization mode 1 before the others, retransmission after its codec).
+   * `pinned` (a MIME type) leaves that codec alone, with its retransmission.
+   * Bounded: an SDP over 256 KB, a section with over 128 payload types, one
+   * with a type that is not a number, or a pinned codec the offer lacks, comes
+   * back unchanged. Never throws.
+   */
+  function reorderOffer(sdp, kind, pinned) {
+    const text = String(sdp);
+    if (text.length > SDP_LIMIT || (kind !== 'video' && kind !== 'audio')) return text;
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const starts = [];
+    lines.forEach((line, index) => { if (line.startsWith('m=')) starts.push(index); });
+    if (!starts.length) return text;
+    const want = pinned ? String(pinned).toLowerCase() : null;
+    const out = lines.slice(0, starts[0]);
+    starts.forEach((begin, n) => {
+      const section = lines.slice(begin, n + 1 < starts.length ? starts[n + 1] : lines.length);
+      out.push(...(section[0].startsWith('m=' + kind + ' ') ? reorderSection(section, kind, want) : section));
+    });
+    return out.join(eol);
+  }
+
   /** The codecs an offer lists, by media: `{ video: ['H264', ...], audio: [...] }`. */
   function offeredCodecs(sdp) {
     const out = { video: [], audio: [] };
@@ -179,5 +262,5 @@
     return '';
   }
 
-  window.OXWhip = { rejectedKinds, mimeOf, backoffMs, orderCodecs, codecChoices, offeredCodecs, hintFor, sdpFragment, icePwd, summarise, secureNotice };
+  window.OXWhip = { reorderOffer, rejectedKinds, mimeOf, backoffMs, orderCodecs, codecChoices, offeredCodecs, hintFor, sdpFragment, icePwd, summarise, secureNotice };
 })();

@@ -85,6 +85,8 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/whip_parts.js", "whip_parts.js", JS),
     asset!("/ui/whip.js", "whip.js", JS),
     asset!("/ui/publish.js", "publish.js", JS),
+    asset!("/ui/publish_capture.js", "publish_capture.js", JS),
+    asset!("/ui/selftest.js", "selftest.js", JS),
     asset!("/ui/webrtc_parts.js", "webrtc_parts.js", JS),
     asset!("/ui/webrtc.js", "webrtc.js", JS),
     asset!("/ui/webrtc.css", "webrtc.css", CSS),
@@ -210,12 +212,29 @@ pub(crate) fn policy_of(path: &str, headers: &HeaderMap, frame_ancestors: &str) 
 }
 
 fn serve(asset: Asset, headers: &HeaderMap, frame_ancestors: &str) -> Response {
-    let tag = tag_of(asset.body);
+    serve_page(asset.path, asset.kind, axum::body::Bytes::from_static(asset.body), headers, frame_ancestors, false)
+}
+
+/// A file as every answer of the interface carries it. `rebased`: the body
+/// names its own `<base>` (the pages under `/<name>/`, F11 WHIPR3), which the
+/// policy then allows, to this server's origin.
+pub(crate) fn serve_page(
+    path: &str,
+    kind: &'static str,
+    body: axum::body::Bytes,
+    headers: &HeaderMap,
+    frame_ancestors: &str,
+    rebased: bool,
+) -> Response {
+    let tag = tag_of(&body);
     let mut response =
-        if not_modified(headers, &tag) { StatusCode::NOT_MODIFIED.into_response() } else { asset.body.into_response() };
+        if not_modified(headers, &tag) { StatusCode::NOT_MODIFIED.into_response() } else { body.into_response() };
     let out = response.headers_mut();
-    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(asset.kind));
-    let (policy, permissions) = policy_of(asset.path, headers, frame_ancestors);
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    let (mut policy, permissions) = policy_of(path, headers, frame_ancestors);
+    if rebased {
+        policy = policy.replacen("base-uri 'none'", "base-uri 'self'", 1);
+    }
     if let Ok(policy) = HeaderValue::from_str(&policy) {
         out.insert(header::CONTENT_SECURITY_POLICY, policy);
     }

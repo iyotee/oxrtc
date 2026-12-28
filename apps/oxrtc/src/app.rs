@@ -602,6 +602,7 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_v3(config.api.v3)
+            .with_mediamtx_routes(config.api.mediamtx_routes)
             // The table `/api/paths/config` reads and changes: the file's own, kept in memory
             // (nothing applies it to the streams until PC4, so a change answers what it would be).
             .with_paths(Arc::new(oxrtc_api::MemoryPaths::new(config.paths.clone())))
@@ -610,6 +611,10 @@ impl App {
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
             .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
+            .with_raw_limits(
+                config.api.y4m_max_pixels.unwrap_or(oxrtc_core::raw_video::DEFAULT_MAX_PIXELS),
+                config.api.y4m_max_fps.unwrap_or(oxrtc_core::raw_video::DEFAULT_FPS),
+            )
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
             .with_ffmpeg(Arc::new(probes))

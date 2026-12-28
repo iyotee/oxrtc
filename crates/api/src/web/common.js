@@ -7,6 +7,14 @@
 
   /** The page's query. */
   OX.params = new URLSearchParams(location.search);
+  // A page served under `/<name>/` (MediaMTX's layout) names its stream in a
+  // meta element, which a query of the address overrides.
+  const seed = document.querySelector('meta[name="oxrtc-query"]');
+  if (seed) {
+    for (const [key, value] of new URLSearchParams(seed.content)) {
+      if (!OX.params.has(key)) OX.params.set(key, value);
+    }
+  }
 
   /** The first element `selector` finds under `root`. */
   OX.$ = (selector, root) => (root || document).querySelector(selector);
@@ -72,8 +80,12 @@
 
   /** The login page, back here once logged in (D58): the session ended. */
   OX.toLogin = function () {
-    const page = (location.pathname.split('/').pop() || 'index.html') + location.search;
-    location.assign('login.html?next=' + encodeURIComponent(page));
+    // Relative to the page's base: `cam/publish` for `/cam/publish`, the file's
+    // name for a page of the root.
+    const root = new URL('.', document.baseURI).pathname;
+    const here = location.pathname.startsWith(root) ? location.pathname.slice(root.length) : location.pathname.split('/').pop();
+    const page = (here || 'index.html') + location.search;
+    location.assign(new URL('login.html?next=' + encodeURIComponent(page), document.baseURI).href);
   };
 
   /** Whether a source in `state` delivers media: dialled, or published into. */
@@ -92,7 +104,7 @@
 
   /** A path of this server as a WebSocket URL. */
   OX.wsUrl = function (path) {
-    const url = new URL(path, location.href);
+    const url = new URL(path, document.baseURI);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     return url.href;
   };
@@ -224,7 +236,9 @@
   };
 
   function markCurrentPage() {
-    const page = location.pathname.split('/').pop() || 'index.html';
+    // Relative to the page's base, so that `/cam/` (MediaMTX's layout) is no page of the nav.
+    const root = new URL('.', document.baseURI).pathname;
+    const page = location.pathname.slice(root.length) || 'index.html';
     for (const link of document.querySelectorAll('header.top nav a')) {
       if (link.getAttribute('href') === page) link.setAttribute('aria-current', 'page');
     }

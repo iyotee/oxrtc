@@ -11,6 +11,8 @@ binary is started and tried as the scenarios will use it:
 - `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
   does, a pulled scenario has no oxrtc run and the session says why;
 - `hass-source`: `/api/schemes` lists `hass`, the source scheme of a Home Assistant camera (N-HASS; hass_keys.py);
+- `rtsptoweb-shim`, `rtsptowebrtc-shim`: the OpenAPI description has `/stream/{id}/add` (RTSPtoWeb's API, HASSHM1) and
+  `/stream` (the older server's POST, HASSHM2): shim_keys.py;
 - `onvif-source`: `/api/schemes` lists `onvif`, the source scheme of an ONVIF camera (F18 OVB; onvif_keys.py);
 - `onvif-server`: the OpenAPI description has the route `/onvif/{rest}` (oxrtc as an ONVIF device, OVC3);
 - `onvif-discovery`: the OpenAPI description has `/api/onvif` (the discovery client's route, OVD1/OVB);
@@ -117,6 +119,10 @@ def missing(server_cls) -> dict[str, str]:
             out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
         if status != 200 or not lists_scheme(schemes, "hass"):
             out["hass-source"] = "this oxrtc binary has no Home Assistant source yet (/api/schemes does not list hass)"
+        if not describes_route(description, "/stream/{id}/add"):
+            out["rtsptoweb-shim"] = "this oxrtc binary has no RTSPtoWeb shim yet (no /stream/{id}/add route in its OpenAPI description)"
+        if not describes_route(description, "/stream:"):
+            out["rtsptowebrtc-shim"] = "this oxrtc binary has no RTSPtoWebRTC POST /stream yet (no /stream route in its OpenAPI description)"
         if status != 200 or not lists_scheme(schemes, "onvif"):
             out["onvif-source"] = "this oxrtc binary has no ONVIF source yet (/api/schemes does not list onvif)"
         if not describes_route(description, "/onvif/"):
@@ -148,7 +154,7 @@ def missing(server_cls) -> dict[str, str]:
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
         return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
-                              "webrtc-pull", "hass-source", "onvif-source", "onvif-server", "onvif-discovery"), why)
+                              "webrtc-pull", "hass-source", "rtsptoweb-shim", "rtsptowebrtc-shim", "onvif-source", "onvif-server", "onvif-discovery"), why)
     finally:
         if publisher is not None:
             publisher.stop()

@@ -1,0 +1,23 @@
+id: HA02K
+title: The RTSPtoWeb shim under load - its stream cap, 1000 add and delete cycles, and what is left behind
+measures: [cap, leaks, rss]
+status: ready
+notes: >
+  oxrtc only (go2rtc has no cap and no registry to leak from: its add replaces a stream of that name; MediaMTX has no
+  shim). Three checks on a server started with api.rtsp_to_web_max 200: (1) 200 streams are added, the 201st is
+  refused (429, the status API.md documents; the plan's 503 is the ephemeral route's `too many shim streams`: both
+  are asked), and the 201st never lands in /api/streams; (2) 1000 add and delete cycles, the server's RSS and open
+  handles (psutil, the tree) before and after: flat within a stated margin, and /api/streams back to the operator's
+  own streams; (3) ephemeral streams (POST /stream) are counted in the same registry and gone after
+  api.rtsp_to_web_idle_s. Smoke only in a lane (--duration 20, never reported).
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25}
+shim: {protocol: rtsptoweb}
+family:
+  kind: shim_leak
+  streams: 200
+  cycles: 1000
+  options: {rtsp_to_web_max: 200, rtsp_to_web_idle_s: 3}
+  calibrate: []

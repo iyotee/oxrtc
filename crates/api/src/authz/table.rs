@@ -129,6 +129,9 @@ const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
 /// `/api/v1/config/streams/{name}` (F21G3): the stream is the path segment.
 const CONFIG_STREAM_READ: &[Check] = &[check(Read, Http, Param("name"))];
 const CONFIG_STREAM_CHANGE: &[Check] = &[check(Streams, Http, Param("name"))];
+/// MediaMTX's WebRTC URL layout (F11 WHIPR3): the stream is the first segment.
+const MTX_PUBLISH: &[Check] = &[check(Publish, Webrtc, Param("name"))];
+const MTX_READ: &[Check] = &[check(Read, Webrtc, Param("name"))];
 const SHIM_WEBRTC: &[Check] = &[check(Read, Webrtc, Param("id"))];
 const SHIM_HLS: &[Check] = &[check(Read, Hls, Param("id"))];
 /// The stream is named by the form's address or the batch's body, which only
@@ -191,6 +194,18 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/exit", Need::Checks(API), "also behind api.allow_exit, a cap over any grant"),
     row(PUT, "/api/webrtc/ice", Need::Checks(API), ""),
     row(PATCH_DELETE, "/api/webrtc/{id}", Need::Capability, "the id and the creating user, or Api"),
+    // MediaMTX's WebRTC URL layout, unless `api.mediamtx_routes` is off. A first
+    // segment that another route uses never reaches these rows
+    // (`routes::row_of`).
+    row(POST, "/{name}/whip", Need::Checks(MTX_PUBLISH), "WHIP, MediaMTX's address; Publish on the name"),
+    row(POST, "/{name}/whep", Need::Checks(MTX_READ), "WHEP, MediaMTX's address; Read on the name"),
+    row(&["OPTIONS"], "/{name}/whip", Need::Grant, "what the endpoint takes"),
+    row(&["OPTIONS"], "/{name}/whep", Need::Grant, "what the endpoint takes"),
+    row(PATCH_DELETE, "/{name}/whip/{id}", Need::Capability, "the id and the creating user, or Api"),
+    row(PATCH_DELETE, "/{name}/whep/{id}", Need::Capability, "the id and the creating user, or Api"),
+    row(&["GET", "HEAD"], "/{name}/publish", Need::Grant, "the page; what it does is checked on the routes it calls"),
+    row(&["GET", "HEAD"], "/{name}/", Need::Grant, "the player page"),
+    row(&["GET", "HEAD"], "/{name}", Need::Grant, "a redirect to the player page"),
     row(GET, "/api/ws", Need::Socket, "each message is checked as the route of its type"),
     row(
         GET,

@@ -317,12 +317,16 @@ pub fn depacketize(which: usize, packets: &[Vec<u8>]) -> Result<(), String> {
     if let Some(frame) = out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
         return Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len()));
     }
-    // The web video depacketizers (F30 WEB3) hand nothing on before a key frame,
+    // The web and MPEG video depacketizers (F30 WEB3, MPG3) hand nothing on before a key frame,
     // never an empty unit, and make the same frames from the same packets.
-    if matches!(codec, Codec::Vp8 | Codec::Vp9 | Codec::Av1) {
-        if out.first().is_some_and(|f| !f.keyframe) {
-            return Err("a frame before the first key frame".to_owned());
-        }
+    let web_or_mpeg_video =
+        matches!(codec, Codec::Vp8 | Codec::Vp9 | Codec::Av1 | Codec::Mpeg4Video | Codec::Mpeg12Video);
+    if web_or_mpeg_video && out.first().is_some_and(|f| !f.keyframe) {
+        return Err("a frame before the first key frame".to_owned());
+    }
+    // The MPEG sound depacketizers join them for these two: whatever the packets are, a
+    // frame is never empty and the same packets make the same frames.
+    if web_or_mpeg_video || matches!(codec, Codec::MpegAudio | Codec::Ac3 | Codec::Eac3) {
         if out.iter().any(|f| f.data.is_empty()) {
             return Err("an empty frame".to_owned());
         }

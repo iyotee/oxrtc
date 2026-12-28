@@ -1677,6 +1677,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "mediamtx_routes": {
+          "default": true,
+          "description": "serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{\"status\":\"error\",\"error\":\"...\"}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only",
+          "type": "boolean"
+        },
         "origin": {
           "anyOf": [
             {

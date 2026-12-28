@@ -58,6 +58,8 @@ mod listener;
 pub mod live;
 mod log_ring;
 mod login;
+mod mediamtx_pages;
+mod mediamtx_paths;
 mod metrics_api;
 mod metrics_route;
 pub mod mjpeg;
@@ -200,6 +202,8 @@ pub struct ApiState {
     raw: Option<Arc<dyn RawVideo>>,
     /// The raw responses open, against their own small bounds.
     y4m: Arc<slots::Slots>,
+    /// What a request may ask of the file (`api.y4m_max_pixels`, `api.y4m_max_fps`).
+    y4m_limits: y4m::Limits,
     /// The registry and the bounds of `POST /api/stream.ts` and `POST
     /// /api/stream` (F14 TSOUT3); none answers `501`.
     ingests: Option<ingest::Ingests>,
@@ -239,6 +243,8 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
     v3: bool,
+    /// Whether MediaMTX's WebRTC URL layout is served (`api.mediamtx_routes`, F11 WHIPR3).
+    mediamtx_routes: bool,
     /// The table of path entries the path API reads and changes (PA2).
     paths: Option<Arc<dyn PathsBackend>>,
     /// The changes it has taken, per address and minute.
@@ -342,6 +348,7 @@ impl ApiState {
             plays: Arc::default(),
             raw: None,
             y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
+            y4m_limits: y4m::Limits::default(),
             ingests: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
@@ -360,6 +367,7 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             v3: true,
+            mediamtx_routes: true,
             paths: None,
             path_changes: Arc::new(paths_config_routes::Changes::new()),
             path_resolves: Arc::new(paths_config_routes::Changes::with_limit(
@@ -449,6 +457,13 @@ impl ApiState {
     /// default).
     pub fn with_v3(mut self, on: bool) -> Self {
         self.v3 = on;
+        self
+    }
+
+    /// Whether MediaMTX's WebRTC URL layout is served: `/<name>/whip`, `/whep`,
+    /// `/publish`, the player page (`api.mediamtx_routes`; on by default).
+    pub fn with_mediamtx_routes(mut self, on: bool) -> Self {
+        self.mediamtx_routes = on;
         self
     }
 
@@ -586,6 +601,13 @@ impl ApiState {
     /// Enables `GET /api/stream.y4m`.
     pub fn with_raw_video(mut self, raw: Arc<dyn RawVideo>) -> Self {
         self.raw = Some(raw);
+        self
+    }
+
+    /// What `GET /api/stream.y4m` may be asked for: the most pixels in a picture
+    /// (`api.y4m_max_pixels`) and the most pictures a second (`api.y4m_max_fps`).
+    pub fn with_raw_limits(mut self, max_pixels: u64, max_fps: u32) -> Self {
+        self.y4m_limits = y4m::Limits { max_pixels, max_fps };
         self
     }
 
