@@ -90,6 +90,21 @@ impl Cached {
     }
 }
 
+/// The engine `#hardware` picked for one codec, found without the whole table.
+struct Pick {
+    at: Instant,
+    codec: Codec,
+    engine: Engine,
+    timed_out: bool,
+}
+
+impl Pick {
+    /// [`TTL`], or [`RETRY`] when a probe was killed on the way.
+    fn fresh(&self, ttl: Duration) -> bool {
+        self.at.elapsed() < if self.timed_out { ttl.min(RETRY) } else { ttl }
+    }
+}
+
 struct Inner {
     runner: Box<dyn Runner>,
     platform: Platform,
@@ -97,6 +112,7 @@ struct Inner {
     limit: Duration,
     ttl: Duration,
     cache: Mutex<Option<Cached>>,
+    picks: Mutex<Vec<Pick>>,
 }
 
 /// The hardware this machine's FFmpeg encodes with: probed on the first call,
@@ -125,6 +141,7 @@ impl HardwareProbe {
             limit,
             ttl,
             cache: Mutex::new(None),
+            picks: Mutex::new(Vec::new()),
         }))
     }
 
@@ -163,14 +180,57 @@ impl HardwareProbe {
     /// none did. H.265 is included (go2rtc's "temporary disable probe for
     /// H265" is not): it is probed like the others.
     pub async fn auto_engine(&self, codec: Codec) -> Engine {
-        let rows = self.rows(false).await;
-        self.0
-            .platform
-            .auto_order()
-            .iter()
-            .copied()
-            .find(|engine| rows.iter().any(|row| row.engine == *engine && row.codec == codec && row.ok))
-            .unwrap_or(Engine::Software)
+        if let Some(engine) = self.engine_of_the_table(codec).await {
+            return engine;
+        }
+        // No whole-table answer to read: try only what this codec needs, in
+        // the platform's order, and stop at the first engine that works. The
+        // viewer who triggers this run waits for it, so it must not wait for
+        // thirteen probes when the first one answers (a busy PC took 6 to 34 s
+        // for one NVENC start: the whole table outlasted the start timeout).
+        let mut picks = self.0.picks.lock().await;
+        if let Some(pick) = picks.iter().find(|pick| pick.codec == codec && pick.fresh(self.0.ttl)) {
+            return pick.engine;
+        }
+        let (engine, timed_out) = self.pick(codec).await;
+        picks.retain(|pick| pick.codec != codec);
+        picks.push(Pick { at: Instant::now(), codec, engine, timed_out });
+        engine
+    }
+
+    /// The pick of a whole-table answer that is still fresh, `None` without one.
+    async fn engine_of_the_table(&self, codec: Codec) -> Option<Engine> {
+        let cache = self.0.cache.lock().await;
+        let rows = cache.as_ref().filter(|cached| cached.fresh(self.0.ttl))?.rows.clone();
+        let order = self.0.platform.auto_order();
+        Some(
+            order
+                .iter()
+                .copied()
+                .find(|engine| rows.iter().any(|row| row.engine == *engine && row.codec == codec && row.ok))
+                .unwrap_or(Engine::Software),
+        )
+    }
+
+    async fn pick(&self, codec: Codec) -> (Engine, bool) {
+        if self.0.platform.auto_order().is_empty() {
+            return (Engine::Software, false);
+        }
+        let encoders = {
+            let _permit = self.0.permits.acquire().await.ok();
+            self.0.runner.encoders(self.0.limit).await.map(Arc::new)
+        };
+        let mut timed_out = false;
+        for engine in self.0.platform.auto_order().iter().copied() {
+            for probe in self.0.platform.probes().iter().copied().filter(|p| p.engine == engine && p.codec == codec) {
+                let row = self.0.one(probe, encoders.as_deref()).await;
+                timed_out |= row.timed_out;
+                if row.ok {
+                    return (engine, timed_out);
+                }
+            }
+        }
+        (Engine::Software, timed_out)
     }
 
     async fn run_all(&self) -> Arc<[ProbeRow]> {

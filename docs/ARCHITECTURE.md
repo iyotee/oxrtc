@@ -2747,7 +2747,9 @@ flags, the input, the encoder lines as text, a `FilterChain`, the output), joins
 `<codec>/<engine>` of each engine. The engine is chosen when the run starts, never at build (the probe
 is a process): `FfmpegDriver::engine` takes the one the source names, or for `#hardware` alone
 `HardwareProbe::auto_engine(codec)` (the factory's own probe, the one `GET /api/ffmpeg/hardware`
-answers from), and `Plan::args_for(engine, ...)` joins the pieces again with
+answers from; a whole-table answer still fresh is read, otherwise only the probes of this codec are run, in the
+platform's order, stopping at the first that works, so the first viewer waits for one NVENC start and not for the
+whole table, which on a busy PC outlasted the start timeout and was a 503), and `Plan::args_for(engine, ...)` joins the pieces again with
 `transform::apply`, go2rtc's `MakeHardware` on the typed chain (flags in front of the input, `scale=`
 renamed to the engine's own, an upload in front, the software pixel path for `drawtext`, a filter of
 the operator's or a transpose where the engine has none). A filter the chain cannot rename is marked

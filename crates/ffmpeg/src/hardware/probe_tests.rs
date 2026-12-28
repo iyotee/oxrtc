@@ -120,6 +120,39 @@ async fn the_first_engine_of_the_order_that_worked_is_the_automatic_one() {
     assert_eq!(fake.listings.load(Ordering::SeqCst) + fake.runs.load(Ordering::SeqCst), 0);
 }
 
+/// The viewer who asks for `#hardware` waits for the answer: it tries the
+/// engines this codec needs in the platform's order and stops at the first
+/// that works, instead of the whole table (F16 FFHW3: on a busy PC the table
+/// outlasted the start timeout and the first DESCRIBE was a 503).
+#[tokio::test]
+async fn the_automatic_engine_stops_at_the_first_probe_that_works() {
+    let (probe, fake) = probe_of(works(&["h264_nvenc", "hevc_nvenc"]), Platform::Windows, hour());
+    assert_eq!(probe.auto_engine(Codec::H264).await, Engine::Cuda);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 1, "the first engine of the order answered");
+    // Remembered for the codec; another codec is tried on its own.
+    assert_eq!(probe.auto_engine(Codec::H264).await, Engine::Cuda);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.auto_engine(Codec::H265).await, Engine::Cuda);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 2);
+    // No engine works: every probe of the codec was tried, none of the others.
+    let (none, fake) = probe_of(works(&[]), Platform::Windows, hour());
+    assert_eq!(none.auto_engine(Codec::H264).await, Engine::Software);
+    let of_the_codec = Platform::Windows.probes().iter().filter(|p| p.codec == Codec::H264).count();
+    assert!(fake.runs.load(Ordering::SeqCst) <= of_the_codec, "{} runs", fake.runs.load(Ordering::SeqCst));
+    // A listing that lacks the encoder answers without a process.
+    let listing: BTreeSet<String> = ["libx264"].map(String::from).into();
+    let (lacking, fake) =
+        probe_of(Fake { listing: Some(listing), ..works(&["h264_nvenc"]) }, Platform::Windows, hour());
+    assert_eq!(lacking.auto_engine(Codec::H264).await, Engine::Software);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
+    // The whole table, once asked for, answers the next pick with no more runs.
+    let (table, fake) = probe_of(works(&["h264_nvenc"]), Platform::Windows, hour());
+    table.rows(false).await;
+    let runs = fake.runs.load(Ordering::SeqCst);
+    assert_eq!(table.auto_engine(Codec::H264).await, Engine::Cuda);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), runs);
+}
+
 #[tokio::test]
 async fn a_row_is_found_by_engine_and_codec() {
     let (probe, _) = probe_of(works(&["h264_nvenc"]), Platform::LinuxX86, hour());
