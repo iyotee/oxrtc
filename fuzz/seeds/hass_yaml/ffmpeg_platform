@@ -1,0 +1,6 @@
+homeassistant:
+  name: Home
+camera:
+  - platform: ffmpeg
+    name: cam2
+    input: rtsp://127.0.0.1:8554/cam2

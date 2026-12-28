@@ -99,9 +99,11 @@ fn a_short_input_is_not_a_crash() {
 
 #[test]
 fn fuzz_seeds_replay() {
-    for (target, harness) in
-        [("hass_storage", storage_bytes as fn(&[u8]) -> Result<(), String>), ("hass_entries", entries_bytes)]
-    {
+    for (target, harness) in [
+        ("hass_storage", storage_bytes as fn(&[u8]) -> Result<(), String>),
+        ("hass_entries", entries_bytes),
+        ("hass_yaml", crate::fuzzing::yaml_bytes),
+    ] {
         let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target);
         let mut replayed = 0;
         for entry in std::fs::read_dir(&seeds).unwrap() {
@@ -207,5 +209,96 @@ mod ws_message_twin {
         assert_eq!(ws_message(deep.as_bytes()), Ok(()));
         let wide = format!("[{}]", vec!["{}"; 100_000].join(","));
         assert_eq!(ws_message(wide.as_bytes()), Ok(()));
+    }
+}
+
+mod yaml_twin {
+    use proptest::prelude::*;
+
+    use super::cases;
+    use crate::fuzzing::{SEPARATOR, YAML_FILES, yaml_bytes};
+
+    /// Pieces of a Home Assistant configuration, put together at random: they
+    /// reach the tags, the includes, the aliases and the adapters.
+    const PIECES: &[&str] = &[
+        "camera:\n",
+        "camera ffmpeg:\n",
+        "homeassistant:\n  packages: !include_dir_named packages\n",
+        "  - platform: ffmpeg\n    name: Door\n    input: -i rtsp://h/door\n",
+        "  - platform: generic\n    name: Yard\n    still_image_url: http://h/s.jpg\n    username: u\n    password: hunter2hunter2\n",
+        "  - platform: mjpeg\n    mjpeg_url: http://h/v.mjpg\n",
+        "  - platform: uvc\n    nvr: 10.0.0.2\n    key: abc\n",
+        "camera: !include cameras.yaml\n",
+        "camera: !include_dir_merge_list cams\n",
+        "camera: !include_dir_list cams\n",
+        "camera: !include_dir_named cams\n",
+        "  - !include cams/a.yaml\n",
+        "  - !include ../up.yaml\n",
+        "  - !include /absolute.yaml\n",
+        "    input: !secret k\n",
+        "    password: !secret k\n",
+        "k: rtsp://u:hunter2hunter2@h/x\n",
+        "x: &a [1, 2, 3]\n",
+        "  - platform: generic\n    stream_source: *a\n",
+        "  - <<: *a\n    name: M\n",
+        "    input: !env_var HOME\n",
+        "    input: !unknown thing\n",
+        "# a comment\n",
+        "\t\n",
+        "- platform: ffmpeg\n  input: rtsp://h/p\n",
+    ];
+
+    fn file() -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(prop::sample::select(PIECES), 0..8).prop_map(|parts| parts.concat().into_bytes())
+    }
+
+    fn files() -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(file(), YAML_FILES.len()).prop_map(|files| files.join(&SEPARATOR))
+    }
+
+    #[test]
+    fn short_inputs_are_not_a_crash() {
+        for data in
+            [&b""[..], b"\x1e", b"\x1e\x1e\x1e\x1e\x1e\x1e\x1e", b"{", b"\x00", b"!include", b"camera: !include"]
+        {
+            assert_eq!(yaml_bytes(data), Ok(()), "{data:?}");
+        }
+    }
+
+    #[test]
+    fn a_dotdot_inside_a_longer_name_is_a_name_not_a_way_out() {
+        // A plain scalar over two lines is one text: `cameras.yaml - !include ../up.yaml`.
+        let data = b"camera: !include cameras.yaml\n  - !include ../up.yaml\n";
+        assert_eq!(yaml_bytes(data), Ok(()));
+    }
+
+    #[test]
+    fn the_seeds_cut_and_flipped_hold_the_invariants() {
+        let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/hass_yaml");
+        for entry in std::fs::read_dir(seeds).unwrap() {
+            let data = std::fs::read(entry.unwrap().path()).unwrap();
+            for cut in (0..data.len()).step_by(7) {
+                assert_eq!(yaml_bytes(&data[..cut]), Ok(()), "cut at {cut}");
+            }
+            for at in (0..data.len()).step_by(5) {
+                let mut flipped = data.clone();
+                flipped[at] ^= 0x55;
+                assert_eq!(yaml_bytes(&flipped), Ok(()), "flip at {at}");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+        #[test]
+        fn yaml_random_bytes(data in prop::collection::vec(any::<u8>(), 0..3000)) {
+            prop_assert_eq!(yaml_bytes(&data), Ok(()));
+        }
+
+        #[test]
+        fn yaml_plausible_files(data in files()) {
+            prop_assert_eq!(yaml_bytes(&data), Ok(()));
+        }
     }
 }

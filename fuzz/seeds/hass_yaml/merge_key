@@ -1,0 +1,6 @@
+base: &b
+  platform: ffmpeg
+  input: rtsp://h/x
+camera:
+  - <<: *b
+    name: Merged

@@ -1,0 +1,10 @@
+camera: !include_dir_merge_list cams
+- platform: ffmpeg
+  name: A
+  input: rtsp://h/a
+- platform: ffmpeg
+  name: B
+  input: rtsp://h/b
+- platform: mjpeg
+  name: C
+  mjpeg_url: http://h/c.mjpg

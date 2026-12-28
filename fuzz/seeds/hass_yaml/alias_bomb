@@ -1,0 +1,6 @@
+camera a0: &a0 [x, x, x, x, x, x, x, x, x]
+camera a1: &a1 [*a0, *a0, *a0, *a0, *a0, *a0, *a0, *a0, *a0]
+camera a2: &a2 [*a1, *a1, *a1, *a1, *a1, *a1, *a1, *a1, *a1]
+camera a3: &a3 [*a2, *a2, *a2, *a2, *a2, *a2, *a2, *a2, *a2]
+camera a4: &a4 [*a3, *a3, *a3, *a3, *a3, *a3, *a3, *a3, *a3]
+camera a5: [*a4, *a4, *a4, *a4, *a4, *a4, *a4, *a4, *a4]

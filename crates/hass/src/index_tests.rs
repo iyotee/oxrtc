@@ -9,14 +9,14 @@ use serde_json::{Value, json};
 
 use super::*;
 
-fn storage(dir: &Path, name: &str, key: &str, array: &str, items: Value) {
+pub(super) fn storage(dir: &Path, name: &str, key: &str, array: &str, items: Value) {
     let text = json!({"version": 1, "minor_version": 1, "key": key, "data": {array: items}}).to_string();
     fs::create_dir_all(dir.join(".storage")).unwrap();
     fs::write(dir.join(".storage").join(name), text).unwrap();
 }
 
 /// A home with one generic camera titled `title`, whose stream is `stream`.
-fn home(dir: &Path, title: &str, stream: &str) {
+pub(super) fn home(dir: &Path, title: &str, stream: &str) {
     let entry = json!({"entry_id": "e1", "domain": "generic", "title": title, "data": {}, "options": {"stream_source": stream}});
     storage(dir, "core.config_entries", "core.config_entries", "entries", json!([entry]));
     let entity = json!({"entity_id": "camera.hall", "platform": "generic", "config_entry_id": "e1", "device_id": "d1"});
@@ -25,7 +25,7 @@ fn home(dir: &Path, title: &str, stream: &str) {
     storage(dir, "core.device_registry", "core.device_registry", "devices", json!([device]));
 }
 
-fn stream_of(index: &HassIndex, key: &str) -> String {
+pub(super) fn stream_of(index: &HassIndex, key: &str) -> String {
     match index.lookup(key) {
         Resolution::Found(found) => found.spec.expose().to_owned(),
         other => format!("{other:?}"),

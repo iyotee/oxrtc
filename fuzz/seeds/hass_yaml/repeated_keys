@@ -1,0 +1,12 @@
+camera ffmpeg:
+  - platform: ffmpeg
+    name: One
+    input: rtsp://h/1
+camera mjpeg:
+  - platform: mjpeg
+    name: Two
+    mjpeg_url: http://h/2
+camera 3:
+  platform: generic
+  name: Three
+  stream_source: rtsp://h/3

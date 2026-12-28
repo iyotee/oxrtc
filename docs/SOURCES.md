@@ -715,6 +715,18 @@ written keeps the last reading and the log says so once. The address is a source
 has no driver for (`exec:`, which no file can start; `homekit:` before its lane) is declined naming it, and a file
 whose address is itself a `hass:` source is declined. What the stream lists is `hass:<name>`, never the address.
 
+### Cameras written in YAML (HASIMP3, [D228](DECISIONS.md))
+
+A camera of `configuration.yaml` (the `ffmpeg` platform; `generic`, `mjpeg`, `uvc`... of an older installation) is found as well, by its name or by
+its entity id (`camera.` and Home Assistant's slug of the name: `Front door` is `camera.front_door`, a second one of the name `camera.front_door_2`;
+a name written in an alphabet this build does not transliterate has no entity id but is found by its name). Only the keys `camera` and `camera <anything>`
+are read, with `!include`, `!include_dir_list`, `!include_dir_merge_list`, `!include_dir_named`, `!include_dir_merge_named` and `!secret` (from the
+`secrets.yaml` beside the file, then each directory above) resolved; `!env_var` and every other tag are ignored with a log line, `packages:` is not
+followed. The stream of an `ffmpeg` camera is the **last space-separated word of `input`** (`-rtsp_transport tcp -i rtsp://cam/x` is `rtsp://cam/x`), as
+Home Assistant takes it. Every file stays below `hass.config` (an absolute path, a `..` that leaves it or a link that leaves it is refused with a note),
+at most 64 files of 4 MiB, includes four deep, 4096 cameras, and a document that expands through aliases is refused. The files are followed like the
+storage ones: a file edited into something that does not parse keeps the last cameras and says so once.
+
 ### The live API (HASAPI1 and 2: the connection, TLS, the Supervisor, the token; the stream modes come with HASAPI3 to 5)
 
 A camera the files cannot serve is asked of Home Assistant itself, over its WebSocket API

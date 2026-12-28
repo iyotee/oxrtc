@@ -154,3 +154,92 @@ pub fn ws_message(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The paths of the files one input of [`yaml_bytes`] holds, in the order of
+/// its parts (cut at [`SEPARATOR`]).
+pub const YAML_FILES: [&str; 6] =
+    ["configuration.yaml", "secrets.yaml", "cameras.yaml", "cams/a.yaml", "cams/b.yaml", "cams/sub/c.yaml"];
+
+/// A set that remembers every path it was asked for.
+struct Audited {
+    inner: files::MemSet,
+    asked: std::cell::RefCell<Vec<String>>,
+}
+
+impl files::FileSet for Audited {
+    fn read(&self, path: &str) -> Result<(Vec<u8>, files::Stamp), files::SetError> {
+        self.asked.borrow_mut().push(path.to_owned());
+        self.inner.read(path)
+    }
+
+    fn list(&self, path: &str) -> Result<(Vec<files::DirEntry>, files::Stamp), files::SetError> {
+        self.asked.borrow_mut().push(format!("{path}/"));
+        self.inner.list(path)
+    }
+}
+
+/// The harness of the `hass_yaml` target: the input is cut at [`SEPARATOR`]
+/// into the files of [`YAML_FILES`], read as a Home Assistant configuration
+/// directory held in memory. Any bytes are read or refused, no file outside
+/// the set is ever asked for, no more than [`files::MAX_FILES`] files are
+/// opened, every refusal and note is short and without control characters, the
+/// cameras are bounded, and what comes out of them is well formed (a source
+/// that parses again, a clean title, no secret in a `Debug`).
+pub fn yaml_bytes(data: &[u8]) -> Result<(), String> {
+    let mut set = files::MemSet::new();
+    for (path, part) in YAML_FILES.iter().zip(data.split(|&byte| byte == SEPARATOR)) {
+        set = set.with(path, part);
+    }
+    let audited = Audited { inner: set, asked: std::cell::RefCell::new(Vec::new()) };
+    let outcome = files::read_yaml(&audited);
+    let asked = audited.asked.borrow();
+    let reads = asked.iter().filter(|path| !path.ends_with('/')).count();
+    if reads > files::MAX_FILES {
+        return Err(format!("{reads} files opened"));
+    }
+    let known_dirs = ["/", "cams/", "cams/sub/"];
+    if let Some(stray) =
+        asked.iter().find(|path| !YAML_FILES.contains(&path.as_str()) && !known_dirs.contains(&path.as_str()))
+    {
+        // Only what `join` normalised reaches a set: a path that is absolute,
+        // has an empty or `..` component, or holds a backslash or a NUL got
+        // past it (a `..` inside a longer name is a name).
+        let bad = (stray.starts_with('/') && stray != "/")
+            || stray.split('/').any(|part| part == "..")
+            || stray.contains("//")
+            || stray.contains('\\')
+            || stray.contains('\0');
+        if bad {
+            return Err(format!("a path outside the set was asked for: {stray:?}"));
+        }
+    }
+    let read = match outcome {
+        Ok(read) => read,
+        Err(error) => {
+            let said = format!("{error} {error:?}");
+            if said.len() > 300 || said.chars().any(char::is_control) {
+                return Err(format!("an untidy refusal: {said:?}"));
+            }
+            return Ok(());
+        }
+    };
+    if read.cameras.len() > files::MAX_YAML_CAMERAS {
+        return Err(format!("{} cameras kept", read.cameras.len()));
+    }
+    if read.notes.len() > 33 || read.notes.iter().any(|note| note.len() > 400 || note.chars().any(char::is_control)) {
+        return Err("a note that is long, untidy or too many".to_owned());
+    }
+    let shown = format!("{read:?}");
+    for camera in &read.cameras {
+        for value in camera.config.values().filter_map(serde_json::Value::as_str) {
+            if value.len() >= 8 && shown.contains(value) && !camera.platform.contains(value) {
+                return Err("the value of a camera key shows in a Debug".to_owned());
+            }
+        }
+    }
+    let list = files::yaml_candidates(&read.cameras, &[]);
+    if list.len() > read.cameras.len() {
+        return Err("more candidates than cameras".to_owned());
+    }
+    list.iter().try_for_each(check_kind)
+}

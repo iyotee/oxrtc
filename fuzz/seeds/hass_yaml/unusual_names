@@ -1,0 +1,9 @@
+camera:
+  - platform: ffmpeg
+    name: 'Café Entrée - Nord #2'
+    input: rtsp://h/a
+  - platform: ffmpeg
+    name: 2
+    input: rtsp://h/b
+  - platform: ffmpeg
+    input: rtsp://h/c
