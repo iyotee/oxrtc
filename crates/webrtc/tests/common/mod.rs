@@ -18,6 +18,7 @@ use oxrtc_webrtc::{IceServer, WebRtcConfig, WebRtcServer};
 use str0m::media::MediaKind as RtcKind;
 
 mod client;
+pub mod kinesis_master;
 mod mic_client;
 pub mod paths;
 pub mod publisher;
