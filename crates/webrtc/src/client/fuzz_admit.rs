@@ -68,31 +68,44 @@ pub fn ice_candidate_line(data: &[u8]) -> Result<(), String> {
     let signalling: Option<IpAddr> = String::from_utf8_lossy(head).trim().parse().ok();
     let text = String::from_utf8_lossy(tail);
     for any in [false, true] {
-        let mut admission = Admission::new(signalling, any);
+        let admission = Admission::new(signalling, any);
         for line in text.lines().take(200) {
             check_line(&admission, line, signalling, any)?;
         }
         // The SDP route: only `a=candidate:` lines may be dropped, nothing
-        // else is touched, and what is kept passes the rule.
-        let sdp: String =
-            text.lines().take(200).map(|l| format!("a=candidate:{l}\r\n")).chain(["a=mid:0\r\n".to_owned()]).collect();
-        let kept = admission.filter_sdp(&sdp);
-        if !kept.ends_with("a=mid:0\r\n") {
-            return Err("a line that is not a candidate was dropped".into());
-        }
-        let fresh = Admission::new(signalling, any);
-        let mut candidates = 0;
-        for line in kept.lines().filter(|l| l.starts_with("a=candidate:")) {
-            candidates += 1;
-            if fresh.check(line) != Ok(()) {
-                return Err(format!("a refused candidate stayed in the SDP: {line:?}"));
+        // else is touched, and what is kept passes the rule. The lines are
+        // checked cut at `\r\n`, `\n` and a lone `\r`, and an SDP ended by
+        // each of them is tried.
+        for end in ["\r\n", "\n", "\r"] {
+            let tail = format!("a=mid:0{end}");
+            let sdp: String =
+                text.lines().take(200).map(|l| format!("a=candidate:{l}{end}")).chain([tail.clone()]).collect();
+            let kept = Admission::new(signalling, any).filter_sdp(&sdp);
+            if !kept.ends_with(&tail) {
+                return Err("a line that is not a candidate was dropped".into());
+            }
+            let fresh = Admission::new(signalling, any);
+            let mut candidates = 0;
+            for line in kept.split(['\r', '\n']).filter(|l| l.starts_with("a=candidate:")) {
+                candidates += 1;
+                if fresh.check(line) != Ok(()) {
+                    return Err(format!("a refused candidate stayed in the SDP: {line:?}"));
+                }
+            }
+            if candidates > MAX_CANDIDATES_PER_SESSION {
+                return Err(format!("{candidates} candidates kept, the bound is {MAX_CANDIDATES_PER_SESSION}"));
+            }
+            if kept.len() > sdp.len() {
+                return Err("the filtered SDP is longer than the SDP".into());
             }
         }
-        if candidates > MAX_CANDIDATES_PER_SESSION {
-            return Err(format!("{candidates} candidates kept, the bound is {MAX_CANDIDATES_PER_SESSION}"));
-        }
-        if kept.len() > sdp.len() {
-            return Err("the filtered SDP is longer than the SDP".into());
+        // Candidates hidden behind a lone CR in another line.
+        let hidden = format!("a=mid:0\r{}\r", text.replace(['\r', '\n'], " "));
+        let kept = Admission::new(signalling, any).filter_sdp(&hidden);
+        for line in kept.split(['\r', '\n']).filter(|l| l.starts_with("a=candidate:")) {
+            if Admission::new(signalling, any).check(line) != Ok(()) {
+                return Err(format!("a candidate behind a lone CR stayed: {line:?}"));
+            }
         }
     }
     // The count: whatever is offered, never more than the bound is taken.
