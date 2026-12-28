@@ -631,6 +631,15 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ffmpeg/devices"),
     ("GET", "/api/ffmpeg/hardware"),
     ("GET", "/api/ffmpeg/files"),
+    // MediaMTX's WebRTC URL layout (F11 WHIPR3).
+    ("POST", "/x/whip"),
+    ("POST", "/x/whep"),
+    ("OPTIONS", "/x/whip"),
+    ("PATCH", "/x/whip/0123456789abcdef0123456789abcdef"),
+    ("DELETE", "/x/whep/0123456789abcdef0123456789abcdef"),
+    ("GET", "/x/publish"),
+    ("GET", "/x/"),
+    ("GET", "/x"),
     ("GET", "/no/such/route"),
 ];
 

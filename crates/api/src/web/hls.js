@@ -68,7 +68,7 @@
      */
     constructor(video, url, onFail) {
       this.video = video;
-      this.url = new URL(url, location.href).href;
+      this.url = new URL(url, document.baseURI).href;
       this.onFail = onFail;
       this.abort = new AbortController();
       this.objectUrl = null;

@@ -264,6 +264,19 @@ pub fn rawargs_text(data: &[u8]) -> Result<(), String> {
     crate::rawargs::fuzz::rawargs_bytes(data)
 }
 
+/// The reader of the YUV4MPEG2 file `stream.y4m` passes on (its first byte the
+/// size of the first piece of the walk): any bytes are a header, an incomplete
+/// one or an error without a panic, the same way twice; a header is small and
+/// its numbers bounded, and the frames after it are walked to the same end
+/// whatever the way the bytes are cut.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn y4m_header(data: &[u8]) -> Result<(), String> {
+    crate::y4m_fuzz::y4m_bytes(data)
+}
+
 /// The check of the file an `ffmpeg:` source reads (its first byte the flags:
 /// bit 0 reads the text by Windows' rules): refused, or a regular file under
 /// the root handed over as `file:` and its canonical path, never an option, no
