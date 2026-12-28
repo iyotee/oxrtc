@@ -2087,12 +2087,19 @@ dependencies = [
 name = "oxrtc-hooks"
 version = "0.3.0"
 dependencies = [
+ "aws-lc-rs",
+ "bytes",
  "fastrand",
  "getrandom 0.3.4",
  "oxrtc-core",
+ "oxrtc-http-client",
+ "oxrtc-net",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "url",
 ]
 

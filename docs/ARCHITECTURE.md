@@ -338,9 +338,22 @@ reads), `url.rs` (`HookUrl`, displayed as scheme, host and port only: the URL is
 `UrlTemplate`), `secret.rs` (`whsec_` base64 or raw text), `config.rs` (`Endpoint`, every
 limit of a rule checked at load, every error naming a key and never a value), `sugar.rs`
 (the per-stream `on_*` keys compiled into rules) and `section.rs` (`HooksConfig`, the
-section as a whole: environment variables read at load, the self-delivery check). The
-delivery engine and the transport are the next steps; the core's emission waits for
-F21O1's bus (no second bus is built).
+section as a whole: environment variables read at load, the self-delivery check). F23 HKA3
+adds the delivery engine (D231): `queue.rs` (one bounded queue per endpoint, the order of a
+stream kept across a retry, expiry and `drop_oldest`/`drop_new`), `guard.rs` (the token bucket
+and the circuit breaker), `retry.rs` (what an answer means, the jittered backoff, `Retry-After`
+as seconds or a date), `sign.rs` (Standard Webhooks, HMAC-SHA256 through aws-lc-rs, already
+linked through rustls), `deliver.rs` (the request an endpoint's rule makes of an event or a
+batch), `scrub.rs` (what of a receiver's answer may be kept), `stats.rs` (counters by outcome
+and by drop reason, a ring of 200 deliveries), `watch.rs` (the events the engine makes itself:
+keepalive, unwatched, source failed and recovered, on the caller's clock), `transport.rs` (the
+`Transport` trait and `CallerTransport`, one `HttpCaller` per endpoint), `engine.rs` and
+`worker.rs` (`Engine::emit` takes a few short locks and wakes a task, it never waits for a
+receiver; one task per endpoint). The core's emission waits for F21O1's bus (no second bus is
+built); `Engine::emit` is what the binary's adapters call (HKA4). `crates/http-client` gains
+`oneshot.rs`: `HttpCaller`, one request with a body and the start of its answer, with no
+redirect, no credential, a deadline over the whole call, an answer read up to 64 KiB, a pool
+of 4 kept connections per origin and errors that never quote the address.
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`

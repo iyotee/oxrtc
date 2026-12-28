@@ -8,25 +8,37 @@
 //! ([`mediamtx`]), measured on MediaMTX 1.21.3.
 //!
 //! A helper crate like `oxrtc-net`: the binary and the API depend on it, no
-//! protocol crate does. No network I/O and no command is ever run here (a
-//! hook is a web request; command hooks are not built).
+//! protocol crate does. The delivery engine sends web requests through
+//! `oxrtc-http-client` and nothing else: no command is ever run (a hook is a
+//! web request; command hooks are not built).
 
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod deliver;
+pub mod engine;
 pub mod event;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+pub mod guard;
 pub mod kind;
 pub mod mediamtx;
+pub mod queue;
 pub mod render;
+pub mod retry;
 pub mod rfc3339;
+pub mod scrub;
 pub mod secret;
 pub mod section;
 pub mod select;
+pub mod sign;
+pub mod stats;
 pub mod sugar;
 pub mod template;
+pub mod transport;
 pub mod url;
+pub mod watch;
+mod worker;
 
 #[cfg(test)]
 mod catalogue_doc_tests;

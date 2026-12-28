@@ -1321,6 +1321,7 @@ The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/
 | `onvif` | WS-Discovery and the ONVIF device client |
 | `tplink` | the Tapo and Vigi session layer |
 | `hass` | the Home Assistant connection and the `hass:` camera adapters |
+| `hooks` | the web hooks delivery engine (F23): an endpoint failing or recovering, events dropped (by endpoint name and reason, never the address) |
 
 ```yaml
 log:

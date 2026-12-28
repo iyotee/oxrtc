@@ -12879,6 +12879,41 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
 
+## D231 - Web hook delivery: at least once, bounded, signed, never followed, never spooled (F23 HKA3, 2026-12-28)
+
+**What MediaMTX 1.21.3 does** (`internal/externalcmd`, read, and measured by the choreography of `bench/hooks/matrix.py`). A hook is a
+process: no deadline, no limit on how many run at once, no queue, no order between two events of one path, no signature, no record of
+what ran or how it ended. The only retry is the `*Restart` flag, which starts the same command again 5 s after it exits, with no
+bound. Its HTTP authentication callback (`auth/manager.go`) is the one place it makes a request itself: a new transport per call, a
+128 KiB body cap, no retry. **What go2rtc 1.9.15 does.** `expr:` has a fetch with a 5 s timeout, an unbounded body and no retry; no
+event is ever sent.
+
+**What oxrtc does.** `crates/hooks` delivers every event to each endpoint whose rule takes it, through its own bounded queue and
+task (`engine.rs`, `worker.rs`, `queue.rs`): at least once, at most `retries + 1` attempts of one event to one endpoint (4 retries,
+0.5 s doubling to `retry_max_ms`, each plus or minus 25 %), the same event id on every attempt and `X-Oxrtc-Attempt` counting them. A
+2xx succeeds; 408, 425, 429 (its `Retry-After`, seconds or a date, honoured up to `retry_max_ms`), every 5xx, a refused
+connection, a reset, a TLS failure and a timeout are retried; any other 4xx is final; a redirect is a final failure and is **never
+followed** (it would send a body and a signature somewhere the operator did not write). The events of one stream go to one endpoint in order (the head is retried while its successors wait),
+different streams in parallel up to `concurrency` and `hooks.max_in_flight`. The queue holds 256 events by default, a full queue drops the
+oldest waiting event (`drop_oldest`) or the new one (`drop_new`), an event older than `retry_window_seconds` when its turn comes expires,
+a token bucket bounds how fast events are accepted, and every drop is counted by reason (`full`, `expired`, `shutdown`, `rate`,
+`flushed`). Five failures in a row make an endpoint *suspect*: one probe at a time, spaced 1 s doubling to 60 s, until one succeeds.
+A body is signed with Standard Webhooks (HMAC-SHA256 over `id.timestamp.body`, `whsec_` secrets, two signatures during a rotation),
+which the specification's own Python library verifies (`crates/hooks/tests/standardwebhooks.rs`). A request leaves through
+`oxrtc-http-client`'s `HttpCaller` (`oneshot.rs`): `http` and `https` only, no redirect, no credential in the address, a deadline over the
+whole call, the answer read up to 64 KiB (a longer one cut and its connection closed, so a hostile receiver cannot hold the task or a
+pool slot) and 1 KiB of it kept for the delivery log after secrets, long tokens, echoed pieces of the request's own address and control
+characters are removed; the certificate is verified by default, with a private authority, a pinned digest or an explicit `insecure`.
+Shutdown gives the queues `hooks.shutdown_flush_ms` to empty, then drops the rest and counts it. **Nothing is written to disk**: an
+event about live state is stale after a restart, and a spool would be a store to bound, secure and expire (owner question 4 of the plan
+stands). The engine also makes four events itself: `server.keepalive`, `stream.unwatched`, `source.failed` and `source.recovered`.
+
+**Why this is the same or better.** MediaMTX has no deadline, no bound, no order and no retry; go2rtc has no event. oxrtc bounds time
+(deadline, connect timeout, retry window), bytes (64 KiB read, 16 KiB event, 256 KiB batch), queue length and attempts, and one event
+costs at most `retries + 1` requests to each of at most 32 endpoints. A receiver can prove who sent a request and drop a replay by its
+id. The one thing MediaMTX does that this does not is run a program: command hooks are not built (CLAUDE.md forbids a shell), and
+`docs/HOOKS.md` shows how each of its `runOn*` keys becomes an endpoint.
+
 ## D228 - Cameras written in Home Assistant's YAML: a bounded reader of the `camera:` keys only, and what is not read (N-HASS HASIMP3, 2026-12-28)
 
 **Context.** A camera of the `ffmpeg` platform (and, on an older installation, `generic`, `mjpeg`, `uvc`...) lives in `configuration.yaml` or a file it

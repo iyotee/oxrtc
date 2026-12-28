@@ -1,6 +1,6 @@
 [package]
 name = "oxrtc-hooks"
-description = "Web hooks of oxrtc (F23): the event catalogue, the envelope, and the table that maps MediaMTX's runOn* hooks onto it. No network I/O in this part."
+description = "Web hooks of oxrtc (F23): the event catalogue, the envelope, the configuration, and the delivery engine (queues, retries, signatures) over oxrtc-http-client."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,9 +18,19 @@ serde_json = "1"
 thiserror.workspace = true
 oxrtc-core.workspace = true
 url = "2.5"
+bytes.workspace = true
+tracing.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["rt", "sync", "time", "macros"] }
+# The Standard Webhooks signature (HMAC-SHA256): already linked through rustls
+# and used by the auth and rtmp crates, so no crate is new in the lock.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+oxrtc-http-client = { path = "../http-client", version = "0.3.0" }
+oxrtc-net.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util", "net", "io-util"] }
 
 [lints]
 workspace = true
