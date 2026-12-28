@@ -7,9 +7,10 @@
 
 use std::collections::BTreeMap;
 
-/// go2rtc's defaults, verbatim (and `hls`, which is oxrtc's), minus `bin` (a separate setting here), the
-/// hardware encoders (`#hardware=` is not supported), and `-fflags nobuffer`
-/// in `rtsp` (D11).
+/// go2rtc's defaults, verbatim (and `hls`, which is oxrtc's), minus `bin` (a separate setting here) and
+/// `-fflags nobuffer` in `rtsp` (D11), plus the encoders of `#hardware`
+/// (`<codec>/<engine>`: go2rtc's fifteen, then oxrtc's for `qsv`, `amf` and
+/// `mf`, F16 FFHW3).
 const DEFAULTS: &[(&str, &str)] = &[
     ("global", "-hide_banner"),
     ("timeout", "5"),
@@ -74,6 +75,40 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("pcml/8000", "-c:a pcm_s16le -ar:a 8000 -ac:a 1"),
     ("pcml/16000", "-c:a pcm_s16le -ar:a 16000 -ac:a 1"),
     ("pcml/44100", "-c:a pcm_s16le -ar:a 44100 -ac:a 1"),
+    // hardware Intel and AMD on Linux
+    // better not to set `-async_depth:v 1` like for QSV, because framedrops
+    // `-bf 0` - disable B-frames is very important
+    ("h264/vaapi", "-c:v h264_vaapi -g 50 -bf 0 -profile:v high -level:v 4.1 -sei:v 0"),
+    ("h265/vaapi", "-c:v hevc_vaapi -g 50 -bf 0 -profile:v main -level:v 5.1 -sei:v 0"),
+    ("mjpeg/vaapi", "-c:v mjpeg_vaapi"),
+    // hardware Raspberry
+    ("h264/v4l2m2m", "-c:v h264_v4l2m2m -g 50 -bf 0"),
+    ("h265/v4l2m2m", "-c:v hevc_v4l2m2m -g 50 -bf 0"),
+    // hardware Rockchip (hevc has no profile setting)
+    ("h264/rkmpp", "-c:v h264_rkmpp -g 50 -bf 0 -profile:v high -level:v 4.1"),
+    ("h265/rkmpp", "-c:v hevc_rkmpp -g 50 -bf 0 -profile:v main -level:v 5.1"),
+    ("mjpeg/rkmpp", "-c:v mjpeg_rkmpp"),
+    // hardware NVidia on Linux and Windows
+    // preset=p2 - faster, tune=ll - low latency
+    ("h264/cuda", "-c:v h264_nvenc -g 50 -bf 0 -profile:v high -level:v auto -preset:v p2 -tune:v ll"),
+    ("h265/cuda", "-c:v hevc_nvenc -g 50 -bf 0 -profile:v main -level:v auto"),
+    // hardware Intel on Windows
+    ("h264/dxva2", "-c:v h264_qsv -g 50 -bf 0 -profile:v high -level:v 4.1 -async_depth:v 1"),
+    ("h265/dxva2", "-c:v hevc_qsv -g 50 -bf 0 -profile:v main -level:v 5.1 -async_depth:v 1"),
+    ("mjpeg/dxva2", "-c:v mjpeg_qsv"),
+    // hardware macOS
+    ("h264/videotoolbox", "-c:v h264_videotoolbox -g 50 -bf 0 -profile:v high -level:v 4.1"),
+    ("h265/videotoolbox", "-c:v hevc_videotoolbox -g 50 -bf 0 -profile:v main -level:v 5.1"),
+    // oxrtc's: Intel Quick Sync through oneVPL (Windows and Linux), AMD's AMF
+    // and Windows Media Foundation (Windows). The pictures are decoded and
+    // filtered in system memory, which these encoders read.
+    ("h264/qsv", "-c:v h264_qsv -g 50 -bf 0 -profile:v high -level:v 4.1 -async_depth:v 1"),
+    ("h265/qsv", "-c:v hevc_qsv -g 50 -bf 0 -profile:v main -level:v 5.1 -async_depth:v 1"),
+    ("mjpeg/qsv", "-c:v mjpeg_qsv"),
+    ("h264/amf", "-c:v h264_amf -g 50 -bf 0 -profile:v high -level:v 4.1 -usage lowlatency"),
+    ("h265/amf", "-c:v hevc_amf -g 50 -profile:v main -level:v 5.1 -usage lowlatency"),
+    ("h264/mf", "-c:v h264_mf -g 50 -bf 0"),
+    ("h265/mf", "-c:v hevc_mf -g 50 -bf 0"),
 ];
 
 /// go2rtc's built-in templates as oxrtc keeps them, in their order: what

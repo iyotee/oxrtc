@@ -4,17 +4,20 @@
 //! - [`probe`]: [`HardwareProbe`], which tries each engine with one real
 //!   second of encoding and remembers the answer.
 //!
-//! Nothing here is wire-visible yet: `#hardware` (FFHW3) and
-//! `GET /api/ffmpeg/hardware` (FFAPI1) are built on it.
+//! - [`transform`]: what an engine changes in a source's arguments, go2rtc's
+//!   `MakeHardware` (`#hardware`, FFHW3), and [`Request`], what the source asks.
 
 mod engine;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzz;
 mod probe;
+mod request;
 pub(crate) mod run;
+pub(crate) mod transform;
 
 pub use engine::{Codec, Engine, Platform, Probe};
 pub use probe::{HardwareProbe, LIMIT, PARALLEL, ProbeRow, RETRY, TTL, WHY_BYTES};
+pub use request::Request;
 
 /// The FFmpeg of `OXRTC_FFMPEG` or this PC's default, `None` (the test skips)
 /// when it is not there.

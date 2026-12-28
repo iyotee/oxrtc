@@ -233,7 +233,7 @@ fn text_from_the_source_never_becomes_arguments() {
     assert!(refused("ffmpeg:rtsp://cam/x#timeout=5 -y").contains("timeout"));
     assert!(refused("ffmpeg:rtsp://cam/x#timeout=0").contains("timeout"));
     assert!(refused("ffmpeg:rtsp://cam/x#video=h264#bitrate=1M -y").contains("bitrate"));
-    assert!(refused("ffmpeg:rtsp://cam/x#video=h264#hardware=vaapi").contains("hardware"));
+    assert!(refused("ffmpeg:rtsp://cam/x#video=h264#hardware=nvenc").contains("hardware"));
     assert!(refused("ffmpeg:rtsp://cam/x#video=h264#drawtext=textfile=/etc/passwd").contains("drawtext"));
     assert!(refused("ffmpeg:rtsp://cam/x#video").contains("needs a value"));
     // Named templates are fine, a custom one included.

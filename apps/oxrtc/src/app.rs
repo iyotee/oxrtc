@@ -588,11 +588,8 @@ impl App {
         };
         let playback = Playback { player: Arc::new(factory.audio_player()), policy };
         // `GET /api/ffmpeg*`: the probes, under the file's access policy (F16 FFAPI1, FFAPI2).
-        let probes = crate::ffmpeg_probes::Probes::new(
-            factory.clone(),
-            oxrtc_ffmpeg::hardware::HardwareProbe::new(&ffmpeg),
-            access,
-        );
+        // The probe is the factory's own: `#hardware` and the route read one answer (F16 FFHW3).
+        let probes = crate::ffmpeg_probes::Probes::new(factory.clone(), factory.hardware(), access);
         let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);
         if !set {
             return Err(StartError::Config("source factories set twice".into()));

@@ -62,6 +62,7 @@ async fn a_source_built_before_the_probe_is_refused_when_it_runs() {
         limiter: factory.limiter.clone(),
         target: Arc::new(Nowhere),
         caps: factory.caps.clone(),
+        hardware: factory.hardware(),
     };
     let refused = driver("ffmpeg:rtsp://192.0.2.10/live#video=h264").arguments("", None).await.unwrap_err();
     assert!(matches!(&refused, SourceError::Unsupported(why) if why.contains("libx264")), "{refused:?}");
@@ -78,4 +79,40 @@ async fn an_ffmpeg_that_cannot_be_asked_refuses_nothing() {
     );
     assert!(factory.caps().await.is_none());
     assert!(built(&factory, "ffmpeg:rtsp://192.0.2.10/live#video=h264").is_ok());
+}
+
+/// `#hardware=cuda` on an FFmpeg built without `h264_nvenc` (F16 FFHW3): refused
+/// at build once the probe is read, at run before it, naming the engine and the
+/// encoder; the same source in software is not refused for it.
+#[tokio::test]
+async fn a_named_engine_whose_encoder_is_missing_is_refused_naming_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let factory = factory_without("h264_nvenc", dir.path());
+    assert!(built(&factory, "ffmpeg:rtsp://192.0.2.10/live#video=h264#hardware=cuda").is_ok());
+    factory.caps().await.expect("the fake answers");
+    let refused = built(&factory, "ffmpeg:rtsp://192.0.2.10/live#video=h264#hardware=cuda").unwrap_err();
+    let SpecError::Invalid(why) = &refused else { panic!("{refused:?}") };
+    assert!(why.contains("#hardware=cuda") && why.contains("h264_nvenc"), "{why}");
+    assert_eq!(built(&factory, "ffmpeg:rtsp://192.0.2.10/live#video=h264"), Ok(()));
+    // H.265 on the same engine has its encoder.
+    assert_eq!(built(&factory, "ffmpeg:rtsp://192.0.2.10/live#video=h265#hardware=cuda"), Ok(()));
+
+    let driver = FfmpegDriver {
+        label: String::new(),
+        plan: plan(
+            &SourceSpec::parse("ffmpeg:rtsp://192.0.2.10/live#video=h264#hardware=cuda").unwrap(),
+            &Templates::new(&BTreeMap::new()),
+            "127.0.0.1:8554",
+            "camera",
+        )
+        .unwrap(),
+        launch: factory.launch.clone(),
+        start_timeout: Duration::from_secs(5),
+        limiter: factory.limiter.clone(),
+        target: Arc::new(Nowhere),
+        caps: factory.caps.clone(),
+        hardware: factory.hardware(),
+    };
+    let refused = driver.arguments("", None).await.unwrap_err();
+    assert!(matches!(&refused, SourceError::Unsupported(why) if why.contains("#hardware=cuda")), "{refused:?}");
 }

@@ -17,13 +17,16 @@ use oxrtc_core::spec::{MAX_TIMEOUT_SECS, timeout_secs};
 use oxrtc_core::{Codec, ConsumerClass, Declared, MediaKind, QUEUE_QUERY_KEY, SourceSpec, SpecError};
 
 use crate::Caps;
+use crate::args_assemble::{Assembled, Pieces, Recipe};
+use crate::filters::chain::FilterChain;
+use crate::hardware::{Codec as HwCodec, Engine, Request};
 use crate::split::quote_split;
 use crate::templates::Templates;
 
 /// Placeholder of the input URL in input templates.
 const INPUT: &str = "{input}";
 /// Placeholder of the publication URL in the output template.
-const OUTPUT: &str = "{output}";
+pub(crate) const OUTPUT: &str = "{output}";
 /// What an input that reads a stream of this server by name starts with: no
 /// frame-rate guess. FFmpeg reads 20 pictures to guess a stream's rate before
 /// it opens it, unless the stream says it, and the relay says it in its
@@ -63,6 +66,9 @@ pub(crate) struct Plan {
     remakes: Option<String>,
     /// The output is Motion JPEG on FFmpeg's standard output ([`Plan::pipes`]).
     pipe: bool,
+    /// The pieces to join again for a hardware engine, when the source says
+    /// `#hardware` and has an encoder an engine can take (F16 FFHW3).
+    recipe: Option<Box<Recipe>>,
     /// The local files the input reads, checked against `roots` (F16 FFIN3).
     files: Vec<crate::paths::ReadFile>,
     /// `ffmpeg.allow_files`, to resolve `files` again before each run.
@@ -112,8 +118,50 @@ impl Plan {
     /// [`RELAY_INPUT`]; and a `-re` input gets the flag that turns off the
     /// burst of the FFmpeg releases that have one.
     pub(crate) fn args_reading_as(&self, output: &str, credential: Option<(&str, &str)>, caps: &Caps) -> Vec<String> {
-        let mut args = self.args.clone();
-        for &slot in &self.output_slots {
+        self.finish(self.args.clone(), &self.output_slots, output, credential, caps)
+    }
+
+    /// [`args_reading_as`](Self::args_reading_as) for the source encoded by
+    /// `engine` (`#hardware`, F16 FFHW3): go2rtc's `MakeHardware` on its
+    /// pieces. The source as written when it asks for no engine, when
+    /// `engine` is [`Engine::Software`] or when `engine` has no template for
+    /// one of its codecs ([`hardware_lacks`](Self::hardware_lacks)).
+    pub(crate) fn args_for(
+        &self,
+        engine: Engine,
+        output: &str,
+        credential: Option<(&str, &str)>,
+        caps: &Caps,
+    ) -> Vec<String> {
+        match self.recipe.as_ref().and_then(|recipe| recipe.assemble(engine).ok()) {
+            Some(Assembled { args, output_slots }) => self.finish(args, &output_slots, output, credential, caps),
+            None => self.args_reading_as(output, credential, caps),
+        }
+    }
+
+    /// What `#hardware` asks for and the codec an engine would encode (the
+    /// first of the source's software encoders), `None` when the source asks
+    /// for none or has no encoder an engine can take (a `copy`).
+    pub(crate) fn hardware(&self) -> Option<(Request, HwCodec)> {
+        let recipe = self.recipe.as_ref()?;
+        Some((recipe.request?, recipe.codec()?))
+    }
+
+    /// The codec `engine` has no template for, which leaves the source in
+    /// software (go2rtc writes an empty line in the encoder's place).
+    pub(crate) fn hardware_lacks(&self, engine: Engine) -> Option<HwCodec> {
+        self.recipe.as_ref()?.lacks(engine)
+    }
+
+    fn finish(
+        &self,
+        mut args: Vec<String>,
+        output_slots: &[usize],
+        output: &str,
+        credential: Option<(&str, &str)>,
+        caps: &Caps,
+    ) -> Vec<String> {
+        for &slot in output_slots {
             if let Some(arg) = args.get_mut(slot) {
                 *arg = arg.replace(OUTPUT, output);
             }
@@ -192,6 +240,10 @@ impl Plan {
     }
 }
 
+fn hardware_request(query: &Query<'_>) -> Result<Option<Request>, SpecError> {
+    query.first("hardware").map_or(Ok(None), |value| Request::parse(value).map_err(SpecError::Invalid))
+}
+
 fn invalid(message: impl Into<String>) -> SpecError {
     SpecError::Invalid(message.into())
 }
@@ -222,10 +274,8 @@ impl<'a> Query<'a> {
 /// through the RTSP server at `relay`.
 pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner: &str) -> Result<Plan, SpecError> {
     let query = Query(spec.fragments().collect());
-    for key in ["hardware", "drawtext"] {
-        if query.has(key) {
-            return Err(invalid(format!("ffmpeg: #{key} is not supported")));
-        }
+    if query.has("drawtext") {
+        return Err(invalid("ffmpeg: #drawtext is not supported"));
     }
     for key in ["video", "audio", "raw", "input", "width", "height", "timeout", "bitrate", "rotate", "query", "threads"]
     {
@@ -272,22 +322,26 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
             }
         }
     }
-    let mut filters: Vec<String> = Vec::new();
+    let mut filters = FilterChain::new();
     let (width, height) = (query.first("width"), query.first("height"));
     if width.is_some() || height.is_some() {
         let side = |v: Option<&str>| v.map_or(Ok("-1".to_owned()), parse_dimension);
-        filters.push(format!("scale={}:{}", side(width)?, side(height)?));
+        filters.add(format!("scale={}:{}", side(width)?, side(height)?));
     }
     if let Some(rotate) = query.first("rotate") {
         match rotate {
-            "90" => filters.push("transpose=1".into()),
-            "180" => filters.push("transpose=1,transpose=1".into()),
-            "-90" | "270" => filters.push("transpose=2".into()),
+            "90" => filters.add("transpose=1"),
+            "180" => filters.add("transpose=1,transpose=1"),
+            "-90" | "270" => filters.add("transpose=2"),
             _ => {}
         }
     }
-    filters.extend(layouts.iter().map(|chain| (*chain).to_owned()));
-    filters.extend(inline_filters);
+    for chain in layouts {
+        filters.add_software(chain);
+    }
+    for chain in inline_filters {
+        filters.add_software(chain);
+    }
     for video in &videos {
         codecs.push(codec_args(templates, MediaKind::Video, video)?);
     }
@@ -304,9 +358,6 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         (false, true) => codecs.push("-an".into()),
         (false, false) => {}
     }
-    if videos.len() > 1 || audios.len() > 1 {
-        map_each_codec(&mut codecs);
-    }
     let transcodes =
         query.has("raw") || !filters.is_empty() || videos.iter().chain(&audios).any(|value| *value != "copy");
 
@@ -315,37 +366,34 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
 
     // `rtsp://127.0.0.1:8554/x` names no user: the authority ends at the `/`.
     let relay_input = local.then(|| input_url.clone());
-    let mut args = split(templates.get("global").unwrap_or_default())?;
-    let input_start = args.len();
+    let global = split(templates.get("global").unwrap_or_default())?;
     // Only a stream read by name: its URL says `source=ffmpeg:`, and the
     // relay holds the answer of the reader that says so until it knows the
     // pace to announce. A relay URL the operator wrote says nothing of the
     // kind, is answered at once, and keeps FFmpeg's guess.
-    let rate_guess_at = (local && is_plain_name(spec.target())).then_some(input_start);
-    args.extend(split(&input)?);
-    for arg in args.iter_mut().skip(input_start) {
+    let rate_guess_at = (local && is_plain_name(spec.target())).then_some(global.len());
+    let mut input_args = split(&input)?;
+    for arg in &mut input_args {
         *arg = arg.replace(INPUT, &input_url);
-    }
-    for codec in &codecs {
-        args.extend(split(codec)?);
-    }
-    if !filters.is_empty() {
-        args.push("-vf".into());
-        args.push(filters.join(","));
     }
     let output = if pipe { "output/mjpeg" } else { "output" };
     let output_args = split(templates.get(output).ok_or_else(|| invalid(format!("ffmpeg: no {output} template")))?)?;
     let count = query.first("threads").map(parse_threads).transpose()?;
-    let count = count.as_deref().unwrap_or(crate::x264::THREADS);
-    let threads = crate::x264::threads_unless_said_as(&args, &output_args, count);
-    args.extend(threads);
-    let output_start = args.len();
-    args.extend(output_args);
-    let output_slots: Vec<usize> =
-        (output_start..args.len()).filter(|&i| args.get(i).is_some_and(|a| a.contains(OUTPUT))).collect();
-    if output_slots.is_empty() && !pipe {
-        return Err(invalid("ffmpeg: the output template has no {output}"));
-    }
+    let threads = count.unwrap_or_else(|| crate::x264::THREADS.to_owned());
+    let pieces = Pieces {
+        global,
+        input: input_args,
+        codecs,
+        filters,
+        output: output_args,
+        threads,
+        multi: videos.len() > 1 || audios.len() > 1,
+        pipe,
+    };
+    let request = hardware_request(&query)?;
+    let recipe = Recipe::new(pieces, request, |name| templates.get(name).map(str::to_owned))?;
+    let Assembled { args, output_slots } = recipe.assemble(Engine::Software)?;
+    let recipe = (request.is_some() && recipe.codec().is_some()).then(|| Box::new(recipe));
     Ok(Plan {
         args,
         output_slots,
@@ -357,6 +405,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         transcodes,
         remakes,
         pipe,
+        recipe,
         files: Vec::new(),
         roots: Vec::new(),
         devices: Vec::new(),
@@ -491,7 +540,7 @@ fn codec_args(templates: &Templates, kind: MediaKind, value: &str) -> Result<Str
 
 /// go2rtc's multi-codec mode: each `-c:v`/`-c:a` maps the first input track
 /// of its kind to a numbered output stream.
-fn map_each_codec(codecs: &mut [String]) {
+pub(crate) fn map_each_codec(codecs: &mut [String]) {
     let (mut video, mut audio) = (0, 0);
     for codec in codecs.iter_mut() {
         if codec.starts_with("-c:v ") {
@@ -523,7 +572,7 @@ fn declared(videos: &[&str], audios: &[&str]) -> Option<Declared> {
     Some(out)
 }
 
-fn split(text: &str) -> Result<Vec<String>, SpecError> {
+pub(crate) fn split(text: &str) -> Result<Vec<String>, SpecError> {
     quote_split(text).map_err(|e| invalid(format!("ffmpeg: template: {e}")))
 }
 
@@ -584,6 +633,9 @@ mod hls_tests;
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_hardware_tests.rs"]
+mod hardware_tests;
 #[cfg(test)]
 #[path = "args_inline_tests.rs"]
 mod inline_tests;
