@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use common::http::Request;
-use common::raw::{first_byte, read_chunked};
+use common::raw::first_byte;
 use common::*;
 use oxrtc::App;
 use oxrtc_api::config::parse;
@@ -42,9 +42,42 @@ fn walked(body: &[u8]) -> (oxrtc_ffmpeg::Y4mHeader, u64) {
 }
 
 /// What `path` answers: the status line, and what `GET` read of the body in `seconds`.
+/// The `seconds` run from the head, not from the request: a debug build on a loaded machine spends many
+/// seconds starting FFmpeg, and the route answers only once the first bytes are checked.
 async fn get(api: SocketAddr, path: &str, seconds: u64) -> (String, Vec<u8>) {
-    let (head, body) = read_chunked(api, path.to_owned(), seconds, true).await;
-    (head.lines().next().unwrap_or_default().to_owned(), body)
+    let mut stream = TcpStream::connect(api).await.unwrap();
+    let credential = base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{PASS}"));
+    let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {credential}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    let mut buffer = [0u8; 16384];
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let mut head_end = None;
+    while let Ok(Ok(n)) = tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await {
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buffer[..n]);
+        if head_end.is_none() {
+            head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4);
+            if head_end.is_some() {
+                deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+            }
+        }
+    }
+    let split = head_end.expect("a response head");
+    let status = String::from_utf8_lossy(&raw[..split]).lines().next().unwrap_or_default().to_owned();
+    let mut body = Vec::new();
+    let mut rest = &raw[split..];
+    while let Some(end) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size = usize::from_str_radix(std::str::from_utf8(&rest[..end]).unwrap().trim(), 16).unwrap();
+        if size == 0 || rest.len() < end + 2 + size + 2 {
+            break;
+        }
+        body.extend_from_slice(&rest[end + 2..end + 2 + size]);
+        rest = &rest[end + 2 + size + 2..];
+    }
+    (status, body)
 }
 
 /// A reader that keeps its response open and says the status: not read, so the
@@ -64,6 +97,14 @@ async fn hold(api: SocketAddr, path: &str) -> (u16, TcpStream) {
         head.push(byte[0]);
     }
     let status = String::from_utf8_lossy(&head)[9..12].parse().unwrap();
+    if status >= 500 {
+        // What the server says of its own failure, for the log of a red run.
+        let mut said = [0u8; 400];
+        let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut said))
+            .await
+            .map_or(0, Result::unwrap_or_default);
+        eprintln!("y4m: {status} says {:?}", String::from_utf8_lossy(&said[..n]));
+    }
     (status, stream)
 }
 
