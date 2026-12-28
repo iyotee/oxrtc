@@ -16,7 +16,7 @@ use crate::args::{Plan, plan};
 use crate::caps::probe::CapsProbe;
 use crate::limiter::Limiter;
 use crate::native::{AudioHttp, NativeDriver};
-use crate::process::{Launch, Process, Tail, command, drain, spawn};
+use crate::process::{Launch, Process, Tail, command, drain, spawn_as};
 use crate::templates::Templates;
 use crate::{FfmpegConfig, PublishTarget};
 
@@ -219,7 +219,7 @@ impl FfmpegDriver {
         tracing::debug!(source = %self.label, "ffmpeg: starting");
         // Dropping `process` (the run cancelled or dropped by the core) kills
         // FFmpeg and whatever it started.
-        let mut process = spawn(command(&launch, &args, Stdio::null(), Stdio::null()), &launch.bin)
+        let mut process = spawn_as("source", command(&launch, &args, Stdio::null(), Stdio::null()), &launch.bin)
             .await
             .map_err(|e| SourceError::Unreachable(format!("ffmpeg: {e}")))?;
         let tail = Tail::default();

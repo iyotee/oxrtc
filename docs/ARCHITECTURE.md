@@ -237,6 +237,12 @@ by namespace and key, no I/O); the binary's implementation is
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
 
+The core also holds the census of long-lived tasks (`tasks.rs`: `spawn_named`, `track`, `census`, the runtime's
+numbers; 4,096 listed at most), the panic counter (`panics.rs`: a hook that counts and remembers where, never what)
+and the list of FFmpeg processes (`children.rs`, filled by `oxrtc-ffmpeg`'s one start point), which
+`GET /api/stack` (`crates/api/src/stack.rs`) and `GET /api/v1/diagnostics` (`crates/api/src/diagnostics/`: `zip.rs`,
+`mask.rs`, `sections.rs`; F21D4, D221) read.
+
 `crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152, F21D3, D170) is the span
 profiler, the optional native sampler and the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
 heap profile's encoder (`heap.rs`: owner chains and the bytes each holds, over

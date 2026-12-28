@@ -23,6 +23,22 @@ pub trait ProcessProbe: Send + Sync + std::fmt::Debug {
     /// The process's threads by name, with how many carry each, when this
     /// system tells it.
     fn threads(&self) -> Option<Vec<(String, u64)>>;
+    /// The process's threads one by one, with their CPU time where this
+    /// system says it (`GET /api/stack`, F21D4).
+    fn thread_table(&self) -> Option<Vec<ThreadRow>> {
+        None
+    }
+}
+
+/// One thread of the process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadRow {
+    /// The system's id of the thread.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// The CPU time it has used (user and system), in seconds, when known.
+    pub cpu_seconds: Option<f64>,
 }
 
 /// The accounts now. `resident` is the process's resident memory: what the

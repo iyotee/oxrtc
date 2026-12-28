@@ -28,7 +28,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::FfmpegConfig;
 use crate::limiter::Limiter;
-use crate::process::{Launch, Tail, command, drain, spawn};
+use crate::process::{Launch, Tail, command, drain, spawn_as};
 use crate::split::quote_split;
 use crate::templates::Templates;
 
@@ -170,9 +170,10 @@ impl Stills {
 
     async fn encode(&self, args: &[String], input: Bytes) -> Result<Bytes, StillError> {
         // Dropped on every way out (the 10 s limit included): FFmpeg is killed.
-        let mut process = spawn(command(&self.launch, args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
-            .await
-            .map_err(StillError::Spawn)?;
+        let mut process =
+            spawn_as("stills", command(&self.launch, args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
+                .await
+                .map_err(StillError::Spawn)?;
         let child = &mut process.child;
         let (Some(mut stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())

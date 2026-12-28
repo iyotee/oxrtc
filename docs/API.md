@@ -172,6 +172,23 @@ binary keeps no log in memory.
 Forgets the lines kept in memory (the process's own output is untouched):
 `200 OK`.
 
+### `GET /api/stack`
+
+What the server is doing and what is stuck (F21D4), as go2rtc's `/api/stack`
+answers it for its goroutines, in plain text, `Cache-Control: no-store`, behind
+the API's credential. In order: the tasks by kind (listeners, sources, sessions,
+workers: the long-lived tasks the server names, `oxrtc_core::tasks`) and the
+forty oldest with their label (a kind, a stream name and an index, never an
+address), the runtime's numbers (workers, tasks alive, global queue), the
+threads with their CPU seconds where the system says it (Linux), the panic
+counter and where the last panic was (never its message), every stream with its
+sources (scheme only, state, the age of the last frame, frames, failures, the
+last error redacted), the FFmpeg processes with pid, role and age, the readers
+by kind, and a last line `Total: N tasks, M threads`. A source stuck on a camera
+that stopped sending shows as a last-frame age that only grows. At most 4,096
+tasks are listed; a task past the cap is still counted. The same text is
+`stack.txt` of `GET /api/v1/diagnostics`.
+
 ### `POST /api/restart`
 
 **`api.allow_restart`** (`403` otherwise). The file is read and checked
@@ -1260,6 +1277,24 @@ server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
 
+### `GET /api/v1/diagnostics`
+
+The support bundle (F21D4): a zip, stored entries, 8 MiB at most, to attach to
+a bug report. It holds `README.txt`, `versions.txt` (oxrtc, the Rust compiler,
+FFmpeg's release, the system, the CPU count), `config.yaml` (the effective
+configuration, every value with its source), `listeners.json`, `limits.json`,
+`sessions.txt` (the readers by kind; their peers only with `?addresses=1`),
+`stack.txt` (what `GET /api/stack` says), `panics.txt`, `config-changes.json`
+(the last 32 changes made through the configuration routes), `metrics.txt` (the
+metrics page, when `metrics:` is on) and `log.txt` (the last 2,000 log lines).
+No secret is in it: a key the registry marks secret and every value the server
+registered as a secret read `***` in every file, a URL's user information too,
+and so is every user name the configuration holds (`***` wherever it stands as a
+whole word of three characters or more). **`api.allow_config_read`** (`403`
+naming it otherwise): the bundle holds the configuration's shape. One bundle is
+made at a time, a second is `429` with `Retry-After`. A file that does not fit
+the cap is cut at a line and says so.
+
 ### `GET /api/v1/config/streams`
 
 Stream configuration through JSON (F21G3, D189), a stream at a time: the
@@ -1499,6 +1534,8 @@ on. Concurrent scrapes share the page made within `metrics.cache_ms`.
   and `oxrtc_api_slots_max{kind}`, `oxrtc_api_web_sessions`, `oxrtc_build_info`,
   `oxrtc_log_messages_total{level}` (the events the log's levels let through,
   counted whatever the ring's size and a `DELETE /api/log`),
+  `oxrtc_panics_total` (a non-zero value is a bug) and `oxrtc_tasks{kind}` (the
+  long-lived tasks `GET /api/stack` lists),
   `oxrtc_start_time_seconds`, and `oxrtc_metrics_series_dropped` and
   `oxrtc_metrics_series_rejected` for what the page left out.
 * The delivered and outbound counts are summed from the consumers present at

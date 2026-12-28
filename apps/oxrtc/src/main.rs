@@ -72,6 +72,8 @@ fn main() -> ExitCode {
         },
         Err(error) => return usage_error(&error),
     };
+    // Counted, with where and never what, for `oxrtc_panics_total` and `GET /api/stack` (F21D4).
+    oxrtc_core::panics::install();
     let logs = match logging::init() {
         Ok(logs) => logs,
         Err(error) => {

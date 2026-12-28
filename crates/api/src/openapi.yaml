@@ -590,6 +590,13 @@ paths:
       responses:
         "200": { description: OK, content: { text/plain: { schema: { const: OK } } } }
 
+  /api/stack:
+    get:
+      tags: [Application]
+      summary: The long-lived tasks, the threads, every stream's sources with the age of their last frame, the FFmpeg processes and the panic counter, as text ending in Total N tasks M threads
+      responses:
+        "200": { description: OK, content: { text/plain: { schema: { type: string } } } }
+
   /api/restart:
     post:
       tags: [Application]
@@ -1800,6 +1807,20 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/V1Limit" } }
+
+  /api/v1/diagnostics:
+    get:
+      tags: [Control v1]
+      summary: The support bundle, a zip of the configuration (secrets and user names hidden), versions, listeners, limits, stack, metrics and the last log lines (api.allow_config_read)
+      parameters:
+        - { name: addresses, in: query, description: "1 adds the readers' peer addresses to sessions.txt; they are left out otherwise.", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The archive, at most 8 MiB.
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "429": { description: Another bundle is being made; Retry-After says when to ask again. }
 
   /api/v1/profile:
     get:
