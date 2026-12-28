@@ -67,7 +67,8 @@ impl Mpeg4Es {
             self.announce = true;
         }
         let (kind, layer) = first_vop(&unit.bytes);
-        let key = kind == Some(0);
+        // Decoding starts at an intra VOP once a layer is known: from the SDP, or parsed from the stream.
+        let key = kind == Some(0) && self.config.is_some();
         if !self.gate.admit(unit.after_loss, key) {
             return;
         }

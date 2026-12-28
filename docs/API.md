@@ -597,6 +597,110 @@ stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
 and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
 the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
 
+## MediaMTX's WebRTC layout
+
+MediaMTX 1.21.3's addresses for WebRTC, on this server's own listener
+(F11 WHIPR3, D224, `api.mediamtx_routes`, default `true`): a stream is named by
+the **first path segment**, as a path is in MediaMTX, so a program written
+for `http://host:8889/<name>/whep` or `/<name>/whip` (OBS, FFmpeg's `whip`
+muxer, GStreamer's `whipclientsink`, a WHEP player) needs only another host and
+port. They are the API's routes in every respect (credential, cross-site rule,
+body limit, deadline, `webrtc.max_sessions`, the same backends and sessions as
+[`POST /api/webrtc`](#post-apiwebrtc) and [`GET /api/ws`](#get-apiws)); only
+the wording differs: MediaMTX answers these routes
+`{"status":"error","error":"<reason>"}` (`Content-Type: application/json;
+charset=utf-8`), and so do these. The credential is an `Authorization` header
+(Basic, or the token as a Bearer, which is where OBS puts it) or the web
+interface's session cookie for the pages; **a credential in the query
+(`?user=&pass=`) is not read** (MediaMTX does not either), a URL being logged by proxies and browsers.
+The name is one segment of letters, digits, `-`, `_` and `.` (128 bytes at
+most); a name that is the first segment of another route (`api`, `ui`,
+`stream`, `streams`, `static`, `v3`, `metrics`, a page of the interface such as
+`index.html`, `favicon.ico`) is never one of these, and a stream so named is
+reached through `/api/webrtc` only, and so is a stream whose name has a
+character this layout does not take (`streams:` allows `a b` and `ü`, D136). A
+name with a slash (MediaMTX's `cam/sub`, which `streams:` allows too) is not
+matched by one segment: it is `404 not found` here and reached through
+`/api/webrtc` (ROADMAP). `api.mediamtx_routes: false` answers `404 not found`
+for all of it.
+
+### `POST /{name}/whip`
+
+A publisher's offer (WHIP, RFC 9725 for the other direction): the body is the
+SDP, `Content-Type: application/sdp` (parameters such as `; charset=utf-8`
+allowed) or `400 invalid Content-Type`. It goes to the publisher backend as
+`POST /api/webrtc?dst=` does. `201` with `Content-Type: application/sdp`, the
+answer, `ETag: *`, `Accept-Patch: application/trickle-ice-sdpfrag` and
+`Location: /<name>/whip/<id>` (under `X-Forwarded-Prefix` and
+`api.base_path` as the other `Location` headers). Refusals: `400` the offer
+cannot be parsed (the parser's reason), `404 stream not found`, `406` no usable
+track, `409` the stream has a publisher and overriding it is off, `413`
+the offer is over 64 KiB, `501 publishing is not enabled` (and, until the
+ingest engine is wired, its own words), `503` too many publishers (with
+`Retry-After`). The permission is `Publish` on the name.
+
+### `POST /{name}/whep`
+
+A viewer's offer, answered as `POST /api/webrtc?src=<name>` does (the
+SDP form only): `201`, `Location: /<name>/whep/<id>`. `400` for an offer that
+shares no codec with the stream, `404 stream not found`, `500` when no source
+opens, `503` past the session limits (with `Retry-After`). The permission is
+`Read` on the name.
+
+### `OPTIONS /{name}/whip`
+
+`204` with `Accept-Post: application/sdp` and `Allow: OPTIONS, POST`, the
+credential checked first, then the stream (`404`). The CORS headers are the
+API's (`api.origin`), not MediaMTX's open ones: a page of an origin the
+operator did not list gets none. Any method but `OPTIONS` and `POST` is
+`405 method not allowed` with `Allow`.
+
+### `OPTIONS /{name}/whep`
+
+As `OPTIONS /{name}/whip`.
+
+### `PATCH /{name}/whip/{id}`
+
+Trickled candidates for the publisher session `<id>`
+(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`. An id that is not
+the 32 hexadecimal digits of this server's is `400 invalid secret`, one that
+names no session `404 session not found`.
+
+### `DELETE /{name}/whip/{id}`
+
+Ends the publisher session: `200`; the errors of the `PATCH`.
+
+### `PATCH /{name}/whep/{id}`
+
+As `PATCH /{name}/whip/{id}`, for a viewer's session (the one
+`POST /api/webrtc` made is reached here too).
+
+### `DELETE /{name}/whep/{id}`
+
+As `DELETE /{name}/whip/{id}`, for a viewer's session.
+
+### `GET /{name}/publish`
+
+The page that turns the browser into a camera for the stream `<name>`
+(`publish.html` with `dst=<name>`): `200 text/html`, `no-cache`, an `ETag`,
+the web interface's policy with `base-uri 'self'` for the one `<base
+href="../">` the copy carries (the root of the interface, so that its relative
+addresses are the root's: the copy also follows a reverse proxy's prefix), and
+the camera and microphone permission of the capture pages. `HEAD` is the same
+without the body. `404 stream not found` for a name no stream has (a stream
+that does not exist cannot be published to: `publish.create` is WHIPR1's),
+`404 not found` with `api.web_ui: false`. A browser with no credential is sent
+to the root's `login.html` with `next=<name>/publish`.
+
+### `GET /{name}/`
+
+The player page for `<name>` (`stream.html` with `src=<name>`), as above.
+
+### `GET /{name}`
+
+`302` to `/<name>/` with the query kept (MediaMTX's answer), under the proxy's
+prefix when there is one; `404 stream not found` for a name no stream has.
+
 ## RTSPtoWeb routes
 
 RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
@@ -926,10 +1030,24 @@ or `-f adts`. The answers, the bounds and `api.allow_ingest` are
 The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
 for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
 it for each reader (go2rtc serves it only from a source that is raw already,
-`ffmpeg:camera#raw`): four at once, two an address, `503` past them, so
-that decoded video (a 1080p picture at 25 a second is 78 MB/s) cannot take
-the machine. `width`, `height` and `rotate` shape it as `frame.jpeg`'s do.
-`500` when the stream has no picture or FFmpeg cannot read it.
+`ffmpeg:camera#video=raw/gray8`, and answers an empty `200` for any other
+stream): four at once, two an address, `503` past them, so that decoded video
+cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
+constant rate and small by default: 4:2:0, at most 1920x1080
+(`api.y4m_max_pixels`), 15 pictures a second (`api.y4m_max_fps`).
+
+| Query | Meaning |
+|---|---|
+| `src` | the stream |
+| `width`, `height`, `rotate` | the picture's size and turn, as `frame.jpeg`'s; both sides together over `api.y4m_max_pixels` are a `400`, one side alone is scaled down to the bound |
+| `format` | `gray8` (one byte a pixel, `Cmono`), `yuv420p` (the default), `yuv422p` or `yuv444p`: go2rtc's `raw/` templates (oxrtc only; another value is a `400` that lists them) |
+| `fps` | pictures a second of the file, 1 to `api.y4m_max_fps`, constant (oxrtc only; the header says it: `F15:1`; more is a `400` that names the key) |
+| `start` | `cache` (the default) or `next`, as `frame.mp4`'s (oxrtc only) |
+
+`500` when the stream has no picture or FFmpeg cannot read it. The file's
+header and every `FRAME` are checked as they pass: a file that is not
+YUV4MPEG2, a picture over the bound or a frame that is not the header's size
+ends the response instead of reaching the client (D225).
 
 ### `GET /api/stream.mjpeg`
 
@@ -1857,12 +1975,12 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/hooks.html` | the web hooks (F23 HKB2): four tabs, each linkable by its `#fragment`: Endpoints (state `ok` or `suspect`, queue, outcomes and drops by word, last success and failure, last error class and HTTP status, latency p50 and p99; a Drop button where something waits, behind `api.allow_kick`), Deliveries (the engine's ring, filtered by endpoint, event and outcome, the receiver's answer opened on demand), Catalogue (every event with the MediaMTX hook it replaces, its variables, what fires it, "not yet fired" where nothing in this build does) and Test (one synthetic event to one endpoint, offered only where `GET /api`'s `allow.hooks_test` is true); a server with no `hooks:` section says so and shows a sample section. It reads only the five `/api/hooks` routes of this server |
 | `/paths.html` | the paths page (N-PATHS-REGEX PA3, D219): the entries of `paths:` in the order a lookup tries them (`GET /api/paths/table`, redrawn only when it changed so the keyboard keeps its place) with the kind, the source templates (redacted), the settings and the families set and not applied yet; the live streams with their entry and captures; a box that asks the dry run (`GET /api/paths/resolve`) and explains a refusal; add, edit and delete of an entry through `/api/paths/config` when `allow.path_changes` shows it (a source shown redacted keeps its secret when left as it is; other keys as JSON). Text by `textContent` only; `404` when `api.web_ui` is false |
 | `/recordings.html` | the recordings (F19B3): `?src=<stream>&day=YYYY-MM-DD`; a picker of the streams that have recordings (from `GET /api/recordings`, with the live "recording" mark), a timeline of the local day built from `GET /api/recordings/list` (a bar a span, gaps left empty, a now marker, the wheel and the buttons zoom, the arrow keys move the cursor), a click plays from that time through `GET /api/recordings/get` (a click in a gap plays from the next span; at the end of a span it goes on to the next), a drag chooses a clip with two handles (keys move them) and Download asks `get` with `filename=`; the stream and day stay in the address. It reads only this server's `/api/recordings` routes, builds every element by `textContent`, and plays the fragmented MP4 in a `<video>` (the browser's own `canPlayType` says whether it can) |
-| `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
+| `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session, a source switched while it publishes (no new offer), Mute picture and Mute sound, and a self-test of the browser to copy; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
 | `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add_finders.js`, `/ui/add_virtual.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/publish_capture.js`, `/ui/selftest.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add_finders.js`, `/ui/add_virtual.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/publish_capture.js`, `/ui/selftest.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
 

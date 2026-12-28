@@ -1,0 +1,18 @@
+id: HA02W
+title: A viewer asks the older RTSPtoWebRTC server's POST /stream for a picture - a new viewer 20 times
+measures: [first_frame, latency, cpu, rss]
+status: ready
+notes: >
+  The older RTSPtoWebRTC server's protocol (Home Assistant's rtsp_to_webrtc library, WebRTCClient): ONE request, POST
+  /stream with the form fields `url` (the camera's RTSP address) and `sdp64` (the offer, base64), answered by
+  {"sdp64": ...}; the server makes the stream for the address on demand. oxrtc only: go2rtc 1.9.15 does not serve it
+  (307 to /stream/ and then 400, measured 2026-12-22, D125), so its cell says why - a row without verdict because the
+  reference fails, with its cause - and MediaMTX 1.21.3 has no such route. L03's method (a new viewer every 8 s, the
+  server drops its idle source). Smoke only in a lane (--duration 20, never reported).
+duration_s: 190
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "100/7", gop: 69}
+shim: {protocol: rtsptowebrtc}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 0, cycles: 20, hold_ms: 1000, gap_ms: 8000, spread_ms: 4830}

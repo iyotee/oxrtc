@@ -30,6 +30,28 @@ fn a_credential_with_reserved_characters_is_written_percent_encoded() {
     assert!(done.spec.expose().starts_with("rtsp://ad%40min:p%3Aw%2Fd%40@10.0.0.9/live"), "{}", done.spec.expose());
 }
 
+/// The text of a credential as the stream's own driver reads it back.
+fn read_back(text: &str) -> (String, String) {
+    let url = Url::parse(text).unwrap();
+    let decode = |part: &str| percent_encoding::percent_decode_str(part).decode_utf8().unwrap().into_owned();
+    (decode(url.username()), decode(url.password().unwrap_or_default()))
+}
+
+#[test]
+fn a_credential_with_a_percent_sign_reaches_the_stream_as_it_was_written() {
+    // `%2541` is the password `%41`: the URL crate leaves a bare `%` as it is,
+    // so unless it is escaped the stream's driver reads `A` and the camera
+    // refuses a password that is right.
+    for (user, password) in [("admin", "pa%41ss"), ("ad%40min", "100%"), ("u", "%25"), ("u", "a%zzb%")] {
+        let encoded =
+            |text: &str| percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string();
+        let source = format!("onvif://{}:{}@10.0.0.9", encoded(user), encoded(password));
+        let done = finished(&source, "rtsp://10.0.0.9/live");
+        let (got_user, got_password) = read_back(done.spec.expose());
+        assert_eq!((got_user.as_str(), got_password.as_str()), (user, password), "{}", done.spec.redacted());
+    }
+}
+
 #[test]
 fn the_cameras_own_user_information_is_dropped() {
     let done = finished("onvif://admin:pw@10.0.0.9", "rtsp://other:theirs@10.0.0.9/live");

@@ -34,7 +34,7 @@ fn media_dir() -> Result<&'static Path, String> {
 
 /// The words of FFmpeg's command line that start with a dash and are the
 /// player's own.
-const OPTIONS: [&str; 23] = [
+const OPTIONS: [&str; 24] = [
     "-hide_banner",
     "-nostdin",
     "-nostats",
@@ -47,6 +47,7 @@ const OPTIONS: [&str; 23] = [
     "-stream_loop",
     "-rtsp_transport",
     "-protocol_whitelist",
+    "-format_whitelist",
     "-i",
     "-vn",
     "-sn",
@@ -151,6 +152,13 @@ fn check_args(input: &PlayInput) -> Result<(), String> {
     if list != allowed {
         return Err(format!("the whitelist is {list:?}, not {allowed:?}"));
     }
+    // A local file is read with the demuxers of single files, a URL (it may be a playlist) with all.
+    let demuxers =
+        args.iter().position(|a| a == "-format_whitelist").and_then(|at| args.get(at + 1)).map(String::as_str);
+    let wanted = input.is_file().then_some(crate::protocols::FILE_DEMUXERS);
+    if demuxers != wanted {
+        return Err(format!("the demuxer list is {demuxers:?}, not {wanted:?}"));
+    }
     for (i, word) in args.iter().enumerate() {
         if i != at + 1 && word.starts_with('-') && !OPTIONS.contains(&word.as_str()) && word.parse::<f64>().is_err() {
             return Err(format!("a word that is not the player's own: {word:?}"));
@@ -254,6 +262,19 @@ pub fn drawtext_value(data: &[u8]) -> Result<(), String> {
 /// The invariant that broke.
 pub fn rawargs_text(data: &[u8]) -> Result<(), String> {
     crate::rawargs::fuzz::rawargs_bytes(data)
+}
+
+/// The reader of the YUV4MPEG2 file `stream.y4m` passes on (its first byte the
+/// size of the first piece of the walk): any bytes are a header, an incomplete
+/// one or an error without a panic, the same way twice; a header is small and
+/// its numbers bounded, and the frames after it are walked to the same end
+/// whatever the way the bytes are cut.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn y4m_header(data: &[u8]) -> Result<(), String> {
+    crate::y4m_fuzz::y4m_bytes(data)
 }
 
 /// The check of the file an `ffmpeg:` source reads (its first byte the flags:

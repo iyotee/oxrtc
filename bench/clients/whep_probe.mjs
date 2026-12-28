@@ -192,6 +192,56 @@ const pageMain = async job => {
     }
   }
 
+  const whepExchange = async (spec, sdp) => {
+    const res = await fetch(spec.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp', ...(spec.headers || {}) },
+      body: sdp,
+    })
+    return { res, answer: await res.text(), shimTimes: {} }
+  }
+
+  // The RTSPtoWeb client library's exchange (rtsp-to-webrtc 0.6.1 web_client.offer_stream_id): list the streams, add
+  // the camera's address (or edit it when the stream is there with another one), post the offer as the form field
+  // `data` (base64) and read the answer as base64 text. The older server's `POST /stream` (url, sdp64) is one request.
+  // Times: `shimSetupMs` the listing and the add, `offerMs` the offer's POST to its answer.
+  const shimExchange = async (shim, headers, sdp) => {
+    const b64 = text => btoa(text)
+    const fail = (status, text, times) => ({ res: { ok: false, status }, answer: text, shimTimes: times })
+    const form = fields => new URLSearchParams(fields).toString()
+    const formHeaders = { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }
+    const t0 = performance.now()
+    if (shim.protocol === 'rtsptowebrtc') {
+      const res = await fetch(shim.stream, { method: 'POST', headers: formHeaders, body: form({ url: shim.url, sdp64: b64(sdp) }) })
+      const text = await res.text()
+      const times = { shimSetupMs: 0, offerMs: performance.now() - t0 }
+      if (!res.ok) return fail(res.status, text, times)
+      let sdp64
+      try {
+        sdp64 = JSON.parse(text).sdp64
+      } catch (e) {
+        return fail(502, 'not JSON: ' + text.slice(0, 100), times)
+      }
+      return { res, answer: atob(sdp64 || ''), shimTimes: times }
+    }
+    const json = { 'Content-Type': 'application/json', ...headers }
+    const list = await fetch(shim.streams, { headers })
+    const listed = list.ok ? await list.json().catch(() => null) : null
+    if (!list.ok) return fail(list.status, await list.text().catch(() => ''), { shimSetupMs: performance.now() - t0 })
+    const known = listed && listed.payload && listed.payload[shim.id]
+    const same = known && known.channels && known.channels['0'] && known.channels['0'].url === shim.url
+    if (!same) {
+      const step = await fetch(known ? shim.edit : shim.add, { method: 'POST', headers: json, body: JSON.stringify(shim.body) })
+      if (!step.ok) return fail(step.status, await step.text().catch(() => ''), { shimSetupMs: performance.now() - t0 })
+    }
+    const t1 = performance.now()
+    const res = await fetch(shim.webrtc, { method: 'POST', headers: formHeaders, body: form({ data: b64(sdp) }) })
+    const text = await res.text()
+    const times = { shimSetupMs: t1 - t0, offerMs: performance.now() - t1, shimReused: !!same }
+    if (!res.ok) return fail(res.status, text, times)
+    return { res, answer: atob(text.trim()), shimTimes: times }
+  }
+
   const session = async (spec, record, reconnect = false) => {
     const pc = new RTCPeerConnection()
     pc.addTransceiver('video', { direction: 'recvonly' })
@@ -243,12 +293,10 @@ const pageMain = async job => {
     await pc.setLocalDescription(await pc.createOffer())
     await gather(pc)
     const postAt = wall(performance.now())
-    const res = await fetch(spec.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/sdp', ...(spec.headers || {}) },
-      body: pc.localDescription.sdp,
-    })
-    const answer = await res.text()
+    // HA02: through the RTSPtoWeb shim (shim_keys.py), the way Home Assistant's older integration asks; else WHEP.
+    const { res, answer, shimTimes } = spec.shim
+      ? await shimExchange(spec.shim, spec.headers || {}, pc.localDescription.sdp)
+      : await whepExchange(spec, pc.localDescription.sdp)
     // the first frame, decomposed: answer, ICE connected, first track
     // Candidates are summarized, never recorded: they carry the machine's LAN
     // and public addresses.
@@ -260,7 +308,7 @@ const pageMain = async job => {
         return `${(f[2] || '').toLowerCase()} ${f[7] || ''} ${where}`
       })
     const attempt = { postAt, reconnect, status: res.status, firstFrameMs: null, answerMs: wall(performance.now()) - postAt,
-      offerCandidates: candidateKinds(pc.localDescription.sdp), answerCandidates: candidateKinds(answer) }
+      offerCandidates: candidateKinds(pc.localDescription.sdp), answerCandidates: candidateKinds(answer), ...shimTimes }
     pc.addEventListener('iceconnectionstatechange', () => {
       if (pc.iceConnectionState === 'connected' && attempt.iceConnectedMs === undefined)
         attempt.iceConnectedMs = wall(performance.now()) - postAt

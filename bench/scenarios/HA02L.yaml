@@ -1,0 +1,22 @@
+id: HA02L
+title: The rtsp-to-webrtc library drives the RTSPtoWeb shim - 50 sequential offers on one loop
+measures: [failures, offer_time, cpu, rss]
+status: ready
+notes: >
+  The client library of Home Assistant's older integration (rtsp-to-webrtc 0.6.1, run with python -I from a venv of its
+  own: OXRTC_SHIM_PYTHON) makes `get_adaptive_client` against the server, then 50 `offer_stream_id` calls one after
+  the other on one event loop, each with a real browser offer's SDP (scripts/hass/offer.sdp: no media flows, the
+  figure is the exchange). Counted: failures (an exception of the library), the client it picked, and the time of
+  each offer (mean, P95, max). Then what only a shim that answers `/streams` can do: `list_streams` shows the stream,
+  `update_stream` changes its address, `delete_stream` removes it (oxrtc: yes; go2rtc 1.9.15 lists nothing, so the
+  library adds again every time, and its `update_stream` is never called). No picture is shown: HA02 is the row that
+  plays one. Smoke only in a lane (--duration 20, never reported).
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25}
+shim: {protocol: rtsptoweb}
+family:
+  kind: shim_library
+  offers: 50
+  calibrate: []

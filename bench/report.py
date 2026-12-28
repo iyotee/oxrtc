@@ -35,6 +35,8 @@ METRICS = [
     ("answer_ms", "First frame, decomposed: POST -> answer", "ms", True),
     ("ice_connected_ms", "First frame, decomposed: POST -> ICE connected", "ms", True),
     ("track_ms", "First frame, decomposed: POST -> first track", "ms", True),
+    ("shim_setup_ms", "RTSPtoWeb shim: GET /streams and add (before the offer)", "ms", True),
+    ("offer_ms", "RTSPtoWeb shim: offer POST -> answer", "ms", True),
     ("after_track_ms", "First frame, decomposed: first track -> first picture", "ms", True),
     ("latency_ms_mean", "Glass-to-glass latency (mean)", "ms", True),
     ("latency_ms_p95", "Glass-to-glass latency (P95)", "ms", True),
@@ -81,8 +83,8 @@ def run_metrics(record: dict) -> dict:
     viewers = (record.get("browser") or {}).get("viewers") or []
     stats = [v.get("video_stats_last") or {} for v in viewers]
     first = [f for v in viewers for f in v.get("first_frame_ms") or []]
-    answer, ice, track = ([x for v in viewers for x in v.get(key) or []]
-                          for key in ("answer_ms", "ice_connected_ms", "track_ms"))
+    answer, ice, track, setup, offer = ([x for v in viewers for x in v.get(key) or []]
+                                        for key in ("answer_ms", "ice_connected_ms", "track_ms", "shim_setup_ms", "offer_ms"))
     readers = record.get("readers") or []
     recovery = [r for v in viewers for r in v.get("recovery_ms") or [] if r is not None]
     sync = [v.get("lip_sync") or {} for v in viewers]
@@ -116,6 +118,8 @@ def run_metrics(record: dict) -> dict:
         "answer_ms": _mean(answer),
         "ice_connected_ms": _mean(ice),
         "track_ms": _mean(track),
+        "shim_setup_ms": _mean(setup),
+        "offer_ms": _mean(offer),
         # What is left after the first track: the keyframe's wait and the decode (a pulled camera: the pull's own
         # wait for its first keyframe shows here when the answer does not wait for it).
         "after_track_ms": _mean(first) - _mean(track) if first and track else None,

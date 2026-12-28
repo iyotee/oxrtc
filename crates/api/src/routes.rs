@@ -210,6 +210,8 @@ pub fn router(state: ApiState) -> Router {
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
         .route("/api/webrtc", post(webrtc))
+        // MediaMTX's WebRTC URL layout, unless `api.mediamtx_routes` is off (F11 WHIPR3).
+        .merge(crate::mediamtx_paths::router(&state))
         // Awaited up to 30 s for the engine's report (F22RL1, 4.2); the
         // quick group's 10 s would cut it short.
         .route("/api/reload", post(crate::reload_routes::reload).get(crate::reload_routes::reload_status))

@@ -486,7 +486,8 @@ starts it, and FFmpeg starts only for the viewer who needs it.
 | `#async` | FFmpeg dates the input by the wall clock (`-use_wallclock_as_timestamps 1 -async 1`) |
 
 Refused with the reason: `#hardware` and `#drawtext` (not supported yet),
-`#video=raw`, `#audio=mp3`, `#audio=pcml` (outputs RTP cannot carry here),
+`#video=raw` (oxrtc carries no raw video track: the refusal names `GET /api/stream.y4m?src=<stream>&format=gray8`, which decodes any stream, D225),
+`#audio=mp3`, `#audio=pcml` (outputs RTP cannot carry here),
 an input of another scheme (a file, a device: M6).
 
 ```yaml
