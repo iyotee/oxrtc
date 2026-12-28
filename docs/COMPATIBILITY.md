@@ -2394,6 +2394,34 @@ description's ceiling sends no more than the server takes; MediaMTX 1.21.3 write
 track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
 MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
 
+## MediaMTX's WebRTC URL layout: `/<name>/whip`, `/whep`, `/publish` (F11 WHIPR3, D224)
+
+Measured on MediaMTX 1.21.3 (`webrtcAddress`, `all_others` path, curl) against oxrtc's own routes
+(`crates/api/tests/mediamtx_paths.rs`, `api.mediamtx_routes`, default `true`).
+
+| Request | MediaMTX 1.21.3 | oxrtc | Why |
+|---|---|---|---|
+| `OPTIONS /<name>/whip`, `/whep` | `204`, `Accept-Post: application/sdp`, `Access-Control-Allow-Methods: OPTIONS, GET, POST, PATCH, DELETE`, `-Allow-Headers: Authorization, Content-Type, If-Match`, `-Expose-Headers: Accept-Post, Link`; no stream checked | `204`, `Accept-Post: application/sdp`, `Allow: OPTIONS, POST`; the credential is checked first, then the stream (`404`); the CORS headers are the API's (`api.origin`: the preflight of a listed page is answered by the CORS layer, `Access-Control-Expose-Headers` there is `Location, Accept-Patch, ETag`) | MediaMTX's are open to every page; oxrtc's are the operator's list |
+| `POST` with a `Content-Type` other than `application/sdp` (parameters allowed) | `400 {"status":"error","error":"invalid Content-Type"}` | the same | |
+| `POST` with an SDP that does not parse | `400` the parser's reason (`sdp: syntax error at pos 1: "a"`) | `400` the engine's reason | the words are each engine's |
+| `POST` with an SDP with no usable media | `406 no valid tracks found` | `406` with the codec lists of both sides (`/whip`), `400 streams: codecs not matched` (`/whep`) | oxrtc's answers are go2rtc's (D43) |
+| `POST /whep` of a path nobody publishes | `404 no stream is available on path 'cam'` | `404 stream not found` | there is no path to make up |
+| `POST` | `201`, `Content-Type: application/sdp`, `ETag: *`, `ID: <uuid>`, `Accept-Patch`, `Location: /cam/whip/<uuid>`, `Link: <stun:...>; rel="ice-server"` | `201`, the same but `ID` and `Link` (the ICE servers of WHIP's specification are WHIPR1's, with the `client` flag that keeps a TURN password from a caller that did not ask), `Location: /cam/whip/<32 hex>` under `X-Forwarded-Prefix` and `api.base_path` | the id is the session resource of D23, 128 random bits |
+| `GET`, `PUT`, `HEAD`, `PATCH`, `DELETE` on `/whip`, `/whep` | `405 method not allowed` (JSON) | the same, with `Allow` | |
+| `DELETE`, `PATCH` on `/whip/<id>`, `/whep/<id>` | `400 invalid secret` for an id that is not a UUID, `404 session not found` for an unknown one; `OPTIONS`, `GET`, `POST` there `404` | `400 invalid secret` for an id that is not 32 hexadecimal digits, `404 session not found` for an unknown one; any other method `405`; `PATCH` needs `application/trickle-ice-sdpfrag` (`415`) | the id of an oxrtc session is not a UUID; a name segment that differs from the session's stream is **not** compared (the id is the capability, D23) |
+| `GET /<name>` | `302 Location: /cam/` for any name, the query kept | the same for a name that is a stream, under the proxy's prefix; `404 stream not found` otherwise | MediaMTX makes a path up (`all_others`) |
+| `GET /<name>/`, `/<name>/whip/` | `200 text/html`, `no-cache`, MediaMTX's reader page (`/cam/whip/` answers it too) | `200`, oxrtc's player page for `/<name>/` (`/<name>/whip/` is `404`); `404 stream not found` for a name no stream has | the page is oxrtc's own, `stream.html` with `src=<name>` |
+| `GET /<name>/publish`, `HEAD` | `200 text/html`, `no-cache`; `HEAD` `404` (Go's mux), `POST` and `OPTIONS` `404` | `200`, oxrtc's publish page (`publish.html` with `dst=<name>`); `HEAD` is a `GET` without a body; `POST` and `OPTIONS` `405` | |
+| a name with a slash (`cam/sub`, `live/cam1`), a name that is another route's first segment | the slash name is accepted (`OPTIONS /a/b/c/whip` `204`); no other route to clash with | `404 not found`: this layout takes one segment of letters, digits, `-`, `_`, `.`; a stream named with a slash (`streams:` allows it, D136), a space or `ü`, or named `api`, `ui`, `stream`..., is reached through `/api/webrtc` only | **behind MediaMTX** for slash names: listed in ROADMAP (a catch-all route and a suffix parser) |
+| a credential in the query (`?user=&pass=`) | not read (checked in `internal/auth` and `internal/servers/webrtc/http_server.go`: the `Authorization` header only) | not read: `401` | the same, said here because a client may try: a URL is logged by proxies and browsers |
+| auth | Basic, a Bearer token (user:pass), JWT | Basic, the token as a Bearer (OBS's field), the web session's cookie for pages; JWT is F20's, plugged into the same function | |
+
+The pages are this server's own, not MediaMTX's (`publish_index.html` is not copied or served). Under `/<name>/` a
+relative address would resolve under the name, so the copy of the page that is served names the root as its `<base
+href="../">` (a relative base: a reverse proxy's prefix is followed), carries the stream in `<meta
+name="oxrtc-query">` (read by `common.js`, a query of the address overrides it), and its Content-Security-Policy says
+`base-uri 'self'` instead of `'none'`: nothing else in the policy changes.
+
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 
 `/v3` of oxrtc against `/v3` of MediaMTX 1.21.3, asked the same 33 routes by `scripts/v3_diff.py` (FFmpeg publishing

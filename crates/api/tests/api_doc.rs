@@ -33,7 +33,8 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
                 || is_profiler(path)
                 || is_v3(path)
                 || is_onvif(path)
-                || is_playback(path),
+                || is_playback(path)
+                || is_mediamtx_layout(path),
             "{line}"
         );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
@@ -53,6 +54,12 @@ fn is_profiler(path: &str) -> bool {
 /// credential of its own, not in the OpenAPI file.
 fn is_onvif(path: &str) -> bool {
     path == "/onvif" || path.starts_with("/onvif/")
+}
+
+/// A route of MediaMTX's WebRTC URL layout (F11 WHIPR3): the stream is the
+/// first segment (`/{name}/whip`), outside `/api`, not in the OpenAPI file.
+fn is_mediamtx_layout(path: &str) -> bool {
+    path.starts_with("/{name}")
 }
 
 /// A route of the playback listener (F19): MediaMTX's own `/list` and `/get`
@@ -159,7 +166,9 @@ async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
     let page: BTreeSet<_> = documented(&page())
         .into_iter()
-        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_onvif(path) && !is_playback(path))
+        .filter(|(_, path)| {
+            !is_profiler(path) && !is_v3(path) && !is_onvif(path) && !is_playback(path) && !is_mediamtx_layout(path)
+        })
         .collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();

@@ -364,6 +364,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is"##,
     },
     Key {
+        path: "api.mediamtx_routes",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{"status":"error","error":"..."}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only"##,
+    },
+    Key {
         path: "api.web_ui",
         kind: Kind::Bool,
         default: Some(r##"true"##),
