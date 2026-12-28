@@ -98,7 +98,7 @@ fn readme(addresses: bool) -> String {
 async fn versions(state: &ApiState) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "oxrtc {}", state.version);
-    let _ = writeln!(out, "rustc {}", env!("OXRTC_RUSTC_VERSION"));
+    let _ = writeln!(out, "rustc {}", env!("BUILT_WITH_RUSTC"));
     let _ = writeln!(out, "profile {}", if cfg!(debug_assertions) { "debug" } else { "release" });
     let _ = writeln!(out, "os {} {}", std::env::consts::OS, std::env::consts::ARCH);
     let cpus = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);

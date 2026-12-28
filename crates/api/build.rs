@@ -11,6 +11,8 @@ fn main() {
         .ok()
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .map_or_else(|| "unknown".to_owned(), |text| text.trim().to_owned());
-    println!("cargo:rustc-env=OXRTC_RUSTC_VERSION={version}");
+    // Not named OXRTC_*: cargo also sets a build script's variables when it runs a test or the
+    // binary, and the configuration layer reads every OXRTC_* variable as a key.
+    println!("cargo:rustc-env=BUILT_WITH_RUSTC={version}");
     println!("cargo:rerun-if-changed=build.rs");
 }
