@@ -16,38 +16,29 @@
 use oxrtc_core::{IceServer, PeerError};
 use serde_json::{Value, json};
 
-/// The largest frame read: the WebSocket client's own cap, so no text this
-/// decoder sees is longer.
-pub const MAX_MESSAGE: usize = 256 * 1024;
-/// The longest candidate line taken.
-pub const MAX_CANDIDATE_BYTES: usize = 1024;
-/// The most characters of a server's error kept.
-pub const MAX_ERROR_CHARS: usize = 200;
+pub use super::{DecodeError, Incoming, MAX_CANDIDATE_BYTES, MAX_ERROR_CHARS, MAX_MESSAGE};
+use super::{Envelope, bounded_text, candidate_line, non_empty};
 
-/// What a frame from the server says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Incoming {
-    /// The SDP answer.
-    Answer(String),
-    /// A remote candidate line (`candidate:...`, without `a=`); `None` is an
-    /// empty value: the server has no more.
-    Candidate(Option<String>),
-    /// `{"type": "error"}`: the reason, which is the server's text bounded
-    /// and stripped of control characters.
-    Error(String),
-    /// Any other type.
-    Ignored,
-}
+/// go2rtc's envelope, for the exchange both WebSocket dialects share: the V1
+/// offer, or the V2 one when the source brings ICE servers.
+pub struct Go2rtc;
 
-/// A frame that is not a message, or whose answer is no answer.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DecodeError {
-    /// Not a JSON object with a string `type`.
-    #[error("not a go2rtc message")]
-    NotMessage,
-    /// An answer message without an SDP in it.
-    #[error("the answer holds no SDP")]
-    EmptyAnswer,
+impl Envelope for Go2rtc {
+    fn offer(&self, sdp: &str, servers: &[IceServer]) -> String {
+        if servers.is_empty() { offer(sdp) } else { offer_with_servers(sdp, servers) }
+    }
+
+    fn candidate(&self, line: &str) -> String {
+        candidate(line)
+    }
+
+    fn decode(&self, text: &str) -> Result<Incoming, DecodeError> {
+        decode(text)
+    }
+
+    fn error_class(&self, reason: &str) -> PeerError {
+        error_class(reason)
+    }
 }
 
 /// Reads one text frame.
@@ -74,24 +65,8 @@ pub fn decode(text: &str) -> Result<Incoming, DecodeError> {
     })
 }
 
-fn non_empty(text: Option<&str>) -> Option<String> {
-    text.filter(|t| !t.trim().is_empty()).map(str::to_owned)
-}
-
-/// A candidate value as one line `candidate:...`: an `a=` before it and the
-/// line's end are taken off, nothing after its first line is read, and a line
-/// that is not a candidate (or is over [`MAX_CANDIDATE_BYTES`]) is the same as
-/// no candidate.
-fn candidate_line(value: &str) -> Option<String> {
-    let line = value.trim_start().split(['\r', '\n']).next().unwrap_or_default().trim();
-    let line = line.strip_prefix("a=").unwrap_or(line).trim();
-    (line.starts_with("candidate:") && line.len() <= MAX_CANDIDATE_BYTES && !line.bytes().any(|b| b < b' '))
-        .then(|| line.to_owned())
-}
-
 fn error_text(value: &Value) -> String {
-    let text = value.as_str().unwrap_or("an error without a reason");
-    text.chars().filter(|c| !c.is_control()).take(MAX_ERROR_CHARS).collect()
+    bounded_text(value.as_str().unwrap_or("an error without a reason"))
 }
 
 /// V1: the offer, with the SDP as the value.

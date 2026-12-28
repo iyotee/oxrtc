@@ -12,8 +12,9 @@ fn the_standard_registry_has_the_two_plain_dialects_and_the_vendors_that_are_bui
     assert_eq!(registry.get(DialectKey::plain(Signalling::Ws)).unwrap().name(), "go2rtc-ws");
     for (format, signalling, step) in FORMATS {
         let built = registry.get(DialectKey::vendor(signalling, format));
-        assert_eq!(built.is_some(), step == "WH3", "{format} is built by {step}");
+        assert_eq!(built.is_some(), step == "WH3" || step == "WS3", "{format} is built by {step}");
     }
+    assert_eq!(registry.get(DialectKey::vendor(Signalling::Ws, "kinesis")).unwrap().name(), "kinesis");
 }
 
 #[test]

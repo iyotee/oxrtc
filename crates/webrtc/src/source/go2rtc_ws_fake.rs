@@ -1,4 +1,5 @@
-//! A scripted go2rtc WebSocket server on a real socket for the tests of the dialect: it
+//! A scripted WebSocket signalling server on a real socket for the tests of the dialects
+//! (go2rtc's envelope, and Kinesis' by its `SDP_OFFER` action): it
 //! records what the client sent (the upgrade's headers, every frame) and answers as its
 //! [`Script`] says.
 
@@ -21,6 +22,8 @@ pub struct Script {
     pub refuse: Option<u16>,
     /// Answers the offer with this frame, if any.
     pub answer: Option<String>,
+    /// Frames written right after the offer, before the answer.
+    pub before: Vec<String>,
     /// Frames written right after the answer.
     pub then: Vec<String>,
     /// How long it waits before writing the answer.
@@ -36,6 +39,7 @@ impl Script {
         Self {
             refuse: None,
             answer: Some(json!({"type": "webrtc/answer", "value": "v=0\r\ns=answer\r\n"}).to_string()),
+            before: Vec::new(),
             then: Vec::new(),
             delay: Duration::ZERO,
             hang_up: false,
@@ -93,12 +97,16 @@ pub async fn serve(script: Script) -> Server {
         while let Some(Ok(message)) = ws.next().await {
             let Message::Text(text) = message else { continue };
             let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-            let is_offer = matches!(frame["type"].as_str(), Some("webrtc/offer" | "webrtc"));
+            let is_offer = matches!(frame["type"].as_str(), Some("webrtc/offer" | "webrtc"))
+                || frame["action"].as_str() == Some("SDP_OFFER");
             server_seen.frames.lock().unwrap_or_else(PoisonError::into_inner).push(frame);
             if is_offer && !answered {
                 answered = true;
                 if script.hang_up {
                     break;
+                }
+                for frame in &script.before {
+                    let _ = ws.send(Message::text(frame.clone())).await;
                 }
                 tokio::time::sleep(script.delay).await;
                 if let Some(answer) = &script.answer {

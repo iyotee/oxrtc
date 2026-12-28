@@ -2050,7 +2050,7 @@
         "supervisor_url": {
           "default": "http://supervisor",
           "description": "where the Supervisor is, for tests and unusual networks; only this key moves it, never a source",
-          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
           "type": "string"
         },
         "token": {
@@ -2067,7 +2067,7 @@
         },
         "url": {
           "description": "the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket`",
-          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
           "type": "string"
         },
         "verify": {
@@ -2377,7 +2377,7 @@
               },
               "url": {
                 "description": "where the request goes: an `http://` or `https://` address, a secret whatever it holds (the log and the API show its scheme, host and port only); `{name}` variables are allowed after the host, never in the scheme, host or port",
-                "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                 "type": "string"
               }
             },
@@ -2450,12 +2450,12 @@
               "on_available": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2467,12 +2467,12 @@
               "on_init": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2484,12 +2484,12 @@
               "on_not_ready": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2501,12 +2501,12 @@
               "on_offline": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2518,12 +2518,12 @@
               "on_online": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2535,12 +2535,12 @@
               "on_read": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2552,12 +2552,12 @@
               "on_ready": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2569,12 +2569,12 @@
               "on_record_segment_complete": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2586,12 +2586,12 @@
               "on_record_segment_create": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2603,12 +2603,12 @@
               "on_unavailable": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -2620,12 +2620,12 @@
               "on_unread": {
                 "anyOf": [
                   {
-                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                     "type": "string"
                   },
                   {
                     "items": {
-                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
                       "type": "string"
                     },
                     "maxItems": 64,
@@ -3752,7 +3752,7 @@
         "properties": {
           "base_url": {
             "description": "overrides the built-in API host the driver named `<name>` (`ring`, `wyze`, `xiaomi`...) uses, for every request it makes",
-            "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+            "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?(\\?[^\\s#]*)?$",
             "type": "string"
           }
         },

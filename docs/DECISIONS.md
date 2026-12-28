@@ -12676,6 +12676,43 @@ constant to flip); `unserved` is computed from the keys this build applies (`APP
 (PC3) and not in the answer yet; the hub's `max_streams` is (`cap_reached`). The keys are snake_case, as the native API;
 MediaMTX's runtime path object keeps its camelCase.
 
+## D222 - Amazon Kinesis Video Streams as a viewer: one WebSocket exchange for both dialects, the client id from the fragment or the signed URL, a candidate before the answer held, the socket kept five seconds past the connection (F29 WS3, 2026-12-27)
+
+**The question.** `webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=<id>#ice_servers=[...]` pulls a
+camera that publishes to a Kinesis Video Streams signalling channel (an AWS-hosted camera, a Wyze or SwitchBot behind it). How does the
+viewer talk to the channel, what does it do with what the service sends out of order or cut short, and what does a URL that expires cost?
+
+| | go2rtc 1.9.15 (`internal/webrtc/kinesis.go`, read and run against the stand-in 2026-12-27) | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A Kinesis source | `#format=kinesis` on a `webrtc:ws(s)://` address; the signed URL comes from the operator (its README says to compute it with an `echo:` script) | none: a WebRTC source is WHEP only | the same address; signing the URL itself is WS4 |
+| The viewer's name | `#client_id=` becomes `recipientClientId` of every message, empty when missing | n/a | `#client_id=`, else the signed URL's own `X-Amz-ClientId`; with neither the source is refused naming `#client_id` |
+| The offer | `SDP_OFFER`, `messagePayload` the base64 of `{type: offer, sdp}`, video and audio receive-only | n/a | the same bytes (measured: the oracle's frames and this client's are read by the same stand-in) |
+| Candidates | `ICE_CANDIDATE` with pion's `ToJSON`, held until the offer is written | n/a | the same, with `sdpMid` and `usernameFragment` taken from the offer; 64 at most; none in the offer already |
+| The answer | `SDP_ANSWER`, read in a goroutine; a candidate that arrives before it is added to a connection with no remote description and ends the session | n/a | read in the exchange's loop; a candidate before it is held and handed over after it; 10 s |
+| Cut short | an `ErrUnexpectedEOF` of the read is skipped; any other undecodable payload ends the session | n/a | a frame, a base64 payload or a JSON payload that is not what its type names is skipped (the wait for the answer decides) |
+| A `STATUS_RESPONSE` | not read | n/a | a code other than 200 is kept and quoted by the error if no answer comes; it never ends anything alone |
+| The ICE servers | `#ice_servers` JSON, a malformed list only warned | n/a | strict: 8 servers, 4 URLs each, `turns:` accepted; a malformed list refuses the source; never in a message; no default |
+| The socket | closed at the connection | n/a | kept five seconds after it (a candidate the master finds last is not lost) |
+| An expired URL | the dial fails with the dialer's error, URL included | n/a | `authentication refused`, never the URL; the log says a signed URL expires |
+
+**Chosen.** `crates/webrtc/src/source/kinesis.rs` is the dialect, `signal/kinesis.rs` its envelope, and both WebSocket dialects now run
+`source/ws_exchange.rs` (the socket, the offer before any candidate, candidates both ways, the answer wait, the socket kept until the
+connection): one implementation against the `Envelope` trait of `signal/mod.rs` instead of a second copy of D197's exchange, so a fix to the
+bounds or the close reaches go2rtc's WebSocket, Kinesis and, with WS5, OpenIPC and SwitchBot alike. go2rtc's dialect keeps its behaviour
+(V1/V2 offer, the socket closed at the connection, a server's `error`); Kinesis differs in its envelope, its linger and its quirks. A message
+the service writes that is not what its type says is skipped rather than fatal because Amazon's own servers cut messages (go2rtc has a special case
+for it); and a candidate before the answer is held because the service interleaves the two, which go2rtc's client does not survive.
+The client id from the signed URL is accepted because a viewer URL cannot connect without `X-Amz-ClientId`: asking for it twice only invites
+a mismatch, and when both are written the fragment wins. `PeerError::Auth` carries no text, so the hint that a URL expires is a log line.
+
+**Not done.** Signing the URL, calling `DescribeSignalingChannel`, `GetSignalingChannelEndpoint` and `GetIceServerConfig` and re-signing on a `403`
+are WS4. The service's `RECONNECT_ICE_SERVER` is ignored. Nothing was run on AWS.
+
+**Measured.** 32 tests of the dialect and its envelope on real sockets with the contract's `FakePeer`; `crates/webrtc/tests/pull_kinesis.rs`: oxrtc
+pulls from the stand-in channel (MediaMTX 1.21.3 behind it, FFmpeg camera, 60 pictures decoded with `-xerror`), go2rtc 1.9.15's own Kinesis client
+plays from the same channel, an early candidate and frames cut short do not stop the pull, a refused URL is an authentication refusal, a source with
+no client id is refused naming it; the fuzz target `ws_signal` reads the Kinesis decoder and the base64 payloads.
+
 ## D223 - An HLS playlist read through FFmpeg gets an input template of its own, `hls`, and the protocol whitelist stays the barrier (N-HLS-SRC HSPR2, 2026-12-27)
 
 oxrtc reads `ffmpeg:http(s)://.../index.m3u8` with FFmpeg as go2rtc does (its README advises it for what its native
