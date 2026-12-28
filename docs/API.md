@@ -1030,10 +1030,24 @@ or `-f adts`. The answers, the bounds and `api.allow_ingest` are
 The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
 for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
 it for each reader (go2rtc serves it only from a source that is raw already,
-`ffmpeg:camera#raw`): four at once, two an address, `503` past them, so
-that decoded video (a 1080p picture at 25 a second is 78 MB/s) cannot take
-the machine. `width`, `height` and `rotate` shape it as `frame.jpeg`'s do.
-`500` when the stream has no picture or FFmpeg cannot read it.
+`ffmpeg:camera#video=raw/gray8`, and answers an empty `200` for any other
+stream): four at once, two an address, `503` past them, so that decoded video
+cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
+constant rate and small by default: 4:2:0, at most 1920x1080
+(`api.y4m_max_pixels`), 15 pictures a second (`api.y4m_max_fps`).
+
+| Query | Meaning |
+|---|---|
+| `src` | the stream |
+| `width`, `height`, `rotate` | the picture's size and turn, as `frame.jpeg`'s; both sides together over `api.y4m_max_pixels` are a `400`, one side alone is scaled down to the bound |
+| `format` | `gray8` (one byte a pixel, `Cmono`), `yuv420p` (the default), `yuv422p` or `yuv444p`: go2rtc's `raw/` templates (oxrtc only; another value is a `400` that lists them) |
+| `fps` | pictures a second of the file, 1 to `api.y4m_max_fps`, constant (oxrtc only; the header says it: `F15:1`; more is a `400` that names the key) |
+| `start` | `cache` (the default) or `next`, as `frame.mp4`'s (oxrtc only) |
+
+`500` when the stream has no picture or FFmpeg cannot read it. The file's
+header and every `FRAME` are checked as they pass: a file that is not
+YUV4MPEG2, a picture over the bound or a frame that is not the header's size
+ends the response instead of reaching the client (D225).
 
 ### `GET /api/stream.mjpeg`
 

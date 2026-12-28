@@ -1510,7 +1510,7 @@ FFmpeg for the five on both. Firefox 159 and Edge draw a webcam's pictures that 
 tables from both servers; oxrtc writes the standard tables into them anyway (D46).
 
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
-`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once).
+`stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once); with `format=gray8|yuv420p|yuv422p|yuv444p` (go2rtc's `raw/` names), `fps` and `start` it writes a constant-rate file whose header names its rate, where go2rtc's `YUV4MPEG2 W640 H360 Cmono` names none and its `Content-Type` is `text/plain` (F16 FFRAW3, D225).
 
 ## `stream.ts` (F14 TSOUT2, D183)
 

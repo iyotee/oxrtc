@@ -65,6 +65,19 @@ pub(super) fn count(value: &Value, path: &str) -> Result<Option<usize>, ConfigEr
     }
 }
 
+/// A whole number from `min` to `max`, or `None` for an empty value (the default).
+pub(super) fn ranged(value: &Value, path: &str, min: u64, max: u64) -> Result<Option<u64>, ConfigError> {
+    let expected = || invalid(path, &format!("a whole number from {min} to {max}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => match n.as_u64() {
+            Some(n) if (min..=max).contains(&n) => Ok(Some(n)),
+            _ => Err(expected()),
+        },
+        _ => Err(expected()),
+    }
+}
+
 /// A count from 1 to `max`, or `None` for an empty value (the default).
 pub(super) fn bounded(value: &Value, path: &str, max: usize) -> Result<Option<usize>, ConfigError> {
     let expected = || invalid(path, &format!("a whole number from 1 to {max}"));
@@ -248,6 +261,8 @@ impl Walker {
                 "token" => api.token = optional(value, &path)?,
                 "max_connections" => api.max_connections = count(value, &path)?,
                 "max_connections_per_ip" => api.max_connections_per_ip = count(value, &path)?,
+                "y4m_max_pixels" => api.y4m_max_pixels = ranged(value, &path, 64, 268_435_456)?,
+                "y4m_max_fps" => api.y4m_max_fps = ranged(value, &path, 1, 240)?.and_then(|n| u32::try_from(n).ok()),
                 "origin" => api.origin = super::origins::origin(value, &path)?,
                 "frame_ancestors" => api.frame_ancestors = super::origins::frame_ancestors(value, &path)?,
                 // HTTPS, a Unix socket, a prefix and the proxies in front (D62).
