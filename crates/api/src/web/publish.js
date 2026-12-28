@@ -13,7 +13,8 @@
   const nodes = {};
   for (const id of ['secure', 'controls', 'dst', 'stream-names', 'video-source', 'camera', 'camera-field', 'audio-source',
     'microphone', 'microphone-field', 'labels-hint', 'width', 'height', 'fps', 'facing', 'video-codec', 'audio-codec',
-    'video-kbps', 'audio-kbps', 'echo', 'noise', 'gain', 'start', 'stop', 'preview', 'state', 'message', 'hint', 'numbers']) {
+    'video-kbps', 'audio-kbps', 'echo', 'noise', 'gain', 'start', 'stop', 'mute-video', 'mute-audio', 'preview', 'state', 'message',
+    'hint', 'numbers', 'selftest-run', 'selftest-copy', 'selftest-out']) {
     nodes[id] = document.getElementById(id);
   }
 
@@ -21,6 +22,15 @@
   let captured = null;
   let statsTimer = null;
   let begun = 0;
+  let wake = null;
+  let silent = 0;
+  let warned = false;
+  let switching = Promise.resolve();
+  const muted = { video: false, audio: false };
+  const lost = new Set();
+  /** The sources as the page last applied them, to put a choice back when switching fails. */
+  const applied = {};
+  const SWITCHES = { 'video-source': 'video', camera: 'video', facing: 'video', microphone: 'audio' };
 
   /** The page, plainly, for what this browser cannot do at all. */
   function secureNotice() {
@@ -82,95 +92,9 @@
     return Number.isFinite(value) && value > 0 ? value : 0;
   };
 
-  function videoConstraints() {
-    const out = {};
-    if (num(nodes.width)) out.width = { ideal: num(nodes.width) };
-    if (num(nodes.height)) out.height = { ideal: num(nodes.height) };
-    if (num(nodes.fps)) out.frameRate = { ideal: num(nodes.fps) };
-    return out;
-  }
-
-  function audioConstraints() {
-    return {
-      echoCancellation: nodes.echo.checked,
-      noiseSuppression: nodes.noise.checked,
-      autoGainControl: nodes.gain.checked,
-    };
-  }
-
-  /** What went wrong asking for a device or a screen, in plain words. */
-  function captureError(error) {
-    const name = error && error.name;
-    if (name === 'NotAllowedError') {
-      return 'The browser (or the operating system) did not let this page use the camera, microphone or screen. Allow it in the site settings next to the address, then press Start again.';
-    }
-    if (name === 'NotFoundError') return 'No camera or microphone was found. Plug one in, or choose another source.';
-    if (name === 'NotReadableError') return 'The device is in use by another program, or the system refused it. Close the other program and try again.';
-    if (name === 'OverconstrainedError') return 'This device cannot do what the settings ask' + (error.constraint ? ' (' + error.constraint + ')' : '') + '. Clear the width, height and frame rate and try again.';
-    if (name === 'AbortError') return 'The browser stopped the request before it finished.';
-    if (name === 'SecurityError') return 'The browser refused the request for security reasons: ' + (error.message || '') ;
-    return (error && error.message) || String(error);
-  }
-
-  /** The stream to publish, from the sources chosen; throws what `captureError` reads. */
-  async function capture() {
-    const videoKind = nodes['video-source'].value;
-    const audioKind = nodes['audio-source'].value;
-    const devices = navigator.mediaDevices;
-    const stream = new MediaStream();
-    const owned = [];
-    const want = { video: false, audio: false };
-    if (videoKind === 'camera') {
-      const constraints = videoConstraints();
-      // A facing mode (a phone's front or back camera) takes the place of a chosen device.
-      if (nodes.facing.value) constraints.facingMode = { ideal: nodes.facing.value };
-      else if (nodes.camera.value) constraints.deviceId = { exact: nodes.camera.value };
-      want.video = constraints;
-    }
-    const wantsMic = audioKind === 'microphone' || audioKind === 'both';
-    if (wantsMic) {
-      want.audio = audioConstraints();
-      if (nodes.microphone.value) want.audio.deviceId = { exact: nodes.microphone.value };
-    }
-    let mic = null;
-    if (want.video || want.audio) {
-      const got = await devices.getUserMedia({ video: want.video, audio: want.audio });
-      owned.push(...got.getTracks());
-      if (want.video) got.getVideoTracks().forEach(t => stream.addTrack(t));
-      if (wantsMic) mic = got.getAudioTracks()[0] || null;
-    }
-    let screen = null;
-    if (videoKind === 'screen') {
-      screen = await devices.getDisplayMedia({
-        video: videoConstraints(), audio: audioKind === 'screen' || audioKind === 'both',
-      });
-      owned.push(...screen.getTracks());
-      screen.getVideoTracks().forEach(t => stream.addTrack(t));
-    }
-    const screenSound = screen ? screen.getAudioTracks()[0] || null : null;
-    if ((audioKind === 'screen' || audioKind === 'both') && !screenSound) {
-      owned.forEach(t => t.stop());
-      throw new Error('The browser shared no sound with the screen. Choose a tab or the whole screen and tick the box that shares its sound; Firefox and Safari cannot share it.');
-    }
-    let context = null;
-    if (audioKind === 'screen') stream.addTrack(screenSound);
-    else if (audioKind === 'microphone' && mic) stream.addTrack(mic);
-    else if (audioKind === 'both' && mic && screenSound) {
-      // Two sounds become one: the stream carries a single audio track.
-      context = new AudioContext();
-      const out = context.createMediaStreamDestination();
-      context.createMediaStreamSource(new MediaStream([mic])).connect(out);
-      context.createMediaStreamSource(new MediaStream([screenSound])).connect(out);
-      if (context.state === 'suspended') await context.resume();
-      const mixed = out.stream.getAudioTracks()[0];
-      owned.push(mixed);
-      stream.addTrack(mixed);
-    }
-    if (!stream.getTracks().length) {
-      throw new Error('There is nothing to publish: choose a picture or a sound source.');
-    }
-    return { stream, owned, context };
-  }
+  /** The stream to publish, from the sources chosen (see publish_capture.js); `only` is 'video' or 'audio' to switch one. */
+  const capture = only => OXCapture.capture(nodes, only);
+  const captureError = OXCapture.captureError;
 
   function release() {
     if (!captured) return;
@@ -187,9 +111,18 @@
     const live = state === 'connecting' || state === 'publishing' || state === 'retrying';
     nodes.start.disabled = live;
     nodes.stop.disabled = !live;
-    for (const id of ['dst', 'video-source', 'camera', 'audio-source', 'microphone', 'width', 'height', 'fps', 'facing',
-      'video-codec', 'audio-codec', 'video-kbps', 'audio-kbps', 'echo', 'noise', 'gain']) {
+    for (const id of ['dst', 'audio-source', 'width', 'height', 'fps', 'video-codec', 'audio-codec', 'video-kbps', 'audio-kbps',
+      'echo', 'noise', 'gain']) {
       nodes[id].disabled = live;
+    }
+    // A source can be switched while publishing: the track is replaced and no new offer is made.
+    const soundOfScreen = nodes['audio-source'].value === 'screen' || nodes['audio-source'].value === 'both';
+    nodes['video-source'].disabled = live && soundOfScreen;
+    nodes.camera.disabled = false;
+    nodes.facing.disabled = false;
+    nodes.microphone.disabled = live && nodes['audio-source'].value !== 'microphone';
+    for (const kind of ['video', 'audio']) {
+      nodes['mute-' + kind].disabled = !live || !(captured && captured.stream.getTracks().some(t => t.kind === kind));
     }
     if (!live) applySources();
   }
@@ -208,6 +141,12 @@
     if (!out) return;
     const video = out.video;
     const audio = out.audio;
+    // A codec listed and no bytes sent (Firefox without its OpenH264 plugin): said once, after five seconds.
+    silent = video && video.kbps === 0 ? silent + 1 : 0;
+    if (silent >= 5 && !warned) {
+      warned = true;
+      showHint('This browser reports a picture but is not sending one. A browser with no encoder for the codec does that (Firefox without its OpenH264 plugin, for H.264): choose VP8 or VP9 under Settings, if the server takes them.');
+    }
     const kbps = value => (value === null || value === undefined ? '-' : value + ' kbit/s');
     fill(nodes.numbers,
       row('Picture', video ? [video.codec || '-', video.width ? video.width + 'x' + video.height : '', video.fps ? Math.round(video.fps) + ' fps' : ''].filter(Boolean).join(', ') : 'none'),
@@ -216,6 +155,92 @@
       row('Packets lost', String((video ? video.lost : 0) + (audio ? audio.lost : 0))),
       row('Round trip', out.rttMs === null ? '-' : out.rttMs + ' ms'),
       row('Publishing for', OX.duration((performance.now() - begun) / 1000)));
+  }
+
+  function paintMute() {
+    for (const kind of ['video', 'audio']) {
+      nodes['mute-' + kind].setAttribute('aria-pressed', String(muted[kind]));
+      nodes['mute-' + kind].textContent = (muted[kind] ? 'Unmute ' : 'Mute ') + (kind === 'video' ? 'picture' : 'sound');
+    }
+  }
+
+  /** A muted track sends black frames or silence: the stream never stalls. */
+  function toggleMute(kind) {
+    muted[kind] = !muted[kind];
+    if (captured) captured.stream.getTracks().filter(t => t.kind === kind).forEach(t => { t.enabled = !muted[kind]; });
+    paintMute();
+  }
+
+  async function keepAwake() {
+    if (!publisher || wake || !('wakeLock' in navigator)) return;
+    try {
+      wake = await navigator.wakeLock.request('screen');
+      document.body.dataset.wake = 'on';
+      wake.addEventListener('release', () => { wake = null; document.body.dataset.wake = 'off'; });
+    } catch (_) { wake = null; document.body.dataset.wake = 'off'; }
+  }
+
+  function letSleep() {
+    if (wake) wake.release().catch(() => {});
+    wake = null;
+    document.body.dataset.wake = 'off';
+  }
+
+  /** A source that ends stops the session, unless the page is hidden: a phone pauses capture then and the page takes it again on return. */
+  function watch(track) {
+    track.addEventListener('ended', () => {
+      if (!publisher || !captured || !captured.stream.getTracks().includes(track)) return;
+      if (document.hidden) lost.add(track.kind);
+      else stop('A source ended: the camera was unplugged or the screen stopped being shared.');
+    });
+  }
+
+  function remember() {
+    for (const id of Object.keys(SWITCHES)) applied[id] = nodes[id].value;
+  }
+
+  /** Captures the new source of `kind` and sends it in the place of the old one; false, with the reason shown, when it could not. */
+  async function switchSource(kind) {
+    if (!publisher || !captured) return false;
+    const current = captured;
+    let next = null;
+    try {
+      next = await capture(kind);
+      const track = next.stream.getTracks()[0];
+      await publisher.replaceTrack(track);
+      for (const old of current.stream.getTracks().filter(t => t.kind === kind)) {
+        current.stream.removeTrack(old);
+        current.owned = current.owned.filter(t => t !== old);
+        old.stop();
+      }
+      current.stream.addTrack(track);
+      current.owned.push(...next.owned);
+      track.enabled = !muted[kind];
+      watch(track);
+      lost.delete(kind);
+      remember();
+      showHint('');
+      refreshDevices();
+      return true;
+    } catch (error) {
+      if (next) next.owned.forEach(t => t.stop());
+      for (const [id, k] of Object.entries(SWITCHES)) if (k === kind && applied[id] !== undefined) nodes[id].value = applied[id];
+      showHint(captureError(error));
+      return false;
+    }
+  }
+
+  /** The page is back in front: the screen is kept awake again, a pause is cut short, a capture a phone paused is taken again. */
+  async function comeBack() {
+    if (document.hidden || !publisher) return;
+    keepAwake();
+    publisher.nudge();
+    for (const track of captured ? captured.stream.getTracks() : []) {
+      if (track.readyState === 'ended') lost.add(track.kind);
+    }
+    for (const kind of [...lost]) {
+      if (!(await switchSource(kind))) { stop('A source ended while the page was hidden, and could not be taken again: press Start.'); return; }
+    }
   }
 
   async function start(event) {
@@ -234,9 +259,12 @@
     refreshDevices();
     nodes.preview.srcObject = captured.stream;
     nodes.preview.play().catch(() => {});
-    for (const track of captured.stream.getTracks()) {
-      track.addEventListener('ended', () => { if (publisher) stop('A source ended: the camera was unplugged or the screen stopped being shared.'); });
-    }
+    captured.stream.getTracks().forEach(watch);
+    silent = 0;
+    warned = false;
+    lost.clear();
+    remember();
+    paintMute();
     begun = performance.now();
     const options = {
       video: { codec: nodes['video-codec'].value || null, maxBitrate: num(nodes['video-kbps']) * 1000 },
@@ -253,6 +281,7 @@
       await publisher.start(captured.stream);
       clearInterval(statsTimer);
       statsTimer = setInterval(tick, 1000);
+      keepAwake();
     } catch (error) {
       if (publisher) { publisher = null; release(); }
       if (error.message !== 'Stopped.') show('failed', error.message);
@@ -264,6 +293,9 @@
     publisher = null;
     clearInterval(statsTimer);
     fill(nodes.numbers);
+    letSleep();
+    muted.video = muted.audio = false;
+    paintMute();
     if (current) await current.stop();
     release();
     show('stopped', message || 'Stopped.');
@@ -281,6 +313,13 @@
     nodes['audio-source'].addEventListener('change', applySources);
     nodes.controls.addEventListener('submit', start);
     nodes.stop.addEventListener('click', () => stop());
+    nodes['mute-video'].addEventListener('click', () => toggleMute('video'));
+    nodes['mute-audio'].addEventListener('click', () => toggleMute('audio'));
+    for (const id of Object.keys(SWITCHES)) {
+      nodes[id].addEventListener('change', () => { if (publisher) switching = switching.then(() => switchSource(SWITCHES[id])); });
+    }
+    document.addEventListener('visibilitychange', comeBack);
+    OXSelfTest.wire(nodes, () => ({ state: nodes.state.textContent, numbers: nodes.numbers.innerText, message: nodes.message.textContent }));
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
       navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
     }

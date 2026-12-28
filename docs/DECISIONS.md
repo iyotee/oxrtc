@@ -12827,6 +12827,45 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
 
+## D227 - The publish page in every browser this PC has: a bounded reorder of the offer where `setCodecPreferences` is missing, `replaceTrack` for a switched source, mute by `track.enabled`, and a self-test to copy (F11 WHIPW3, 2026-12-28)
+
+F11, WHIPW3. D106's page was proven in one browser (Edge 158); a publish page is used from phones,
+kiosks and Firefox. Run in Edge 159, Playwright's Chromium 153, Firefox 159 and two device
+descriptors against MediaMTX 1.21.3 and go2rtc 1.9.15 by `whip_coverage.mjs` (BROWSERS.md has the
+table). The references' own pages, read from `refs/go2rtc/www/webrtc.html` (106 lines) and
+`refs/mediamtx/internal/servers/webrtc/publish_index.html` + `publisher.js` (469 + 494 lines):
+
+| | go2rtc 1.9.15's page | MediaMTX 1.21.3's page | oxrtc (D227) |
+|---|---|---|---|
+| A browser with no `setCodecPreferences` | no codec choice at all: the browser's own order | a codec list the page rewrites into the SDP | the offer's m-line is put in the order wanted by `OXWhip.reorderOffer`; a pin keeps the codec and its retransmission; a codec the offer lacks is refused before any POST |
+| Another camera or the screen while publishing | none: stop and start again | none: restarts the connection | `RTCRtpSender.replaceTrack`: no new offer, one session, the encoder starts a new picture (Edge, Chromium, Firefox, both device descriptors: the server counted one producer throughout) |
+| Mute | none | none | Mute picture and Mute sound by `track.enabled`: black frames and silence, the stream's bytes keep growing (measured, luma 0) |
+| A phone that hides the tab | none (no `visibilitychange`, no wake lock in either page) | none | wake lock where it exists, dial again at once when the page is shown, a capture the phone ended taken again |
+| What the browser can do | nothing said | nothing said | a self-test printed and copied: user agent, secure context, capabilities, codecs sent with their profiles, device counts; no label, no deviceId, nothing sent |
+| Audio only / video only | accepted (measured: bytes grow, one producer) | accepted (the same) | the page publishes either; what a server does with it is the server's |
+
+**Chosen.**
+
+- The reorder is a pure function of the browser's own offer, with limits (SDP over 256 KB, over 128
+  payload types in a section, a non-numeric type, an unknown pinned codec: the offer comes back
+  unchanged), never throws, and is idempotent. It is proven on written cases (Chromium's shape, Firefox's,
+  Safari's) and on 20,000 generated offers (a seeded generator, so every run is the same) that check
+  that no payload type is invented or repeated, nothing is dropped unless a codec is pinned, the
+  other media is untouched, and an offer only shrinks. Proof on the real path: with the method
+  deleted from `RTCRtpTransceiver.prototype` before the page runs, automatic sent H.264 and VP9
+  pinned sent VP9 in three engines.
+- The screen is asked for before the devices (a picker spends the click Firefox and Safari want),
+  and the page never names a device in its report: a label is a fingerprint.
+- A browser that lists H.264 and sends no picture (Firefox with no OpenH264 plugin, which is how
+  Playwright's profile starts) is told so on the page; the page does not fall back to VP8 on its own,
+  because oxrtc's ingest takes H.264 and H.265 only until WHIPE5 and a silent retry would end in
+  "codecs not matched" with the cause hidden.
+
+**Not done.** WebKit (Playwright's build is not downloaded; the owner has not agreed to it), Safari,
+iOS and Android Chrome on a real phone (BROWSERS.md lists the two-minute manual check; the two device
+descriptors prove layout, touch and the page's logic, not their engines); the proof against oxrtc's
+own ingest (not wired in `apps/oxrtc`).
+
 ## D225 - `stream.y4m` is a constant-rate, bounded file in a format the request names, checked as it passes; `#video=raw` stays refused and points to it (F16 FFRAW3, 2026-12-28)
 
 **What go2rtc 1.9.15 does (measured, the route's code at `internal/mjpeg/mjpeg.go` L218 and a run on the reference binary).**
