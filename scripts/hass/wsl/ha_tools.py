@@ -107,7 +107,9 @@ def main() -> None:
     if command == "onboard":
         asyncio.run(onboard(url, token_file, rest[0]))
     elif command == "flow":
-        asyncio.run(flow(url, token_file, rest[0], json.loads(rest[1])))
+        # `@file` reads the steps from a file: wsl.exe mangles quotes and `$` on a command line
+        raw = open(rest[1][1:], encoding="utf-8").read() if rest[1].startswith("@") else rest[1]
+        asyncio.run(flow(url, token_file, rest[0], json.loads(raw)))
     elif command == "entries":
         asyncio.run(entries(url, token_file))
     elif command == "states":

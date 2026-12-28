@@ -46,6 +46,9 @@ Environment: `OXRTC_GO2RTC` (go2rtc 1.9.15), `OXRTC_BIN` (oxrtc, for the provide
 | `python scripts/hass/measure_go2rtc.py` | go2rtc 1.9.15 against the live Home Assistant: `hass://`, `/api/hass`, `/api/streams`, the RTSPtoWeb routes |
 | `python scripts/hass/measure_mediamtx.py` | MediaMTX 1.21.3: no Home Assistant, hass or RTSPtoWeb route |
 | `python scripts/hass/releases.py 2024.10.4 ...` | which releases ship `rtsp_to_webrtc` and speak `camera/web_rtc_offer` (a wheel read from PyPI, then deleted) |
+| `python scripts/hass/old_release.py up --server oxrtc\|go2rtc\|none` / `down` | HASSHM3: Home Assistant 2024.10.4 (the last release with `rtsp_to_webrtc` and `camera/web_rtc_offer`; `/root/hass-old` in the WSL2 distribution `OXRTC_OLD_DISTRO`, default `Debian`; its venv needs `josepy<2`) with the integration pointed at the server and a camera on the synthetic camera; WSL2 reaches the server through `wsl/reverse_relay.py` (Windows dials in: no firewall rule) |
+| `node scripts/hass/old_browser.mjs <ha url> <password> <seconds> <out.json> [shot.png]` | the old Home Assistant's own frontend in headless Edge on the live camera card: resolution, fps, packets lost, first picture time (`.rig-old/secret.json` has the password) |
+| `bash scripts/hass/old_hass_source.sh [seconds]` | go2rtc 1.9.15's `hass://` source against that Home Assistant (legacy protocol): the wait for a first answer |
 | `python scripts/hass/record_fixtures.py` | the real conversations as `crates/hass/tests/fixtures/real_*.json`; stops before copying if a token is still in them |
 
 ## What it taught (also in D126 and `docs/COMPATIBILITY.md`)

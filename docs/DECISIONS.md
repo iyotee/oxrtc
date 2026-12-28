@@ -11237,6 +11237,12 @@ Decisions:
 6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
    applies to all three.
 
+*The real client (HASSHM3, 2026-12-28).* Home Assistant 2024.10.4's `rtsp_to_webrtc` integration, its frontend in
+headless Edge, against the shim: `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc`,
+the picture plays (1280x720, no loss, first picture 2.2 to 2.6 s). go2rtc 1.9.15 as the server: the same page plays,
+first picture 2.1 to 3.1 s (three passes). Neither server needs a change on account of the real client; no defect found.
+The numbers come from a PC at 100 % CPU: they show the same order for the two servers, not a ranking.
+
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 
 go2rtc 1.9.15 (`internal/mpeg/mpeg.go` outputMpegTS, `pkg/mpegts/muxer.go`): `GET /api/stream.ts?src=` answers `video/mp2t`, writes the PAT and the PMT once
@@ -11592,8 +11598,8 @@ Edge, an H.265 camera derived to H.264 end to end on the real path (the filter i
 **Chosen (WP3a, admission).** `client/admit.rs`. A candidate of the peer, from the answer's SDP or from trickle, is
 dialled only when its address class (public, private (RFC 1918, 100.64/10, fc00::/7), link-local, loopback; an IPv4
 address written as IPv6 is the IPv4 one) is not more internal than the class of the address the signalling went to
-(`PeerConfig::signalling_ip`: a literal, `localhost`, or the first address the name resolves to within 5 s; unknown is
-public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
+(`PeerConfig::signalling_ip`: a literal, `localhost`, or, for a name, the least internal of the addresses it resolves to
+within 5 s; unknown is public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
 broadcast address, a host name (mDNS `.local` names included: str0m cannot resolve them), and the cloud metadata
 address (169.254.169.254, `fd00:ec2::254`) unless it is the signalling host itself. At most 64 candidates are taken
 over a session's life, SDP and trickle together. A refused candidate is removed from the SDP before str0m reads it and
