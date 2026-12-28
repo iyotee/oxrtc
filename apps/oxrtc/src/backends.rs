@@ -13,6 +13,7 @@ use oxrtc_api::{
     PlaybackStream, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
 };
 use oxrtc_core::jpeg::Shape;
+use oxrtc_core::raw_video::RawOptions;
 use oxrtc_core::spec::redact;
 use oxrtc_core::{
     BoxFuture, CancellationToken, ConsumerTag, FactoryCtx, ProducerSink, SourceDriver, SourceFactory, SourceSpec,
@@ -251,9 +252,12 @@ pub fn raw_error(error: RawError) -> RawVideoError {
         RawError::Subscribe(_) | RawError::Closed | RawError::Timeout(_) | RawError::Unsupported(_) => {
             RawVideoError::Unavailable(reason)
         }
-        RawError::Width | RawError::Config(_) | RawError::Spawn(_) | RawError::Ffmpeg(_) => {
-            RawVideoError::Internal(reason)
-        }
+        RawError::Width
+        | RawError::Config(_)
+        | RawError::Spawn(_)
+        | RawError::Ffmpeg(_)
+        | RawError::NotY4m(_)
+        | RawError::TooLarge { .. } => RawVideoError::Internal(reason),
     }
 }
 
@@ -261,12 +265,12 @@ impl RawVideo for RawY4m {
     fn y4m(
         &self,
         stream: Arc<Stream>,
-        shape: Shape,
+        options: RawOptions,
         tag: ConsumerTag,
     ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>> {
         let raw = self.0.clone();
         Box::pin(async move {
-            let made = raw.y4m(stream, shape, tag).await.map_err(raw_error)?;
+            let made = raw.y4m(stream, options, tag).await.map_err(raw_error)?;
             Ok(Box::new(Chunks(made)) as Box<dyn RawChunks>)
         })
     }

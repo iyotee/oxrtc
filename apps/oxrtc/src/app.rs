@@ -608,6 +608,10 @@ impl App {
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
             .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
+            .with_raw_limits(
+                config.api.y4m_max_pixels.unwrap_or(oxrtc_core::raw_video::DEFAULT_MAX_PIXELS),
+                config.api.y4m_max_fps.unwrap_or(oxrtc_core::raw_video::DEFAULT_FPS),
+            )
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
             .with_ffmpeg(Arc::new(probes))

@@ -12712,3 +12712,53 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 **Not done.** UDP, the choice among several formats of a line, the shared-session mode and the cameras' quirks (Reolink's
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
+
+## D225 - `stream.y4m` is a constant-rate, bounded file in a format the request names, checked as it passes; `#video=raw` stays refused and points to it (F16 FFRAW3, 2026-12-28)
+
+**What go2rtc 1.9.15 does (measured, the route's code at `internal/mjpeg/mjpeg.go` L218 and a run on the reference binary).**
+`GET /api/stream.y4m?src=<stream>` adds a YUV4MPEG2 consumer that wants a RAW track, so only a source that produces raw video
+serves it: `ffmpeg:<camera>#video=raw/gray8` (its `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p` and `raw/yuv444p` templates
+and `output/raw`, `-f yuv4mpegpipe -`). On a 640x360 H.264 camera read through `ffmpeg:rtsp://...#video=raw/gray8#width=640#height=360`:
+`200`, `Content-Type: text/plain; charset=utf-8` (Go sniffs the first line), the first byte 3.2 to 3.9 s after the request, the
+camera's own rate (25 a second, 5.8 MB/s of gray), and a header of three tags, `YUV4MPEG2 W640 H360 Cmono`: no rate, no
+interlacing, no aspect, so a reader assumes one. With `#video=raw` and no format on a source whose pictures are RGB (a lavfi test pattern) it fails (`yuv4mpeg can only handle
+yuv444p, yuv422p, yuv420p, yuv411p and gray8 pixel formats`, FFmpeg's, the answer an empty `200`); a stream with an H.264 source
+(`#video=h264`) answers an empty `200` too (D69's measure). Each format is a template of the file, so a consumer wanting two formats needs two
+streams, each with its own FFmpeg, running while anyone reads. MediaMTX has no raw route.
+
+**Already in oxrtc before this step (P7, D69).** One FFmpeg a reader fed the stream's pictures on its standard input, `width`,
+`height` and `rotate`, 4 readers at once and 2 an address, a queue that fills and then drops at the subscription. Kept.
+
+**Decision.** (1) *The file is a YUV4MPEG2 file a reader can trust.* It is made constant rate (`fps=` in FFmpeg's chain, the
+camera's pictures dated by their arrival so the rate is real time): a YUV4MPEG2 file has no timestamps, and go2rtc's header names no
+rate at all. The header says it (`F15:1 Ip A1:1 Cmono`). (2) *The request names the format*, `format=gray8|yuv420p|yuv422p|yuv444p`
+(go2rtc's template names, so a go2rtc user's `raw/gray8` is `format=gray8`), one stream for every format, and `fps`, `width`,
+`height`, `rotate` and `start=cache|next`. A value that is not one of the list, a rate above `api.y4m_max_fps` and both sides over
+`api.y4m_max_pixels` are `400` naming the key: go2rtc has no such value to keep, so no go2rtc answer is kept. (3) *The file is
+small by default.* 4:2:0, 15 a second, at most `api.y4m_max_pixels` pixels (1920x1080; two keys, `api.y4m_max_fps` 15): a larger
+picture is scaled down to the bound with even sides and its aspect kept (an FFmpeg expression, so a camera at 3840x2160 gives
+1920x1080 and a 4:3 one 1662x1246). 1080p of one byte a pixel at 15 a second is 31 MB/s, where the camera's own 25 or 30 would be
+52 to 62: the bound is the operator's to raise. (4) *The bytes are checked as they pass.* The one parser is `crates/ffmpeg/src/
+y4m_out.rs`: the header line (`YUV4MPEG2` within 256 bytes, sides 1 to 32768, the colour space's frame size) and a walk of the
+`FRAME` lines whatever way the chunks are cut. A file that is not YUV4MPEG2 (an operator's `raw` template that writes something
+else), a header over `api.y4m_max_pixels` (a template that scales up) or a frame that is not where the header puts it is cut,
+not passed to a client that parses it. Fuzz target `y4m_header` with its proptest twins (they found a panic on a tag that begins
+with a multi-byte character before this commit). (5) *`#video=raw` as a source stays refused*, with a sentence that names the
+route and the formats: oxrtc's core has no RAW codec (every codec match of the workspace would grow, and a hub queue is not a
+place for 78 MB/s), and a raw track on a stream would serve nobody who cannot already read `stream.y4m` of any stream. The
+templates `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p`, `raw/yuv444p` and `output/raw` stay in the table: `raw` is what the
+route runs (`-c:v rawvideo`, read from the file's `ffmpeg:` section when the operator overrides it).
+
+**What is not as the plan wrote it.** The plan's slot bound was 64 in all and 16 an address (the MP4 response class); D69's 4 and
+2 stay, because each reader is an FFmpeg decoding a camera and `ffmpeg.max_processes` is the bound the operator turns for the
+machine. The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
+or Motion JPEG pictures only, as before.
+
+**Measured.** `apps/oxrtc/tests/stream_y4m.rs` on the real binary's API with go2rtc and FFmpeg as the camera (1280x720 H.264
+25 a second): every format's frame size is the header's (gray 57600 at 320x180, 4:2:0 86400, 4:2:2 115200, 4:4:4 172800), the rate
+the header names, FFmpeg's `-xerror` decode and ffprobe (`rawvideo`, `gray`, 320x180, `10/1`) read the file, a third reader from
+one address is `503` at once, and a reader that goes frees its place for a request sent in under a second. Against go2rtc
+1.9.15 on the same camera, 640x360 gray, three passes of 8 s in alternation (a debug build of oxrtc, the PC shared with other
+lanes): first byte 1.8 to 3.0 s against 3.0 to 3.9 s; rate 25 a second both; the FFmpeg child's CPU 0.8 to 1.4 s against 0.9 to
+1.3 s; oxrtc's own process 0.2 to 0.6 s of a debug build, go2rtc's 0.16 to 0.25 s. No release build was measured for this step: no
+bench scenario reads this route.
