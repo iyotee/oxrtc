@@ -1,0 +1,23 @@
+id: HA02
+title: A viewer asks the RTSPtoWeb shim for a picture, as Home Assistant's older integration does - a new viewer 20 times
+measures: [first_frame, latency, cpu, rss]
+status: ready
+notes: >
+  Informational against the reference (go2rtc 1.9.15 and oxrtc; MediaMTX 1.21.3 has no RTSPtoWeb shim, skipped saying
+  so). The contender starts with NO stream. Each viewer does what the integration's library (rtsp-to-webrtc 0.6.1,
+  offer_stream_id) does: GET /streams, POST /stream/<id>/add with the camera's RTSP address when the stream is not
+  listed with that address (go2rtc lists nothing, so it adds every time and replaces the stream; oxrtc lists the stream
+  it made and adds it once), then POST /stream/<id>/channel/0/webrtc with the offer as base64 in the form field `data`
+  and the answer as base64 text. First frame = from the first request (GET /streams) to the first presented picture;
+  the page already holds its offer, as Home Assistant's frontend does when its backend asks the server. The parts are
+  separate rows: the listing and the add (`shim_setup_ms`) and the offer's POST to its answer (`offer_ms`). A new
+  viewer every 8 s so the server drops its idle source (L03's method): each viewer pays the camera's connection.
+  Smoke only in a lane (--duration 20, never reported); the full A B B A runs belong to the closing bench session:
+  python bench/run.py --scenarios HA02,HA02W --servers go2rtc,oxrtc,mediamtx
+duration_s: 190
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "100/7", gop: 69}
+shim: {protocol: rtsptoweb}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 0, cycles: 20, hold_ms: 1000, gap_ms: 8000, spread_ms: 4830}

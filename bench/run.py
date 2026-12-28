@@ -40,6 +40,7 @@ import always_keys  # noqa: E402
 import always_run  # noqa: E402
 import hass_keys  # noqa: E402
 import hass_run  # noqa: E402
+import shim_keys  # noqa: E402
 import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
@@ -146,6 +147,8 @@ class Run:
         #: Set when the run ends: the fault thread must not restart a publisher after it.
         self._halt = threading.Event()
         self._lock = threading.Lock()
+        #: HA02: the RTSP address of the camera a viewer hands the shim (set once the camera server is up).
+        self._camera_url: str | None = None
 
     def execute(self) -> dict:
         record: dict = {
@@ -198,6 +201,10 @@ class Run:
                        else pull_run.cameras(self.data, self.server_cls, cam_server, self.count))
             if stand_in is not None:
                 cameras = hass_run.cameras(self.data, self.server_cls, stand_in)
+            if shim_keys.is_shim(self.data):
+                # no configured stream: each viewer makes its own through the shim, from the camera's address
+                self._camera_url = url(stream_names(1)[0])
+                cameras = []
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
@@ -216,6 +223,8 @@ class Run:
                 cam_server.url(stream_names(1)[0]))
             server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
             server.start(wants)
+            if shim_keys.is_shim(self.data) and not shim_keys.wait_ready(server):
+                raise RuntimeError(f"{server.name}'s RTSPtoWeb routes did not answer within {shim_keys.READY_S:.0f} s")
             self._server = server
             record["server"] = server.describe()
             record["server_config"] = redact_config(server.config_text(wants), server)
@@ -411,6 +420,8 @@ class Run:
                         reconnect=bool(group.get("reconnect", False)),
                         classify=always_run.classifies(self.data) and decode_left > 0,
                         start_ms=arrived * int(group.get("stagger_ms", 0)),
+                        shim=(shim_keys.spec(shim_keys.protocol(self.data), self._camera_url)
+                              if shim_keys.is_shim(self.data) else None),
                     ))
                     decode_left -= 1
                     arrived += 1
@@ -586,12 +597,14 @@ def main(argv: list[str] | None = None) -> int:
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
         probed = (ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
-                  or hass_keys.features(data) or onvif_keys.features(data))
+                  or hass_keys.features(data) or onvif_keys.features(data)
+                  or shim_keys.features(data))
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
                            or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n))
-                           or hass_keys.unsupported(data, adapter(n)) or onvif_keys.unsupported(data, adapter(n)))
+                           or hass_keys.unsupported(data, adapter(n)) or onvif_keys.unsupported(data, adapter(n))
+                           or shim_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

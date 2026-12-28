@@ -55,7 +55,14 @@ pub enum Resolved {
 /// The row of `method` and `path`: the router's pattern is matched segment
 /// by segment, `{x}` standing for one non-empty segment.
 pub fn row_of(method: &str, path: &str) -> Option<&'static Row> {
-    ROWS.iter().find(|row| row.methods.contains(&method) && matches(row.pattern, path))
+    ROWS.iter().find(|row| {
+        row.methods.contains(&method)
+            && matches(row.pattern, path)
+            // A row of MediaMTX's layout does not take the first segment of
+            // another route (a page of the interface, `/api`, `/stream`...).
+            && !(row.pattern.starts_with("/{name}")
+                && path.split('/').nth(1).is_some_and(crate::mediamtx_pages::reserved))
+    })
 }
 
 /// What `method path` needs: its row's, or for a file of the web interface
