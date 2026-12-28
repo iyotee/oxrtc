@@ -98,6 +98,10 @@ class Mediamtx(Server):
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
 
     @classmethod
+    def shim_unsupported(cls, protocol: str) -> str | None:
+        return "unsupported by the reference: no RTSPtoWeb shim in MediaMTX 1.21.3 (no such route: 404 on /streams and /stream/<id>/add)"
+
+    @classmethod
     def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
         return "unsupported by the reference: MediaMTX 1.21.3 has no Home Assistant source (D126: no hass, supervisor or ingress in its tree)"
 

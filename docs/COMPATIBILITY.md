@@ -1346,7 +1346,11 @@ integration (`rtsp-to-webrtc` 0.6.1) first. Home Assistant 2026.11.3 no longer s
 among the 1564 components of the package, nor in `generated/config_flows.py`), so this serves older releases and
 other programs. go2rtc 1.9.15 answers a slice of it, measured against its binary in D125 (`/streams` always empty,
 `add` replacing any stream of the name, every other path read as an offer and answered `500`); MediaMTX 1.21.3 has
-none of it.
+none of it. go2rtc registers these routes (its `hass` module) several seconds **after** its API starts to answer: `GET
+/api` is `200` while `GET /static` and `GET /streams` are still `404`, so a client that probes the server at its start
+(the library's `get_adaptive_client`) finds "no server" when it comes first (measured 2026-12-28, bench HA02L: the
+runs wait for `GET /streams` before they ask). oxrtc answers them from the first request. The bench rows HA02 to
+HA02K (docs/BENCHMARKS.md) measure the exchange through the shim, the library's 50 offers and the registry under load.
 
 | Route | oxrtc |
 |---|---|
@@ -2218,6 +2222,21 @@ yes or no found in the release's own `components/` list and `components/camera/*
 | up to 2024.10.x (last: 2024.10.4, 2024-10-25) | yes | **yes** | no | yes | works (the one window) |
 | 2024.11.0 (2024-11-06) to 2025.5.3 (2025-05-23) | yes | no | yes | yes | **fails**: `unknown command` |
 | 2025.6.0 (2025-06-11) to 2026.12.2 (2026-12-10, the newest read) | no | no | yes | no | fails (and no Home Assistant client of the shim is left) |
+
+A release that still has the integration, run for real (HASSHM3, 2026-12-28: Home Assistant 2024.10.4, its own frontend in
+headless Edge on a live camera card, the camera's `frontend_stream_type` `web_rtc`). Home Assistant 2026.11 does not use these
+routes; they serve older releases and RTSPtoWeb clients.
+
+| Server behind the integration | What Home Assistant calls | The card |
+|---|---|---|
+| oxrtc | `GET /streams`, `POST /stream/<entity>/add`, `POST /stream/<entity>/channel/0/webrtc` (the library's `WebClient`); the answer in 0.2 to 0.5 s | 1280x720, 21 to 26 fps decoded, no packet lost, first picture 2.2 and 2.6 s after the dashboard opened; the stream is removed after `api.rtsp_to_web_idle_s` with no viewer |
+| go2rtc 1.9.15 | the same routes (it answers `add` and the offer) | 1280x720, no loss, first picture 3.0, 2.1 and 3.1 s |
+| none | nothing: the integration is not set up | `frontend_stream_type` is `hls`, no WebRTC card, no `RTCPeerConnection` |
+
+The first-picture times are from a PC at 100 % CPU and are not a ranking. go2rtc 1.9.15's `hass://` source against the same
+Home Assistant: with go2rtc as the provider Home Assistant answers `RTSPtoWeb server communication failure: Server
+disconnected` and the source fails in 5 s with `hass: wrong response`; with oxrtc as the provider the session is negotiated
+and go2rtc's RTSP reader gets no track in 25 s (open, see ROADMAP HASSHM3).
 
 What Home Assistant 2026.11.3 answers, as recorded by `python scripts/hass/record_fixtures.py` (the files are
 `crates/hass/tests/fixtures/real_*.json`, with the tokens and this PC's addresses replaced):
