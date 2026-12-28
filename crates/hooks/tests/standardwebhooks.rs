@@ -2,10 +2,12 @@
 //! specification (Python's `standardwebhooks`) over a real socket, including a
 //! rotation (two secrets: the receiver knows only the second).
 //!
-//! Needs a Python with `standardwebhooks` installed: set `SWH_PYTHON` to
-//! its interpreter (`python -m venv v; v/Scripts/python -m pip install
-//! standardwebhooks`). Without it the test says so and passes: CI has no such
-//! interpreter. The run that proves a release sets it.
+//! Needs a Python with `standardwebhooks` installed: `python -m venv v; v/Scripts/python
+//! -m pip install standardwebhooks`, then
+//! `SWH_PYTHON=v/Scripts/python cargo test -p oxrtc-hooks --test standardwebhooks -- --ignored`.
+//! The test is ignored because no CI job has such an interpreter (a test that
+//! skipped itself would turn a job green for nothing); the run that proves a
+//! release does it by hand.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::io::{BufRead, BufReader};
@@ -24,11 +26,9 @@ const CURRENT: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 const NEXT: &str = "whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Python with standardwebhooks: set SWH_PYTHON"]
 async fn the_reference_library_verifies_every_delivery_including_a_rotation() {
-    let Ok(python) = std::env::var("SWH_PYTHON") else {
-        eprintln!("skipped: SWH_PYTHON is not set");
-        return;
-    };
+    let python = std::env::var("SWH_PYTHON").expect("SWH_PYTHON names a Python with standardwebhooks");
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/swh_receiver.py");
     let mut child = Command::new(python)
         .args(["-I", script, NEXT, "4"])
