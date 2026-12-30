@@ -43,15 +43,14 @@ fn the_pull_timeouts_follow_their_webrtc_keys() {
     let unset = pull_defaults(&Config::default().webrtc).timeouts;
     assert_eq!(unset, oxrtc_core::PeerTimeouts::default());
     let (configured, _) = oxrtc_api::config::parse(
-        "webrtc:\n  pull_stun_timeout_ms: 1500\n  pull_handshake_timeout_ms: 20000\n  pull_tracks_timeout_ms: 700\n",
+        "webrtc:\n  pull_stun_timeout_ms: 1500\n  pull_handshake_timeout_ms: 20000\n  pull_tracks_timeout_ms: 700\n  pull_tcp_after_ms: 750\n",
     )
     .unwrap();
     let timeouts = pull_defaults(&configured.webrtc).timeouts;
     assert_eq!(timeouts.stun_gather, Duration::from_millis(1500));
     assert_eq!(timeouts.handshake, Duration::from_millis(20_000));
     assert_eq!(timeouts.tracks_gather, Duration::from_millis(700));
-    // The tcp_after phase is not one of the three keys.
-    assert_eq!(timeouts.tcp_after, oxrtc_core::PeerTimeouts::default().tcp_after);
+    assert_eq!(timeouts.tcp_after, Duration::from_millis(750));
 }
 
 #[test]

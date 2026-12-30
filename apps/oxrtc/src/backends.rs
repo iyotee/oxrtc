@@ -171,6 +171,7 @@ pub fn pull_defaults(section: &oxrtc_api::config::WebRtcSection) -> oxrtc_core::
         (section.pull_stun_timeout_ms, &mut timeouts.stun_gather),
         (section.pull_handshake_timeout_ms, &mut timeouts.handshake),
         (section.pull_tracks_timeout_ms, &mut timeouts.tracks_gather),
+        (section.pull_tcp_after_ms, &mut timeouts.tcp_after),
     ] {
         if let Some(ms) = key {
             *slot = std::time::Duration::from_millis(ms);

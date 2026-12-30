@@ -141,6 +141,20 @@ synchronous publish-or-read question of the ingest admission, still exists
 beside it and is replaced by an adapter over this trait when the listeners are
 wired (F20A5, F20P1).
 
+A worked example, the API (`crates/api/src/authz/gate.rs`): it asks
+`routes::resolve` what the request needs (an action, a stream name, a protocol),
+reads `Authorization` or the session cookie into `Credentials`, asks the
+authorizer (`identify`, or `authorize` for a request with none), checks every
+need against the grant and turns a `Denied` into `401` after its `pause`, `429`
+or `503`. RTSP follows the same shape in F20P1 (the request's URL names the
+stream, DESCRIBE, SETUP and PLAY are `Read`, ANNOUNCE and RECORD `Publish`, the
+challenge is `Authorizer::challenge(Protocol::Rtsp)`).
+
+A new listener does three things in the commit that adds it: its row in
+`LISTENERS` (`apps/oxrtc/tests/listeners.rs`), its probe in
+`apps/oxrtc/tests/auth_matrix.rs` (a `testkit::Probe` on its own wire, replacing
+its stub), and, for a route of the API, its row in `authz/table.rs`.
+
 `crates/auth` implements the contract for the internal method: `pattern.rs`
 (`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
 regular expressions in all), `permission.rs` (`{action, path, except,
@@ -2293,6 +2307,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `relay.rs` | the TURN allocations (UDP, TCP, TLS) and STUN probes of one session, on the server side's `turn/` client (D241); the offer waits for them, `pull_stun_timeout_ms` at most |
 | `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
@@ -2302,7 +2317,7 @@ handle).
 The roles of DTLS follow str0m: an offering session is the DTLS client (the
 answerer's `a=setup:passive`), an answering one answers an `actpass` offer
 `passive` (the peer is the client). Not here yet: STUN and TURN, the address
-filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
+filters and the admission of the peer's candidates (WP3, done), ICE over TCP and TURN (WP4, done),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 

@@ -438,6 +438,9 @@ impl Walker {
                 "pull_handshake_timeout_ms" => {
                     webrtc.pull_handshake_timeout_ms = pull_timeout(value, "webrtc.pull_handshake_timeout_ms")?;
                 }
+                "pull_tcp_after_ms" => {
+                    webrtc.pull_tcp_after_ms = pull_timeout(value, "webrtc.pull_tcp_after_ms")?;
+                }
                 "pull_tracks_timeout_ms" => {
                     webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
                 }

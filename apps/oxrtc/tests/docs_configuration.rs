@@ -221,6 +221,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.max_pull_sessions", s(&oxrtc_core::DEFAULT_MAX_PULL_SESSIONS)),
         ("webrtc.pull_stun_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().stun_gather))),
         ("webrtc.pull_handshake_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().handshake))),
+        ("webrtc.pull_tcp_after_ms", Some(millis(oxrtc_core::PeerTimeouts::default().tcp_after))),
         ("webrtc.pull_tracks_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().tracks_gather))),
         ("webrtc.pull_interfaces", None),
         ("webrtc.pull_ips", None),
