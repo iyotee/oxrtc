@@ -45,7 +45,7 @@ impl Limits {
         block_secs: 60,
         max_addresses: 4096,
         max_digest_nonces: 4096,
-        max_digest_nonces_per_address: 8,
+        max_digest_nonces_per_address: 256,
         digest_nonce_secs: 300,
     };
 }
