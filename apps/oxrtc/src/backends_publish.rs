@@ -5,12 +5,12 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
-use oxrtc_api::{Answered, PublishError, PublishVia, PublisherAnswerer, ResourceError};
+use oxrtc_api::{Answered, IceRestart, PublishError, PublishVia, PublisherAnswerer, ResourceError};
 use oxrtc_core::spec::redact;
 use oxrtc_core::{BoxFuture, Ingest, PublishRefusal, PublishRequest, Stream};
 use oxrtc_webrtc::{PublishOfferError, WebRtcServer};
 
-use crate::backends::resource_error;
+use crate::backends::{resource_error, trickle};
 use crate::ingest::WHIP;
 
 /// The publishers of the server.
@@ -62,9 +62,13 @@ impl PublisherAnswerer for Publishers {
         })
     }
 
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         let server = self.0.clone();
-        Box::pin(async move { server.trickle(&resource, &fragment).await.map_err(resource_error) })
+        Box::pin(async move { trickle(&server, &resource, &fragment).await })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

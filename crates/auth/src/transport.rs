@@ -83,6 +83,35 @@ pub struct HttpGet {
     pub if_none_match: Option<String>,
 }
 
+/// A `POST` of a JSON document (the HTTP backend's question).
+#[derive(Clone)]
+pub struct HttpPost {
+    /// An `http` or `https` URL from the configuration, never from a request.
+    pub url: String,
+    /// The most time the whole call may take.
+    pub timeout: Duration,
+    /// The most body bytes read: a longer body with a 2xx status is
+    /// [`TransportError::TooLarge`], with another status it is cut.
+    pub max_body: usize,
+    /// The certificate this server must hold, when pinned.
+    pub pin: Option<Pin>,
+    /// Headers besides `Host`, `Content-Type`, `Content-Length` and
+    /// `User-Agent`. Their values are secrets.
+    pub headers: Vec<(String, String)>,
+    /// The `application/json` body. It holds the client's password.
+    pub body: Vec<u8>,
+}
+
+impl fmt::Debug for HttpPost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // the URL, the headers and the body all carry secrets
+        f.debug_struct("HttpPost")
+            .field("timeout", &self.timeout)
+            .field("body_bytes", &self.body.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a server answered (any status: the caller reads it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpReply {
@@ -124,6 +153,10 @@ pub enum TransportError {
 pub trait HttpTransport: Send + Sync + 'static {
     /// `GET` with the bounds of `request`.
     fn get<'a>(&'a self, request: &'a HttpGet) -> BoxFuture<'a, Result<HttpReply, TransportError>>;
+
+    /// `POST` with the bounds of `request`. No redirect is followed: a 3xx is
+    /// the answer.
+    fn post_json<'a>(&'a self, request: &'a HttpPost) -> BoxFuture<'a, Result<HttpReply, TransportError>>;
 }
 
 #[cfg(test)]

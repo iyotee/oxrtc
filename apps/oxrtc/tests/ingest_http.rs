@@ -170,6 +170,24 @@ async fn a_wav_and_an_h265_push_are_read_back_over_rtsp() {
 }
 
 #[tokio::test]
+async fn motion_jpeg_pushes_in_both_framings_are_read_back_over_rtsp() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let app = App::start(&parse(&config(&tools, "")).unwrap().0, None).await.unwrap();
+    let (api, rtsp) = (app.addresses().api, app.addresses().rtsp);
+    // RTP/JPEG (RFC 2435) carries 4:2:0 pictures with the standard Huffman tables.
+    let video = ["-an", "-c:v", "mjpeg", "-huffman", "default", "-pix_fmt", "yuvj420p", "-q:v", "5"];
+    for (format, name) in [("mjpeg", "cam"), ("mpjpeg", "other")] {
+        let sender = push(&tools, 6, &video, format, &format!("http://{api}/api/stream?dst={name}"), true);
+        let found = feeding(api, name, 15).await;
+        assert!(found["producers"][0]["medias"].to_string().contains("JPEG"), "{format}: {found}");
+        assert_eq!(probe_codecs(&tools, &format!("rtsp://{rtsp}/{name}")).await, ["mjpeg"], "{format}");
+        let (ok, said) = finished(sender).await;
+        assert!(ok, "{format}: {said}");
+    }
+    assert!(app.shutdown().await);
+}
+
+#[tokio::test]
 async fn a_sender_is_told_why_it_was_refused() {
     let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
     // Off by default: 403 naming the key.

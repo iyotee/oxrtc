@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::{Method, StatusCode, header};
 use common::*;
+use oxrtc_api::IceRestart;
 use oxrtc_api::{AnswerError, Answered, ApiState, PublishError, PublishVia, PublisherAnswerer, ResourceError};
 use oxrtc_core::{BoxFuture, Codec, Stream};
 use serde_json::json;
@@ -55,9 +56,13 @@ impl PublisherAnswerer for FakePublisher {
         Box::pin(async move { result.map(|sdp| Answered { sdp, resource: RESOURCE.into(), mic: None }) })
     }
 
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         self.patched.lock().unwrap().push((resource.clone(), fragment));
-        Box::pin(async move { if resource == RESOURCE { Ok(()) } else { Err(ResourceError::NotFound) } })
+        Box::pin(async move { if resource == RESOURCE { Ok(None) } else { Err(ResourceError::NotFound) } })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

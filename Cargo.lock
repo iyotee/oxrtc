@@ -1868,6 +1868,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "url",
  "win32job",
  "windows-service",
 ]
@@ -1931,6 +1932,7 @@ dependencies = [
  "bcrypt",
  "futures-util",
  "getrandom 0.3.4",
+ "jiff",
  "md-5",
  "oxrtc-core",
  "proptest",
@@ -2118,9 +2120,9 @@ dependencies = [
  "hyper",
  "hyper-util",
  "md-5",
- "memchr",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-rawfmt",
  "percent-encoding",
  "proptest",
  "rcgen",
@@ -2266,6 +2268,7 @@ name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "memchr",
  "oxrtc-audio",
  "oxrtc-core",
  "proptest",

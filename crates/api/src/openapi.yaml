@@ -935,10 +935,12 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     patch:
       tags: [WebRTC]
-      summary: Trickled candidates (RFC 9725)
+      summary: Trickled candidates, or an ICE restart (RFC 9725)
       requestBody: { required: true, content: { application/trickle-ice-sdpfrag: {} } }
       responses:
+        "200": { description: "ICE restarted (new credentials in the body): the server's fragment, ETag its user name fragment.", content: { application/trickle-ice-sdpfrag: {} } }
         "204": { description: Taken. }
+        "400": { description: "Unusable fragment or credentials, or past a bound." }
         "404": { description: No such session. }
         "415": { description: Not application/trickle-ice-sdpfrag. }
     delete:
@@ -1409,7 +1411,7 @@ paths:
   /api/stream:
     post:
       tags: [Media]
-      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV; FLV, Y4M, Motion JPEG and multipart JPEG are told and refused 415), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends, as one more source after the stream's own (a camera that answers keeps its readers); a new push replaces the previous one"
+      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV, Motion JPEG, multipart JPEG; FLV and Y4M are told and refused 415), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends, as one more source after the stream's own (a camera that answers keeps its readers); a new push replaces the previous one"
       parameters:
         - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
       requestBody:

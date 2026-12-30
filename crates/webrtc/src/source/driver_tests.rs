@@ -9,7 +9,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use oxrtc_core::peer_testing::{FakePeer, FakePeerScript};
 use oxrtc_core::{
-    Codec, ConsumerTag, Drivers, Frame, Hub, IcePolicy, IceServer, Limits, PeerError, SourceState, TrackInfo, Want,
+    Codec, ConsumerTag, Drivers, Frame, Hub, IcePolicy, IceServer, Limits, PeerError, SourceState, Stream, TrackInfo,
+    Want,
 };
 
 use super::*;
@@ -86,14 +87,23 @@ async fn a_credential_in_the_address_is_never_listed() {
     );
 }
 
-async fn failure_of(rig: &Rig, source: &str) -> String {
-    let stream = rig.hub.upsert("cam", &[source]).unwrap();
+/// What the source says once its first attempt failed. Read as soon as it is
+/// said: nobody reads the stream once `subscribe` has given up, so the source
+/// goes idle at the end of its first retry delay, which is random.
+async fn failure_said(stream: &Arc<Stream>) -> String {
     let _ = stream.subscribe(&Want::all(), tag()).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    match stream.snapshot().sources[0].state.clone() {
-        SourceState::Retrying { error, .. } | SourceState::Failed { error } => error,
-        other => panic!("{other:?}"),
+    for _ in 0..200 {
+        if let SourceState::Retrying { error, .. } | SourceState::Failed { error } = &stream.snapshot().sources[0].state
+        {
+            return error.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
+    panic!("no failure was said: {:?}", stream.snapshot().sources[0].state);
+}
+
+async fn failure_of(rig: &Rig, source: &str) -> String {
+    failure_said(&rig.hub.upsert("cam", &[source]).unwrap()).await
 }
 
 #[tokio::test(start_paused = true)]
@@ -132,9 +142,7 @@ async fn the_cap_on_pulled_sessions_is_a_busy_source_naming_the_key() {
     let first = rig.hub.upsert("one", &["whep://cam/a"]).unwrap();
     let _held = first.subscribe(&Want::all(), tag()).await.unwrap();
     let second = rig.hub.upsert("two", &["whep://cam/b"]).unwrap();
-    let _ = second.subscribe(&Want::all(), tag()).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let SourceState::Retrying { error, .. } = second.snapshot().sources[0].state.clone() else { panic!() };
+    let error = failure_said(&second).await;
     assert!(error.starts_with("busy:") && error.contains("max_pull_sessions"), "{error}");
 }
 
