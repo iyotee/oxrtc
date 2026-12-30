@@ -986,3 +986,10 @@ path = "fuzz_targets/rtmp_reject.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "wsd_message"
+path = "fuzz_targets/wsd_message.rs"
+test = false
+doc = false
+bench = false
