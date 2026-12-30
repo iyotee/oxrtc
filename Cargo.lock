@@ -2068,6 +2068,7 @@ version = "0.3.0"
 dependencies = [
  "bytes",
  "oxrtc-core",
+ "oxrtc-hls-playlist",
  "oxrtc-mp4",
  "proptest",
  "tempfile",

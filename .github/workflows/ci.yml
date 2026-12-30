@@ -324,3 +324,70 @@ jobs:
       - run: cargo deny --locked check
       # The same RustSec database read by a second tool, yanked crates included.
       - run: cargo audit --deny warnings
+
+  # The Home Assistant app (packaging/home-assistant-addon, F33 PB1), when it,
+  # its scripts, the images' Dockerfile or this workflow change: the generator's
+  # output, the file and translation tests, hadolint, Home Assistant's app
+  # linter, the app image built from this commit's binary, and the harness of
+  # scripts/addon once the app wires the Ingress listener.
+  addon:
+    runs-on: ubuntu-24.04
+    env:
+      HADOLINT: hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Did the app change?
+        id: app
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=true
+          if [ ! -f packaging/home-assistant-addon/oxrtc/Dockerfile ]; then
+            run=false
+            echo "::notice::there is no app in packaging/home-assistant-addon"
+          elif git cat-file -e "$BEFORE^{commit}" 2> /dev/null \
+            && git diff --quiet "$BEFORE" HEAD -- packaging/home-assistant-addon 'scripts/addon*' Dockerfile .github/workflows/ci.yml; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: The generated app is the template's
+        if: steps.app.outputs.run == 'true' && hashFiles('scripts/addon_gen.py') != ''
+        run: python3 scripts/addon_gen.py --check
+      - name: File, translation and export tests
+        if: steps.app.outputs.run == 'true'
+        run: python3 -m unittest discover -s scripts/tests -p 'test_addon_*.py' -v
+      - name: hadolint
+        if: steps.app.outputs.run == 'true'
+        run: |
+          for file in packaging/home-assistant-addon/*/Dockerfile; do
+            echo "$file"
+            docker run --rm -i "$HADOLINT" < "$file"
+          done
+      - name: Home Assistant's app linter
+        if: steps.app.outputs.run == 'true'
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: packaging/home-assistant-addon/oxrtc
+      - name: Home Assistant's app linter, the isolated app
+        if: steps.app.outputs.run == 'true' && hashFiles('packaging/home-assistant-addon/oxrtc-isolated/config.yaml') != ''
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: packaging/home-assistant-addon/oxrtc-isolated
+      # As release.yml builds them: the archive, the ffmpeg image from it, and
+      # the app image from that.
+      - name: The app image, from this commit's binary
+        if: steps.app.outputs.run == 'true'
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-gnu
+          cargo install --locked cargo-cyclonedx@0.5.10
+          cargo install --locked cargo-about@0.9.3 --features cli
+          python3 scripts/release_local.py --platform linux-amd64 --out dist
+          docker build --target ffmpeg -t oxrtc:ffmpeg-local .
+          docker build --build-arg OXRTC_IMAGE=oxrtc:ffmpeg-local -t oxrtc-app:ci packaging/home-assistant-addon/oxrtc
+      - name: Run it
+        if: steps.app.outputs.run == 'true'
+        run: bash scripts/addon_smoke.sh oxrtc-app:ci
