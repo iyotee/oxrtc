@@ -490,6 +490,17 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   `Want::preferred`, in the one order every egress shares
   (`oxrtc_core::PREFERENCE`: H.265, H.264, VP9, AV1, VP8, MPEG-4, MPEG-1/2; Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24, L16, L8, G.726; a reader still gets only what its `Want` lists). Offers come from the running connection's
   tracks, else from the driver's `declared()` output, else the slot is probed.
+  A `Want` has a third wish, `data` (`MediaKind::Data`: KLV, metadata), which is
+  `Skip` in `Want::all()` and in every query that does not name `data`
+  (`?data`, `?data=klv`), so an egress that does not ask for it never sees a
+  data track. Selection, the subscription's track list (video, audio, data) and
+  its reselection after a source swap carry the third kind; a slot offers `Yes`
+  for it only when its running or declared tracks hold one. In the channel a data
+  unit is a keyframe of its own, never part of the cached group of pictures nor of
+  the group's byte count, and larger than `Limits::max_data_unit` (64 KiB) it is
+  refused, counted (`Counters::data_refused`, and in `rejected`); in a consumer's
+  queue it counts its bytes and its age like any frame, and is not held back
+  by the picture's wait for a keyframe (D234).
   A slot that only declares, with another candidate after it, is started and
   passed over at its first failed attempt, as go2rtc falls through its sources
   (openIVR's de-duplicated sound transcode exits for audio it cannot

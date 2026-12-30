@@ -106,12 +106,12 @@ pub(crate) fn filtered(query: &str, can: &Want, default: &Want) -> Result<Want, 
         return Ok(default.clone());
     }
     let asked = Want::from_query(&media.join("&")).map_err(|e| e.to_string())?;
-    Ok(Want { video: asked.video.narrow(&can.video), audio: asked.audio.narrow(&can.audio) })
+    Ok(Want { video: asked.video.narrow(&can.video), audio: asked.audio.narrow(&can.audio), ..Want::default() })
 }
 
 /// The audio of a response that is sound alone, from the codecs it can write.
 pub(crate) fn sound_only(codecs: &[Codec]) -> Want {
-    Want { video: MediaWant::Skip, audio: MediaWant::OneOf(codecs.to_vec()) }
+    Want { video: MediaWant::Skip, audio: MediaWant::OneOf(codecs.to_vec()), ..Want::default() }
 }
 
 /// Sets what a response says of its body.

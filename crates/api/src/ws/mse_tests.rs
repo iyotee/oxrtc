@@ -77,7 +77,10 @@ fn a_list_of_sound_alone_wants_no_picture() {
 #[test]
 fn an_empty_list_asks_what_go2rtc_gives_and_an_unknown_one_nothing() {
     let w = wish("");
-    assert_eq!(w.want, Want { video: one_of(&[Codec::H264, Codec::H265]), audio: one_of(&[Codec::Aac]) });
+    assert_eq!(
+        w.want,
+        Want { video: one_of(&[Codec::H264, Codec::H265]), audio: one_of(&[Codec::Aac]), ..Want::default() }
+    );
     assert_eq!(wish(" , ,").want, w.want, "names that are all blank are no list");
     assert!(wish("vp09.00.10.08,av01.0.04M.08").want.is_empty(), "nothing this server sends");
 }

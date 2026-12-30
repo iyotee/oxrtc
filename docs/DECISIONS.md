@@ -13213,3 +13213,35 @@ passing after the `common.js` changes.
 and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
+
+## D234 - Data tracks are a third kind of media in the core, asked for by name, bounded by their own limit and never in a group of pictures (F30 CDC4, 2026-12-30)
+
+**What the references do.** go2rtc 1.9.15 has no data tracks: its MPEG-TS demuxer ignores stream type 0x06 and its `Consumer` interface knows
+video and audio (`pkg/core`). MediaMTX 1.21.3 carries KLV as a format of the stream (`internal/protocols/mpegts/to_stream.go`,
+`hls/from_stream.go`, `webrtc/from_stream.go` as a data channel labelled `KLV`, `recorder/format_mpegts.go`): every reader of the path
+is offered it by each of its protocols' own rules, and none of them bounds a unit or a queue of units apart from the stream's.
+
+**What oxrtc does.** `MediaKind::Data` (CDC1's vocabulary) goes through the whole core: `Want` gains `data: MediaWant`, `Skip` in
+`Want::all()` and in every query that does not name it, so no egress that does not ask for data ever sees a data track. `select.rs`,
+`subscription.rs` (its lost-media reselection) and `subscription_tracks.rs` (the track list: video, audio, then data) carry the third
+kind; `Slot::offers` already answers by track kind and codec, so a slot offers `Yes` for a data wish only when its running or
+declared tracks hold one. The query is `data` or `data=klv` (the existing codec-list parser); it **adds** to what the rest of the
+query wants and excludes nothing (`?data` is everything and the data, `?video&data` the picture and the data), where `video` and
+`audio` exclude each other: a reader that wants KLV beside what it already reads should not have to name every media again.
+In the channel a unit is a keyframe of its own (`keyframe = true` is set when it is admitted), is **not** put in the cached group
+of pictures or its byte count (a late consumer would be handed stale units, and the floor of a pooled reader's queue is a picture's
+group), and is refused above `Limits::max_data_unit` (64 KiB, a constant of the core's limits, no configuration key yet) with
+`Counters::data_refused`, also counted in the source's `rejected`. In a consumer's queue it costs its bytes and its age like any
+frame; a queue that drops a picture back to a keyframe drops the units older than it with it, and a route holds a picture back for
+its keyframe but never a data unit.
+
+**Why a third kind and not an attachment to the video track.** An attachment would tie a unit's life to a picture: no picture, no
+KLV (a KLV-only source, a camera whose encoder restarts), a unit dated by the picture's clock instead of its own, a queue that
+cannot tell the two apart. A kind of its own gives each egress its own yes or no (MPG7 carries it over RTSP, MPEG-TS, a WebRTC
+data channel and HLS TS; MSE and fMP4 skip it, as MediaMTX's do) and leaves `Want` the one place that says who gets what.
+
+**Changes if** an egress wants units replayed to a late consumer (a "last value" cache per data track would be added beside the
+group, not in it), or if the 64 KiB bound proves too small for a real sensor stream (the key would be added then).
+
+**Not done here.** Nothing produces or consumes data tracks yet but the core: KLV in and out is MPG7's, the data path of each egress
+is its lane's; the `data_refused` counter is not in `GET /api/streams` (MPG7 shows its own counters under the track).
