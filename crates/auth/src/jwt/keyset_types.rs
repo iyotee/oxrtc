@@ -63,14 +63,19 @@ impl KeySetConfig {
         }
     }
 
-    /// A pin only means something on `https`.
-    pub(super) fn secret_allowed(&self) -> bool {
+    /// Whether the source is an `https` URL: the only place a pin means something.
+    pub(super) fn is_https(&self) -> bool {
         match &self.source {
-            Source::File(_) => true,
+            Source::File(_) => false,
             Source::Url(url) | Source::Discovery(url) => {
-                self.pin.is_some() && url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+                url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
             }
         }
+    }
+
+    /// A shared secret is taken from a file, or from a pinned `https` server.
+    pub(super) fn secret_allowed(&self) -> bool {
+        matches!(self.source, Source::File(_)) || (self.pin.is_some() && self.is_https())
     }
 
     pub(super) fn periods(&self) -> (Duration, Duration) {

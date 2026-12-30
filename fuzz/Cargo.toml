@@ -806,6 +806,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cmaf_segment"
+path = "fuzz_targets/cmaf_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "path_pattern"
 path = "fuzz_targets/path_pattern.rs"
 test = false
