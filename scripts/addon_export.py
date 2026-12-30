@@ -22,6 +22,7 @@ at the end.
 from __future__ import annotations
 
 import argparse
+import json
 import posixpath
 import re
 import subprocess
@@ -126,12 +127,17 @@ def outside_the_folder(dockerfile: str) -> list[str]:
 
 
 def registry_digest(image: str) -> str:
-    """The digest of an image's manifest, as the registry answers it."""
+    """The digest of an image's manifest, as the registry answers it. The whole
+    manifest is asked for as JSON: a buildx such as Debian's 0.13 prints its
+    default report for a template that starts with `{{.Manifest`."""
     done = subprocess.run(
-        ["docker", "buildx", "imagetools", "inspect", image, "--format", "{{.Manifest.Digest}}"],
+        ["docker", "buildx", "imagetools", "inspect", image, "--format", "{{json .Manifest}}"],
         check=False, capture_output=True, text=True, timeout=120,
     )
-    digest = done.stdout.strip()
+    try:
+        digest = str(json.loads(done.stdout)["digest"])
+    except (ValueError, KeyError, TypeError):
+        digest = ""
     if done.returncode != 0 or not DIGEST.match(digest):
         raise ExportError(f"no digest for {image}: {done.stderr.strip()[-300:]}")
     return digest

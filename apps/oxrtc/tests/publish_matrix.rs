@@ -101,6 +101,16 @@ const CASES: &[Case] = &[
         probe: "pcm_s16be",
     },
     Case { name: "mp3", encoder: "libmp3lame", input: &["-c:a", "libmp3lame"], codec: Codec::MpegAudio, probe: "mp3" },
+    // F30 MPG4.
+    Case { name: "mpeg4", encoder: "mpeg4", input: &["-c:v", "mpeg4"], codec: Codec::Mpeg4Video, probe: "mpeg4" },
+    Case {
+        name: "mpeg2video",
+        encoder: "mpeg2video",
+        input: &["-c:v", "mpeg2video", "-pix_fmt", "yuv420p"],
+        codec: Codec::Mpeg12Video,
+        probe: "mpeg2video",
+    },
+    Case { name: "mp2", encoder: "mp2", input: &["-c:a", "mp2"], codec: Codec::MpegAudio, probe: "mp2" },
 ];
 
 fn is_video(case: &Case) -> bool {
@@ -194,7 +204,9 @@ async fn every_codec_ffmpeg_sends_is_carried_or_refused_with_a_415() {
         let mut ffmpeg = publisher(&tools, &format!("rtsp://{rtsp}/{name}"), &[case]);
         if accepts_publish(case.codec).is_yes() {
             assert!(published(api, &name).await, "{} is carried, yet nothing was published", case.name);
-            assert_eq!(codecs(&tools, &format!("rtsp://{rtsp}/{name}")).await, case.probe, "{}", case.name);
+            // ffprobe ends the line of a stream that has side data (MPEG-2's) with a comma.
+            let found = codecs(&tools, &format!("rtsp://{rtsp}/{name}")).await;
+            assert_eq!(found.trim_end_matches(','), case.probe, "{}", case.name);
             let _ = ffmpeg.kill().await;
         } else {
             let said = refusal(&mut ffmpeg, Duration::from_secs(30)).await;

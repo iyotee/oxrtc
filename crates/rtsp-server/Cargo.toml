@@ -9,6 +9,9 @@ publish = false
 
 [dependencies]
 oxrtc-core.workspace = true
+# The MPEG and Dolby parsers that validate a frame before it is packetized
+# (F30 MPG4).
+oxrtc-codec.workspace = true
 oxrtc-depacketize.workspace = true
 # RTSPS (`rtsp.tls_listen`) and the PROXY protocol of `rtsp.trusted_proxies`
 # (D62): the helper crate both sides use.

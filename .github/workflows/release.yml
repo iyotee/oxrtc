@@ -489,7 +489,8 @@ jobs:
         env:
           TAG: ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}-ffmpeg
         run: |
-          digest=$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')
+          digest=$(docker buildx imagetools inspect "$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest == sha256:* ]]
           echo "image=${TAG%:*}@$digest" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: push

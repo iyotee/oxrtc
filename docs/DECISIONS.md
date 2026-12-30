@@ -13906,6 +13906,25 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
 
+## D251 - The MPEG and Dolby codecs over RTSP: frames checked before they are packetized (F30 MPG4, 2026-12-30)
+
+`packetize/{mpeg4v,mpeg12v,mpa,ac3}.rs` serve MPEG-4 Visual, MPEG-1/2 video, MPEG audio, AC-3 and E-AC-3 to RTSP
+readers and accept them from publishers (the depacketizers of D195).
+
+- **The types the references use.** MPEG audio is static type 14 and MPEG video static type 32, as FFmpeg and MediaMTX
+  1.21.3 send them; an `a=rtpmap` is written too (go2rtc 1.9.15 writes `96 32/0` for video, which strict clients refuse,
+  and `m= 0` for MPEG-4 and AC-3, which FFmpeg cannot open).
+- **RFC framing, not MediaMTX's.** MediaMTX cuts AC-3 at 1448 bytes whatever the frames; oxrtc puts whole syncframes in
+  a packet and cuts only a frame that does not fit, with the piece types of RFC 4184.
+- **Validation first.** A frame may come from MPEG-TS, RTMP or WHIP: each payloader reads it with the parser of
+  `oxrtc-codec` (start codes and picture header, MPEG audio headers, syncframes) and does not send what does not parse.
+  An E-AC-3 frame on an AC-3 track is refused (its description says `ac3`). The refusals are counted and logged at
+  powers of two.
+- **No aggregation across frames.** MPEG audio and Dolby packets hold the frames of one access unit: waiting for the
+  next one would add delay.
+- **Not done.** No MPEG-2 header extension (`T` = 0), which neither FFmpeg nor MediaMTX sends. The refusal count is in
+  the log only, not in `GET /api/streams`.
+
 ## D252 - A WebRTC publisher is let in as the API let it in, into a declared stream (F11 WHIPQ3, 2026-12-30)
 
 - **What was missing**: the binary still answered every publisher `not supported`
@@ -13945,3 +13964,34 @@ or events; MediaMTX 1.21.3 has no ONVIF code. oxrtc types all three services in 
   what is written validates against the WSDLs in onvif-zeep-async's strict mode. Every list is bounded (256 presets,
   1024 messages a pull, 64 items a message, 512 topics, 64 nodes or configurations).
 
+## D254 - The Home Assistant app image is made by the release, and its repository by a script (F33 PB1, 2026-12-30)
+
+`release.yml` builds **one** image, `ghcr.io/iyotee/oxrtc-app:<version>`, for
+linux/amd64 and linux/arm64, for both apps of the repository (only their
+`config.yaml` differs).
+
+- **Made from this run's ffmpeg image, by digest.** `app-smoke` builds and runs
+  it on each architecture first (arm64 under qemu-user, as the images' own
+  smoke jobs), with `scripts/addon_smoke.sh`: the binary and FFmpeg answer, and,
+  once the app wires the Ingress listener, the stand-in Supervisor of
+  `scripts/addon/` starts it with a camera and takes a still of it through
+  Ingress. `app` then pushes it, signs it by digest, attests it and verifies the
+  signature against the workflow's identity, after `images` and before the
+  release (D64: the release is last, so a failure leaves the tag re-runnable).
+- **A tag without an app is released as before**: `guard` looks for
+  `packaging/home-assistant-addon/oxrtc/Dockerfile`; when it is there, a release
+  needs the app image built and signed.
+- **A manual run publishes nothing** (as for the other images): the app image
+  and the ffmpeg image under it go to a registry inside the job, where the app
+  image is signed and the signature verified. The signature is recorded in
+  Sigstore's public log, as the archives' are on a manual run.
+- **The repository is written, not created.** `scripts/addon_export.py <tag>
+  <outdir>` writes `repository.yaml`, the README and the app folders with the
+  release's version, the published image and the bases pinned by digest, and
+  prints the commands the owner runs. It creates no repository and pushes
+  nothing.
+
+go2rtc 1.9.15's add-on (`AlexxIT/hassio-addons`, `go2rtc/config.yaml`, read
+2026-12-30) names the project's Docker Hub image `alexxit/go2rtc`, whose tags
+carry no cosign signature (the first 100 of 225 looked at); it has no build or
+test of its own for the add-on. MediaMTX 1.21.3 publishes no add-on.
