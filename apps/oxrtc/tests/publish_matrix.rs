@@ -6,7 +6,7 @@
 //! payload types with no rtpmap, AAC's `mode=AAC-hbr`, H.265's three
 //! `sprop-` sets), so what this proves is what real publishers send.
 //! Skipped (and passed) when FFmpeg or go2rtc is absent, and per codec when
-//! this FFmpeg has no encoder for it.
+//! this FFmpeg has no encoder for it (a failure where `OXRTC_NO_SKIP` is set).
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -186,7 +186,7 @@ async fn every_codec_ffmpeg_sends_is_carried_or_refused_with_a_415() {
     let mut seen = 0;
     for case in CASES {
         if !has_encoder(&tools, case.encoder).await {
-            eprintln!("skipped {}: this FFmpeg has no {}", case.name, case.encoder);
+            skip(&format!("{}: this FFmpeg has no {}", case.name, case.encoder));
             continue;
         }
         seen += 1;

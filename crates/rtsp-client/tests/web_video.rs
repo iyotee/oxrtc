@@ -80,6 +80,22 @@ fn rtp_can_carry(ffmpeg: &Path, encoder: &Encoder) -> bool {
     !String::from_utf8_lossy(&out.stderr).contains("Could not write header")
 }
 
+/// Whether the row of `encoder` is left out, which only an FFmpeg before 8.0
+/// (libavformat 62) may ask for: the CI's Linux jobs have one, its Windows job has
+/// 8.0.1, so the AV1 row runs there and a muxer that lost AV1 is a failure.
+fn left_out(ffmpeg: &Path, encoder: &Encoder) -> bool {
+    if rtp_can_carry(ffmpeg, encoder) {
+        return false;
+    }
+    let out = StdCommand::new(ffmpeg).arg("-version").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line = said.lines().find_map(|l| l.strip_prefix("libavformat")).unwrap_or_default();
+    let major: u32 = line.split('.').next().unwrap_or_default().trim().parse().unwrap();
+    assert!(encoder.codec == Codec::Av1 && major < 62, "libavformat {major} cannot write {:?} over RTP", encoder.codec);
+    eprintln!("SKIP: FFmpeg before 8.0 has no AV1 packetizer");
+    true
+}
+
 /// The frames of an IVF file.
 fn ivf_frames(path: &Path) -> Vec<Vec<u8>> {
     let bytes = std::fs::read(path).unwrap();
@@ -215,8 +231,7 @@ async fn through_go2rtc(encoder: &Encoder) {
         common::skip(&format!("this FFmpeg has no {}", encoder.name));
         return;
     }
-    if !rtp_can_carry(&ffmpeg, encoder) {
-        eprintln!("SKIP: this FFmpeg's RTP muxer cannot write {:?} (FFmpeg 7.1 has no AV1 packetizer)", encoder.codec);
+    if left_out(&ffmpeg, encoder) {
         return;
     }
     let Some(go2rtc) = Go2rtc::start("  cam:\n").await else { return };
@@ -237,8 +252,7 @@ async fn through_mediamtx(encoder: &Encoder) {
         common::skip(&format!("this FFmpeg has no {}", encoder.name));
         return;
     }
-    if !rtp_can_carry(&ffmpeg, encoder) {
-        eprintln!("SKIP: this FFmpeg's RTP muxer cannot write {:?} (FFmpeg 7.1 has no AV1 packetizer)", encoder.codec);
+    if left_out(&ffmpeg, encoder) {
         return;
     }
     let scratch = Scratch::new("web-video-mediamtx");

@@ -15,9 +15,9 @@ const MAX_EDITS: u32 = 64;
 
 /// A track's edit list, reduced to the two numbers that matter to a live
 /// reader: how long the track starts empty and where in the media it starts.
-/// oxrtc **ignores** them when it dates frames (a priming edit of an AAC track
-/// is what the decoder drops, and `tfdt` already says when the packet plays):
-/// they are reported so that a caller can decide otherwise.
+/// [`FragmentReader`](crate::FragmentReader) gives the container's own times
+/// (`tfdt`); [`SegmentReader`](crate::SegmentReader) applies these two to them,
+/// as FFmpeg does, because FFmpeg's fMP4 writer says a late track here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Edit {
     /// Total duration of the leading empty edits, in the movie's timescale.

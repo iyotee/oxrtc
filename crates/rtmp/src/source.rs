@@ -291,9 +291,7 @@ impl RtmpSource {
                     link.queue(&session.connect_without_codecs())?;
                 }
                 None => {
-                    demuxer
-                        .tick(Instant::now(), &mut events)
-                        .map_err(|e| SourceError::Protocol(e.to_string()))?;
+                    demuxer.tick(Instant::now(), &mut events).map_err(|e| SourceError::Protocol(e.to_string()))?;
                     publish(&mut events, sink)?;
                 }
                 Some(0) if media => return Err(SourceError::Ended),
