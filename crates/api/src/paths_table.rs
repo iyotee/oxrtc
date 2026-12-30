@@ -146,7 +146,7 @@ pub(crate) fn is_typed(key: &str) -> bool {
 
 /// The table of a section, or why the core refuses it (the message names keys
 /// and never a value).
-pub(crate) fn core_table(section: &PathsSection) -> Result<PathTable, String> {
+pub fn core_table(section: &PathsSection) -> Result<PathTable, String> {
     let defaults = PathDefaults::new(core_partial(&section.defaults));
     let entries: Vec<(String, CorePartial)> =
         section.entries.iter().map(|(name, entry)| (name.clone(), core_partial(entry))).collect();

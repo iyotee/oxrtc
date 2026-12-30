@@ -65,6 +65,13 @@ pub enum ConfError {
         index: usize,
     },
     /// `source: redirect` with no `sourceRedirect`.
+    /// A reader's query would become part of an FFmpeg input.
+    #[error("source {index}: $MTX_QUERY is not accepted in an ffmpeg: source")]
+    QueryInFfmpeg {
+        /// Position of the source.
+        index: usize,
+    },
+    /// `source: redirect` with no target.
     #[error("source redirect must be filled")]
     RedirectMissing,
     /// `sourceRedirect` with another source.
@@ -384,6 +391,9 @@ fn parse_source(index: usize, text: &str) -> Result<Template, ConfError> {
         return Err(ConfError::EmptySource);
     }
     let template = Template::parse(text).map_err(|error| ConfError::Template { index, error })?;
+    if text.starts_with("ffmpeg:") && template.uses_query() {
+        return Err(ConfError::QueryInFfmpeg { index });
+    }
     let probe = PathContext::new("probe/name", vec!["x".to_owned(); template.highest_group()], "");
     let expanded = template.expand(&probe).map_err(|error| ConfError::Template { index, error })?;
     SourceSpec::parse(&expanded).map_err(|_| ConfError::Source { index })?;
