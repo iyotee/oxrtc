@@ -1,10 +1,20 @@
 id: WR04
-title: Pulled camera through loss - 1 and 5 percent of the datagrams lost between the contender and the camera server
-measures: [delivery, recovery]
-status: not-implemented
-reason: >
-  Needs WQ3's impairment relay (a UDP relay with loss, burst loss, reordering, duplication and delay, and a signalling
-  proxy that rewrites the answer's candidates to the relay's port, PLAN-F29-WEBRTCSRC.md WQ3, bench/clients/
-  udp_impair.py): it is not on origin/main yet. The scenario is written as two files (1 and 5 percent) when the tool
-  lands: freezes, recovery time and frames delivered of the viewer behind a pull that crosses the relay, for each
-  contender alike. A scenario that ran with no loss would say nothing of loss.
+title: Pulled camera through 1 percent loss - 1 percent of the datagrams lost between the contender and the camera server
+measures: [delivery, recovery, latency]
+status: ready
+notes: >
+  A camera pulled over WebRTC (WHEP) from a go2rtc camera server, the media crossing clients/udp_impair.py's relay
+  (WQ3): 1 percent of the datagrams lost at random in each direction, so the media, the NACKs and keyframe requests
+  that repair it and the handshake are all hit. Seeded: every contender meets the same loss process (which
+  datagrams fall depends on what each one sends). The relay counts every dropped datagram (record "impair"); the viewer is behind the contender, on the
+  clean path. What is read: the pictures presented, the waits over 1 s between two pictures, the longest wait (the
+  worst recovery), the source pictures that never arrived, and the glass-to-glass latency. WR04H is the same at 5 percent.
+duration_s: 90
+camera_source: whep
+upstream: go2rtc
+impair: {loss: 0.01, burst: 1, seed: 1, directions: both}
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

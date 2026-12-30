@@ -121,6 +121,8 @@ class Mediamtx(Server):
 
     unsupported = {
         "onvif": "unsupported by the reference: MediaMTX 1.21.3 has no ONVIF (no source, no device, no discovery)",
+        "talk": "unsupported by the reference: MediaMTX 1.21.3 has no two-way audio (its RTSP source skips the camera's back "
+                "channel media: staticsources/rtsp/source.go; no route plays a sound on a camera; no microphone line on its WebRTC)",
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
         "mjpeg": "MediaMTX has no Motion JPEG output",

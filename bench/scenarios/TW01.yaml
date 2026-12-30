@@ -1,0 +1,32 @@
+id: TW01
+title: A sound played on a camera's speaker - a 30 s file, the same tone as a 48 kHz stereo MP3, and another camera's live sound, by go2rtc's two calls
+measures: [talk_start, talk_pacing, talk_loss, talk_fidelity, cpu, rss, ffmpeg_processes]
+status: ready
+notes: >
+  F12D3. The camera is the speaker camera fixture (cams/speaker.py, an ONVIF Profile T camera on 127.0.0.1 that records every
+  RTP packet it is sent): the contender's one stream is that camera, and what it plays is played on its speaker through the
+  contender's own API, one play at a time with a pause between. Three inputs: a 30 s tone at 8 kHz as WAV, the same tone as a
+  48 kHz stereo MP3 (the contender converts it to what the speaker takes), and the live sound of another camera (the bench's
+  camera server with one FFmpeg publisher, read over RTSP as `input=live`). Two spellings of the same play: go2rtc's
+  `POST /api/streams?dst=&src=ffmpeg:<input>#audio=pcma#input=<file|live>` and `POST /api/ffmpeg?dst=&file=|live=`. Measured at
+  the camera, on its own clock: the request to the first RTP packet (ms), the sender's pace against the audio clock (ppm), loss,
+  reordering and duplicates, the tone's signal to noise ratio (dB, files only: the live sound's tone is the publisher's), the
+  length played against the length asked; and for the contender's process tree the CPU and memory over the play and the number
+  of FFmpeg processes it started. MediaMTX has no two-way audio: its cells say "unsupported by the reference". Six repetitions
+  A B B A are the closing bench lane's; here a smoke run (--duration 20) only, never reported. oxrtc plays a file only inside
+  `talk.media_dirs` (go2rtc reads any file of the host): the run sets that key to the folder of its own files.
+duration_s: 360
+cameras:
+  count: 1
+  profile: {codec: h264, width: 320, height: 240, fps: "25", gop: 25, bitrate: 200k, audio: pcma}
+family:
+  kind: talk_play
+  calibrate: []
+talk:
+  inputs:
+    - {name: file8k, kind: file, rate: 8000, channels: 1, format: wav, seconds: 30}
+    - {name: mp3_48k, kind: file, rate: 48000, channels: 2, format: mp3, seconds: 30}
+    - {name: live, kind: live, seconds: 30}
+  spellings: [streams, ffmpeg]
+  speaker: pcma
+  freq: 1000
