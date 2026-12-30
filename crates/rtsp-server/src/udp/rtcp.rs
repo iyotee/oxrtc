@@ -1,5 +1,6 @@
-//! The RTCP a reader sends back over UDP: receiver reports, sender reports
-//! and goodbyes, read from one datagram (RFC 3550 sections 6.4 and 6.6).
+//! The RTCP a client sends back over UDP: receiver reports, sender reports
+//! and goodbyes, read from one datagram (RFC 3550 sections 6.4 and 6.6), and
+//! the receiver report this server sends a publisher.
 //!
 //! The datagram is a stranger's until it names a session this server runs, so
 //! the reading is bounded and total: at most [`MAX_PACKETS`] packets of
@@ -33,6 +34,9 @@ pub(crate) enum Packet {
     Report { reporter: u32, blocks: Vec<Block> },
     /// A goodbye of one or more sources.
     Bye { sources: Vec<u32> },
+    /// The sender information of a sender report: what a publisher says its
+    /// RTP timestamp `rtp` was at the NTP time `ntp_seconds`.`ntp_fraction`.
+    Sender { ssrc: u32, ntp_seconds: u32, ntp_fraction: u32, rtp: u32 },
 }
 
 fn be32(data: &[u8], at: usize) -> Option<u32> {
@@ -89,6 +93,11 @@ pub(crate) fn parse(datagram: &[u8]) -> Vec<Packet> {
                 {
                     found.push(Packet::Report { reporter, blocks });
                 }
+                if let (Some(ssrc), Some(ntp_seconds), Some(ntp_fraction), Some(rtp)) =
+                    (be32(body, 0), be32(body, 4), be32(body, 8), be32(body, 12))
+                {
+                    found.push(Packet::Sender { ssrc, ntp_seconds, ntp_fraction, rtp });
+                }
             }
             201 => {
                 if let (Some(reporter), Some(list)) = (be32(body, 0), body.get(4..))
@@ -108,6 +117,43 @@ pub(crate) fn parse(datagram: &[u8]) -> Vec<Packet> {
         rest = tail;
     }
     found
+}
+
+/// The sender information of the first sender report in `datagram`, as
+/// `(ssrc, ntp seconds, ntp fraction, rtp time)`.
+pub(crate) fn sender_report(datagram: &[u8], at: std::time::Instant) -> Option<(u32, super::inbound::SenderInfo)> {
+    parse(datagram).into_iter().find_map(|packet| match packet {
+        Packet::Sender { ssrc, ntp_seconds, ntp_fraction, rtp } => {
+            Some((ssrc, super::inbound::SenderInfo { ntp_seconds, ntp_fraction, rtp, at }))
+        }
+        _ => None,
+    })
+}
+
+/// The compound a receiver sends a publisher every few seconds: a receiver
+/// report with one block about `source`, and the SDES with the CNAME that
+/// RFC 3550 6.1 asks every compound to carry.
+pub(crate) fn receiver_report(reporter: u32, source: u32, block: &oxrtc_depacketize::reception::Block) -> Vec<u8> {
+    const CNAME: &[u8] = b"oxrtc";
+    let mut out = Vec::with_capacity(8 + 24 + 16);
+    out.extend_from_slice(&[0x81, 201, 0, 7]);
+    out.extend_from_slice(&reporter.to_be_bytes());
+    out.extend_from_slice(&source.to_be_bytes());
+    let loss = (u32::from(block.fraction_lost) << 24) | (block.cumulative_lost as u32 & 0x00ff_ffff);
+    for word in [loss, block.highest_seq, block.jitter, block.last_sr, block.delay_since_sr] {
+        out.extend_from_slice(&word.to_be_bytes());
+    }
+    // SDES: one chunk, SSRC then CNAME, ended and padded to a word.
+    let item = 2 + CNAME.len();
+    let chunk = (4 + item + 1).div_ceil(4) * 4;
+    let words = (4 + chunk) / 4 - 1;
+    out.extend_from_slice(&[0x81, 202]);
+    out.extend_from_slice(&(words as u16).to_be_bytes());
+    out.extend_from_slice(&reporter.to_be_bytes());
+    out.extend_from_slice(&[1, CNAME.len() as u8]);
+    out.extend_from_slice(CNAME);
+    out.resize(out.len() + (chunk - 4 - item), 0);
+    out
 }
 
 #[cfg(test)]

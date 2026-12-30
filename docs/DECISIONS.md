@@ -13213,3 +13213,73 @@ passing after the `common.js` changes.
 and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
+
+## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
+
+F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,
+FFmpeg's `-f rtsp -rtsp_transport udp`) was answered `461` (D78, D161 did readers only). It is served now, on the
+sockets of `rtsp.udp_listen`: no second mux.
+
+**Measured on 2026-12-30** (go2rtc 1.9.15 and MediaMTX 1.21.3 on probed ports, a raw client announcing PCMA,
+`SETUP` over UDP with `mode=record`, 160-sample packets every 20 ms for 26 s, the RTCP socket read; FFmpeg 8.0.1
+publishing H.264 and AAC into oxrtc and reading it back):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| `SETUP` over UDP, `mode=record` | `461 Unsupported transport` (TCP only) | `200`, `Transport: RTP/AVP;unicast;client_port=a-b;server_port=c-d` (no `mode=`, no `ssrc=`); the RTP port must be even | `200`, the same plus `mode=record`; any pair the sockets could bind |
+| What it sends the publisher | nothing (refused) | an empty receiver report (8 bytes) at `RECORD`, then a report with one block every 10 s, 32 bytes, from its RTCP port | a compound (report with one block, SDES CNAME) every 5 s from the RTCP socket, the block carrying the loss, highest sequence, jitter, last-SR and delay as RFC 3550 6.4.1 asks |
+| A stranger's datagram, another SSRC | n/a | gortsplib reads datagrams of the publisher's address and port (source checked) | dropped and counted: a stranger by the table (address and port), another SSRC by the lock the first accepted packet set |
+| Sound and picture of FFmpeg's H.264 + AAC | n/a | n/a (it republishes the streams' own RTP times) | placed by the publisher's sender reports, see below |
+| A publisher that stops | n/a | closed at its read timeout (10 s by default) | closed after 10 s with no datagram, however its control connection keeps alive |
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **The datagrams go through the readers' table** (`udp/table.rs`): a registration is now one of a reader (the
+   server sends, the client reports), a publisher's track (the client sends) or a track nobody carries (read and let
+   go). The source address must be that of the publisher's TCP connection and the port the pair it announced; the
+   announced `destination=` is not read. The SSRC of the first datagram that was queued locks the track, any other
+   is counted (`published_foreign`) and dropped. The queue between the shared read task and the publisher's
+   connection is 1,024 datagrams and never waited on: a full one drops and counts (`published_full`), so a flood
+   from a publisher's own address costs it frames and costs no one else anything.
+2. **Reordering is bounded**: `oxrtc_depacketize::Reorder` holds at most 64 packets of a track for at most 100 ms, puts
+   a swap back in order, gives up on a gap once either bound is reached, counts what was late, repeated or a stray,
+   and restarts only when two packets in a row follow a jump of the counter (one stray is not a restart). The
+   connection wakes at its deadline; nothing can stay held. The depacketizer, which counts a gap as a loss and a late
+   packet as a reset, never sees an out-of-order packet. MediaMTX's gortsplib also reorders over UDP; go2rtc has no UDP
+   publisher to compare.
+3. **The report is real**: `oxrtc_depacketize::Reception` counts at the instant a datagram is read (RFC 3550 A.1,
+   A.3, A.8: extended sequence number with cycles, restart after two, expected and received, fraction and cumulative
+   loss, interarrival jitter, last-SR and delay since it), so a publisher that adapts its rate (FFmpeg, gortsplib,
+   hardware encoders) hears the network's loss and jitter, never the queue's. Every 5 s, to the pair the publisher
+   named, one small compound per track: a client that names a victim's port makes this server send that port one
+   report per track per 5 s and nothing else.
+4. **Sound and picture are placed by the sender's reports** (`recorder_dating.rs`). D12 anchors a track at the instant
+   its first frame was received. Measured on FFmpeg 8.0.1 publishing `testsrc2` and a sine into oxrtc (three runs each):
+   dated by arrival the first picture was 35 ms (UDP) and 43 to 114 ms (TCP) *before* the first sound frame, an error
+   that follows the machine's load, while the sender's own timeline puts it 21 ms after (the AAC encoder's priming).
+   Now the first track whose sender report is known keeps its arrival and each later track's first frame is placed from
+   it by the difference of their capture times (the NTP and RTP time of the report, and the frame's RTP time); with no
+   report, or a difference of more than ten seconds, a track keeps its arrival. Measured again: 21 ms on both
+   transports, in every run. The report that FFmpeg sends before its first packet is kept until the first packet shows
+   the SSRC it names. TCP publishers are dated the same way, from the reports on the odd interleaved channel (the
+   same error, the same gain).
+5. **Silence ends a UDP publication**: 10 s with no datagram closes the session even when the control connection
+   still answers (MediaMTX's read timeout); a datagram or a report counts as the publisher being heard, so a TCP
+   connection that is quiet for the session timeout does not end a publisher that sends.
+6. **The tracks of a session travel the same way** (a TCP track after a UDP one is `400`, gortsplib's rule), UDP needs
+   `client_port` (`400` without), `rtsp.transports` must list `udp` and the sockets be bound (`461` otherwise), and the
+   ports are free again the instant the session ends (the registrations drop with it).
+
+**Proven** by `tests/udp_publish.rs` on real sockets (datagrams from the announced port as frames in order, swaps put
+back, a stranger's and another SSRC's datagrams counted and dropped, a goodbye ending it only from the right port and
+SSRC, the report's fraction, cumulative loss and highest sequence for 4 packets lost of 20, ten seconds of silence,
+`461` and `400`, the placement of sound and picture on both transports, and FFmpeg 8.0.1 publishing H.264 over UDP
+and read back by FFmpeg over TCP and over UDP with no datagram dropped or foreign), the unit tests of `Reorder`,
+`Reception`, `TrackIn`, the report writer and the dating, and the fuzz target `rtp_ingest` (reorder, reception and
+depacketizer on any stream, with its proptest twins) beside `udp_datagram`, which now also feeds a publisher's track.
+
+**Not done** (named, not hidden): H.265 with Opus and the loss proxy's 1 % run (FFmpeg proof of F13S3 lists them; the
+loss path is proven by the reorder and the report tests, not through the impairment proxy); GStreamer
+`rtspclientsink protocols=udp` (no GStreamer on this machine); the empty report MediaMTX sends at `RECORD`; the
+publishers' statistics in the API listing (F13P4); the bench rows RS03 and RS06 (F13S9). Changes if a camera sends
+sender reports whose NTP clock jumps within a run: the placement is made once, at the first frame of each track.
