@@ -25,6 +25,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -43,7 +44,9 @@ BRIDGED_ADDRESS = "172.30.33.2"
 STANDIN_IMAGE = "python:3.13-slim-trixie"
 BASE_IMAGE = "ghcr.io/home-assistant/base-debian:trixie"
 BUILT_IMAGE = "haadd-app:harness"
-WORK = Path("/root/haaddproof/run")
+# Where the app's folders are made: somewhere any user may write (a CI runner is
+# no root).
+WORK = Path(tempfile.gettempdir()) / "oxrtc-addon-harness"
 # The ports a host-network app would open are moved away from oxrtc's own
 # (1984, 8554, 8555), which another process of this machine may hold: WSL2
 # forwards a port bound inside it to the Windows host.
@@ -153,7 +156,10 @@ def down(work: Path) -> None:
             docker("rm", "-f", name)
     print(net("down"))
     if (work / "plan.json").exists():
-        shutil.rmtree(work)
+        # The app runs as root: what it wrote may not be this user's to remove.
+        shutil.rmtree(work, ignore_errors=True)
+        if work.exists():
+            print(f"left in place (files of the app's user): {work}")
 
 
 def ingress_answers(url: str) -> int:
@@ -231,6 +237,7 @@ def up(args: argparse.Namespace) -> None:
         },
         "camera_port": ports["camera"], "send_prefix": not args.old_ingress_headers,
         "fake_ha": "/usr/local/bin/fake_ha" if args.fake_ha else None,
+        "camera_file": "/camera.h264" if args.camera else None,
     }
     (work / "standin.json").write_text(json.dumps(standin), encoding="utf-8")
 
@@ -241,6 +248,8 @@ def up(args: argparse.Namespace) -> None:
            "-v", f"{HERE.parent}:/harness:ro", "-v", f"{work / 'standin.json'}:/standin.json:ro"]
     if args.fake_ha:
         run += ["-v", f"{Path(args.fake_ha).resolve()}:/usr/local/bin/fake_ha:ro"]
+    if args.camera:
+        run += ["-v", f"{Path(args.camera).resolve()}:/camera.h264:ro"]
     run += [STANDIN_IMAGE, "python3", "/harness/addon/supervisor_standin.py", "--config", "/standin.json"]
     docker(*run)
 
@@ -275,7 +284,7 @@ def probe(work: Path) -> int:
         "-e", f"EXPECT_ENTRY=/api/hassio_ingress/{standin['ingress_token']}",
         "-e", f"EXPECT_LAN={standin['lan_address']}",
         "-e", f"EXPECT_HASSIO_API={'true' if standin['hassio_api'] else 'false'}",
-        "-v", f"{HERE / 'probe.sh'}:/probe.sh:ro", BASE_IMAGE, "bash", "/probe.sh",
+        "-v", f"{HERE / 'probe.sh'}:/probe.sh:ro", BASE_IMAGE, "/probe.sh",
         check=False, timeout=180,
     )
     print(done.stdout + done.stderr)
@@ -291,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--binary", type=Path, help="a Linux oxrtc binary")
     parser.add_argument("--app-config", type=Path, help="the app's config.yaml")
     parser.add_argument("--fake-ha", type=Path, help="crates/hass/examples/fake_ha.rs, built for Linux")
+    parser.add_argument("--camera", type=Path, help="an H.264 Annex B file the camera plays instead of its own sample")
     parser.add_argument("--option", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--old-ingress-headers", action="store_true", help="no X-Forwarded-Prefix, as before 2026.12")
     parser.add_argument("--result", type=Path, help="where to write the Ingress address as JSON")

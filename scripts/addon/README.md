@@ -48,11 +48,15 @@ python3 scripts/addon/run_app.py up --build <app folder> --app-config <app folde
 
 Every listener the harness configures is between 31000 and 32000, not oxrtc's
 own ports: WSL2 forwards a port bound inside it to the Windows host.
+The camera is
+the image smoke test's (`scripts/smoke_camera.py`); `--camera file.h264` plays
+another (15 frames a second). `--binary` takes a go2rtc binary too (it reads the
+same file), for a side by side behind the same Ingress and network.
 `--option key=value` overrides a default option, `--old-ingress-headers` sends
 what Home Assistant sent before 2026.12 (no `X-Forwarded-Prefix`).
 
 `down` removes the two containers and the network it made, and its work folder
-(`/root/haaddproof/run`, or `--work`). The pulled images stay:
+(`oxrtc-addon-harness` under the temporary folder, or `--work`). The pulled images stay:
 `python:3.13-slim-trixie` and `ghcr.io/home-assistant/base-debian:trixie`.
 
 ## Where it differs from the real thing

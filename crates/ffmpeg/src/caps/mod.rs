@@ -34,6 +34,9 @@ const BURST_FROM: (u32, u32) = (60, 16);
 /// The option that turns the burst off.
 const BURST_OFF: [&str; 2] = ["-readrate_initial_burst", "0.001"];
 
+/// The HLS demuxer's filter on segment names, which the `hls` template turns off.
+const EXTENSION_PICKY: &str = "-extension_picky";
+
 /// The text each listing printed, `None` for a command that did not answer.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Listings {
@@ -44,6 +47,7 @@ pub(crate) struct Listings {
     pub(crate) hwaccels: Option<String>,
     pub(crate) devices: Option<String>,
     pub(crate) protocols: Option<String>,
+    pub(crate) hls: Option<String>,
 }
 
 /// What one FFmpeg build can do. Every set is empty when its listing could not
@@ -71,6 +75,10 @@ pub struct Caps {
     pub protocols: BTreeSet<String>,
     /// The output protocols of `-protocols`.
     pub output_protocols: BTreeSet<String>,
+    /// Whether `-h demuxer=hls` lists `-extension_picky`; `None` when it could
+    /// not be read. No release number says it: the option came with 7.1.1 and
+    /// was carried back to older branches, which Ubuntu 24.04's 6.1.1 predates.
+    pub extension_picky: Option<bool>,
 }
 
 #[cfg(test)]
@@ -83,7 +91,7 @@ impl Caps {
 }
 
 impl Caps {
-    /// Reads what the seven commands printed. Nothing here panics, whatever the text.
+    /// Reads what the eight commands printed. Nothing here panics, whatever the text.
     pub(crate) fn from_listings(listings: &Listings) -> Self {
         let text = |listing: &Option<String>| listing.as_deref().unwrap_or_default().to_owned();
         let version_text = text(&listings.version);
@@ -100,6 +108,7 @@ impl Caps {
             indevs: parse::input_devices(&text(&listings.devices)),
             protocols,
             output_protocols,
+            extension_picky: parse::hls_option(&text(&listings.hls), EXTENSION_PICKY),
         }
     }
 
@@ -165,6 +174,21 @@ impl Caps {
         let first_input = args.iter().position(|arg| arg == "-i").unwrap_or(args.len());
         let Some(at) = args.iter().take(first_input).position(|arg| arg == "-re") else { return };
         args.splice(at..at, BURST_OFF.map(str::to_owned));
+    }
+
+    /// `args` without the `-extension_picky 0` of an HLS input where this FFmpeg
+    /// is known not to have the option: it refuses the whole command line for
+    /// it, and has no such filter to turn off. Any other value stays, for
+    /// FFmpeg to say that it does not know it.
+    pub(crate) fn drop_unknown_options(&self, args: &mut Vec<String>) {
+        if self.extension_picky != Some(false) {
+            return;
+        }
+        let first_input = args.iter().position(|arg| arg == "-i").unwrap_or(args.len());
+        let off = |pair: &[String]| matches!(pair, [name, value] if name == EXTENSION_PICKY && value == "0");
+        if let Some(at) = args.get(..first_input).and_then(|input| input.windows(2).position(off)) {
+            args.drain(at..at + 2);
+        }
     }
 
     /// The first encoder `args` name (`-c:v libx264`, `-c:a:1 libopus`, `-vcodec`)

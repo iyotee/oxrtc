@@ -1409,7 +1409,7 @@ paths:
   /api/stream:
     post:
       tags: [Media]
-      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV; FLV, Y4M, Motion JPEG and multipart JPEG are told and refused 415), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends, as one more source after the stream's own (a camera that answers keeps its readers); a new push replaces the previous one"
+      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV, Motion JPEG, multipart JPEG; FLV and Y4M are told and refused 415), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends, as one more source after the stream's own (a camera that answers keeps its readers); a new push replaces the previous one"
       parameters:
         - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
       requestBody:

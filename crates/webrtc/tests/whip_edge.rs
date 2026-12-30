@@ -110,6 +110,7 @@ async fn has_node() -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(not(windows), ignore = "drives Edge where Windows installs it; CI's Windows job runs it")]
 async fn edge_publishes_h264_and_opus_and_its_sender_reports_are_taken() {
     if !has_node().await || !Path::new(EDGE).exists() || !bench_script().exists() {
         return skip("node, Edge or the bench's publishing script is not on this machine");

@@ -22,7 +22,7 @@ use tokio::time::Instant;
 
 use crate::access_unit::{Assembler, Class, Finished, MAX_PARAM_BYTES, ParamKind, classify};
 use crate::annexb::{NalScanner, Scan};
-use crate::dater::Dater;
+use crate::dater::{Dater, fps_rate};
 use crate::format::Format;
 use crate::reader::{Dating, Note, RawError, RawReader, ReaderOptions, Unit};
 use crate::registry::Factory;
@@ -113,12 +113,7 @@ impl Sets {
 
 impl Bitstream {
     pub fn new(codec: Codec, options: &ReaderOptions) -> Result<Self, RawError> {
-        let fps = match options.fps {
-            None => None,
-            Some((num, den)) => Some(Rate::new(u64::from(num), u64::from(den)).ok_or_else(|| {
-                RawError::Protocol("the #fps= rate is outside 0.1 to 1000 pictures a second".to_owned())
-            })?),
-        };
+        let fps = fps_rate(options.fps)?;
         let limit = match options.max_frame_bytes {
             0 => MAX_ACCESS_UNIT,
             n => n.min(MAX_ACCESS_UNIT),

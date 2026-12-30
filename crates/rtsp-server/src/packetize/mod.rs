@@ -6,8 +6,12 @@
 //! codecs one frame per packet (G.711 and L16 split on sample bounds when a
 //! frame exceeds the payload size).
 //!
+//! MPEG-4 Visual as RFC 3016, MPEG-1/2 video and MPEG audio as RFC 2250,
+//! AC-3 and E-AC-3 as RFC 4184 and RFC 4598 (F30 MPG4): a frame their parsers
+//! do not read is not sent, and is counted (`refused`).
+//!
 //! One file per codec family (F30 CDC2): `h26x`, `aac`, `samples`, `opus`,
-//! `jpeg`. Each holds a [`Payloader`] and a [`Family`] row (what it sends, its
+//! `jpeg`, `mpeg4v`, `mpeg12v`, `mpa`, `ac3`. Each holds a [`Payloader`] and a [`Family`] row (what it sends, its
 //! `a=fmtp`, its static payload type, whether it can be published), and each is
 //! one line of [`FAMILIES`]: a lane that carries a new codec adds a file and a
 //! line here, and edits no match of this one.
@@ -23,9 +27,14 @@
 //! own first packet until the first periodic report, 5 s later, moved them.
 
 mod aac;
+mod ac3;
 mod h26x;
 mod jpeg;
+mod mpa;
+mod mpeg12v;
+mod mpeg4v;
 mod opus;
+mod refused;
 mod samples;
 
 use std::fmt::Write as _;
@@ -75,7 +84,17 @@ pub(crate) struct Family {
 }
 
 /// Every family: add a file, add its line.
-const FAMILIES: &[&Family] = &[&h26x::FAMILY, &aac::FAMILY, &samples::FAMILY, &opus::FAMILY, &jpeg::FAMILY];
+const FAMILIES: &[&Family] = &[
+    &h26x::FAMILY,
+    &aac::FAMILY,
+    &samples::FAMILY,
+    &opus::FAMILY,
+    &jpeg::FAMILY,
+    &mpeg4v::FAMILY,
+    &mpeg12v::FAMILY,
+    &mpa::FAMILY,
+    &ac3::FAMILY,
+];
 
 /// The codecs this server does not packetize yet, each with the reason (and
 /// the lane that adds it).
@@ -83,13 +102,8 @@ const UNSUPPORTED: &[(Codec, &str)] = &[
     (Codec::Vp8, "no VP8 payloader yet (F30 WEB4)"),
     (Codec::Vp9, "no VP9 payloader yet (F30 WEB4)"),
     (Codec::Av1, "no AV1 payloader yet (F30 WEB4)"),
-    (Codec::Mpeg4Video, "no MP4V-ES payloader yet (F30 MPG4)"),
-    (Codec::Mpeg12Video, "no MPV payloader yet (F30 MPG4)"),
     (Codec::G722, "no G.722 payloader yet (F30 AUD2)"),
     (Codec::G726, "no G.726 payloader yet (F30 AUD3)"),
-    (Codec::MpegAudio, "no MPA payloader yet (F30 MPG4)"),
-    (Codec::Ac3, "no AC-3 payloader yet (F30 MPG4)"),
-    (Codec::Eac3, "no E-AC-3 payloader yet (F30 MPG4)"),
     (Codec::Flac, "FLAC has no RTP payload format; it is served in containers only"),
     (Codec::L8, "no L8 payloader yet (F30 AUD4)"),
     (Codec::L24, "no L24 payloader yet (F30 AUD4)"),
@@ -345,3 +359,5 @@ fn ticks_between(earlier: SystemTime, later: SystemTime, rate: u32) -> i64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_mpeg;

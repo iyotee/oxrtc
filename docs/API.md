@@ -1067,7 +1067,8 @@ no media for 15 s too. A body that is not media this build reads is `400`
 
 The same for any format this build reads, told from the first bytes (go2rtc's
 `magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
-as Annex B, ADTS AAC and WAV. FLV, YUV4MPEG2, Motion JPEG and multipart JPEG
+as Annex B, ADTS AAC, WAV, Motion JPEG (`-f mjpeg`) and multipart JPEG
+(`-f mpjpeg`, no HTTP head of its own). FLV, YUV4MPEG2 and the rest
 are told and refused `415`: no reader of them is built yet (go2rtc reads FLV
 and YUV4MPEG2 pushes). As in: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
 or `-f adts`. The answers, the bounds and `api.allow_ingest` are

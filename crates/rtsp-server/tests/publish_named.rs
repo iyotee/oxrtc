@@ -360,11 +360,12 @@ async fn what_cannot_be_carried_is_a_415_that_names_it_and_a_mixed_announce_keep
     let url = server.url("cam");
     let head = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=x\r\nt=0 0\r\n";
     let vp9 = "m=video 0 RTP/AVP 96\r\na=rtpmap:96 VP9/90000\r\n";
-    let mp3 = "m=audio 0 RTP/AVP 14\r\na=rtpmap:14 MPA/90000\r\n";
+    // FLAC has no RTP payload format here: nobody carries it (MPEG audio is carried since F30 MPG4).
+    let flac = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 FLAC/48000/2\r\n";
     let mut c = Client::connect(server.addr).await;
-    let a = c.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}{mp3}")).await.unwrap();
+    let a = c.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}{flac}")).await.unwrap();
     assert_eq!(a.status, 415, "{a:?}");
-    assert!(a.body.contains("vp9") && a.body.contains("mpa"), "{}", a.body);
+    assert!(a.body.contains("vp9") && a.body.contains("flac"), "{}", a.body);
     // A client sets up every media it announced: the one nobody carries is answered, its data dropped.
     let vp9 = "m=video 0 RTP/AVP 96\r\na=rtpmap:96 VP9/90000\r\na=control:streamid=1\r\n";
     let pcma = "m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=control:streamid=0\r\n";

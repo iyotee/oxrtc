@@ -491,6 +491,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_backend_reply"
+path = "fuzz_targets/auth_backend_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "auth_pattern"
 path = "fuzz_targets/auth_pattern.rs"
 test = false
@@ -612,6 +619,13 @@ bench = false
 [[bin]]
 name = "pcm_stream"
 path = "fuzz_targets/pcm_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mjpeg_raw"
+path = "fuzz_targets/mjpeg_raw.rs"
 test = false
 doc = false
 bench = false
@@ -871,6 +885,13 @@ bench = false
 [[bin]]
 name = "udp_datagram"
 path = "fuzz_targets/udp_datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_events"
+path = "fuzz_targets/onvif_events.rs"
 test = false
 doc = false
 bench = false

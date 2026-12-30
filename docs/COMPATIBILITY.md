@@ -2273,6 +2273,19 @@ The six depacketizers of D195 read the MPG1 captures of FFmpeg 8.0.1's RTP muxer
 | E-AC-3 | no payloader | not carried | not carried | RFC 4598 read on packets cut from FFmpeg's encoder output (no server sends it) |
 | MP4A-LATM | `cpresent=0;config=`, one element a packet | `config=; cpresent=0; object=2; profile-level-id=41` | the same | all three: access units equal the payloads without their length, the ASC from `config=` |
 
+## MPEG codecs served over RTSP: what oxrtc writes (F30 MPG4, D251)
+
+| Codec | SDP | Packets | go2rtc 1.9.15 and MediaMTX 1.21.3 as servers |
+|---|---|---|---|
+| MPEG-4 Visual | `96 MP4V-ES/90000`, `profile-level-id=N; config=HEX` | RFC 3016: the VOP and what comes ahead of it, cut at a start code where one falls in the second half of a packet, marker on the last; the configuration ahead of a key frame that lacks it | go2rtc writes `m= 0` (FFmpeg opens nothing); MediaMTX writes the same lines |
+| MPEG-1/2 video | `32 MPV/90000` (static type, with its rtpmap) | RFC 2250: 4-byte header (temporal reference, S, B, E, type, vector codes), whole slices while they fit, a cut slice ends its packet, marker on the picture's last | go2rtc writes `96 32/0` (refused by strict clients); MediaMTX writes static 32 without rtpmap |
+| MPEG audio | `14 MPA/90000` | RFC 2250 section 3.5: fragmentation offset, whole frames of one access unit together, dates exact to the sample | go2rtc `MPA/90000` on a dynamic type; MediaMTX static 14 |
+| AC-3 | `96 AC3/48000/2` | RFC 4184: FT 0 with NF whole frames; a frame too large in pieces (FT 1 or 2 by the 5/8 rule, then 3), marker on the last | MediaMTX cuts at 1448 bytes, not at frame boundaries (FT 1, NF 2 over three frames); go2rtc writes `m= 0` |
+| E-AC-3 | `96 EAC3/48000/2` | RFC 4598: F 0 whole syncframes, F 1 pieces; the frames of one access unit share its time | neither carries E-AC-3 |
+
+A frame the codec's parser does not read (a damaged one from MPEG-TS, RTMP or WHIP) is not sent; it is counted and
+said in the log at the first, second, fourth... An AAC stream that came in as LATM leaves as `mpeg4-generic`, like any other.
+
 ## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
 
 Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
@@ -2376,7 +2389,8 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
 -i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
 MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
-playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags; the first is left out for
+an FFmpeg whose HLS demuxer does not list it, such as Ubuntu 24.04's 6.1.1, which refuses the option). Measured
 2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
 bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
 builds were using, so the figures are said to the tenth of a second only):
@@ -2581,7 +2595,7 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
 | `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
 | `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
-| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | read (D259): the pictures as sent, `JPEG` in the listing and over RTSP |
 | a push into a stream whose camera answers | readers keep the camera's picture | the same |
 | a push into a stream whose camera is down | readers get the pushed picture | the same |
 | `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
@@ -2606,6 +2620,25 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The HTTP authentication backend against MediaMTX 1.21.3 (F20X4, D260)
+
+A backend written for MediaMTX's `authHTTPAddress` receives the same ten keys
+with the same values (measured on nine requests, `scripts/auth_backend_mtx.py`),
+and `authMethod: http`, `authHTTPAddress`, `authHTTPFingerprint` and
+`authHTTPExclude` are read under those names. What differs:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| a 3xx from the backend | followed as a `GET`, the page's status decides | refused |
+| a 200 whose body is not JSON, or whose `expireAt` cannot be read | allowed | refused (MediaMTX's documentation says so too) |
+| a backend that is down or answers 5xx | 401 | 503 with `Retry-After` |
+| `authHTTPFingerprint` written with colons | never matches | matches |
+| connections to the backend | one per question | kept and reused |
+| Digest over RTSP | refused at start | never offered |
+
+A backend that answers `200 OK` with a text body must send an empty body or a
+JSON object. go2rtc has no such method.
 
 ## The RTMP listener today (`rtmp.listen`, F10 SRV3)
 
