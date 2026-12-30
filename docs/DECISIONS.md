@@ -13546,3 +13546,30 @@ receives a framed STUN binding request and the session fails in the handshake's 
 candidate is never connected to. `tests/pull_relay.rs`: with `ice=relay` the offer lists the relayed candidate
 alone and the session is carried by the tests' TURN server over UDP, over TCP and over TLS (a certificate the
 test trusts through `WebRtcClient::trusting_turn_roots`). Not proven: a relay of another implementation (coturn).
+
+## D242 - One decision table every protocol reproduces, and every socket declared (F20P3, 2026-12-30)
+
+**Decision.** `crates/auth` carries, behind the feature `testkit`, the fixture
+users, a hand-written table (who, action, stream name, outcome), a `Probe` trait
+and `run`. `apps/oxrtc/tests/auth_matrix.rs` implements a probe per wire of the
+API (its routes, stills, HLS, WHEP and WHIP, MediaMTX's addresses, the
+WebSocket) and keeps one checked stub per listener that does not ask the
+contract yet. `apps/oxrtc/tests/listeners.rs` declares every socket.
+
+**Measured** (`scripts/auth_matrix_mtx.py`, MediaMTX 1.21.3, the same users from
+127.0.0.1, `golden_mediamtx_gives_the_tables_verdicts`): 120 attempts over RTSP
+DESCRIBE and ANNOUNCE, the HLS playlist, WHEP, WHIP, the path list and the
+recording list give the table's verdict on all 120. MediaMTX has no `streams` and
+no `talk` action (its `api` covers configuration), and no glob: `cam*` is
+`~^cam` there. go2rtc 1.9.15 has one pair of credentials and no permissions, so
+it has no column.
+
+**Two defects the table found**, both reachable only when the API's users are an
+authorizer's (`Auth::Users`, which the binary does not build yet): `POST
+/api/webrtc?dst=` was checked as `Read` of the empty name, so a user who may read
+everything passed and the publisher of that stream was refused; and `/api/ws?src=&dst=`
+was checked the same way while the socket took the publisher's role. Both now ask
+`Publish` on `dst`.
+
+**Why.** A permission model that each protocol re-implements drifts; a table
+written once by hand, and asked on each wire, shows the drift as a test failure.

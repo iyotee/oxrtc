@@ -141,6 +141,20 @@ synchronous publish-or-read question of the ingest admission, still exists
 beside it and is replaced by an adapter over this trait when the listeners are
 wired (F20A5, F20P1).
 
+A worked example, the API (`crates/api/src/authz/gate.rs`): it asks
+`routes::resolve` what the request needs (an action, a stream name, a protocol),
+reads `Authorization` or the session cookie into `Credentials`, asks the
+authorizer (`identify`, or `authorize` for a request with none), checks every
+need against the grant and turns a `Denied` into `401` after its `pause`, `429`
+or `503`. RTSP follows the same shape in F20P1 (the request's URL names the
+stream, DESCRIBE, SETUP and PLAY are `Read`, ANNOUNCE and RECORD `Publish`, the
+challenge is `Authorizer::challenge(Protocol::Rtsp)`).
+
+A new listener does three things in the commit that adds it: its row in
+`LISTENERS` (`apps/oxrtc/tests/listeners.rs`), its probe in
+`apps/oxrtc/tests/auth_matrix.rs` (a `testkit::Probe` on its own wire, replacing
+its stub), and, for a route of the API, its row in `authz/table.rs`.
+
 `crates/auth` implements the contract for the internal method: `pattern.rs`
 (`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
 regular expressions in all), `permission.rs` (`{action, path, except,
