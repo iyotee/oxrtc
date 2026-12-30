@@ -249,13 +249,35 @@ async fn media_playlist(State(state): State<ApiState>, request: Request) -> Repl
             let sound_first =
                 session.kind == Kind::Ts && session.read(|s| s.codecs.as_ref().is_some_and(|c| c.len() > 1));
             let first = |s: &super::session::Shared| s.window.first_playlist_ready(low_latency, sound_first);
-            wait_for(&state, remote, &session, FIRST_WAIT.min(state.hls.limits.max_wait), first).await?;
+            let bound = FIRST_WAIT.min(state.hls.limits.max_wait);
+            wait_for(&state, remote, &session, bound, first).await?;
+            after_the_first_picture(&state, remote, &session, bound).await;
         }
     }
     let text_body = session.read(|s| {
         View { id: &session.id, kind: session.kind, window: &s.window, low_latency: session.low_latency }.media()
     });
     Ok(with_cors(text_body.into_response(), M3U8))
+}
+
+/// A reader that has read the first keyframe alone (`window_first.rs`) and
+/// asks again with no blocking directive gets its playlist once the segment
+/// after it is complete (`bound` at most). FFmpeg up to 6.1 (Ubuntu 24.04's)
+/// takes a list with nothing new three times, the first at once (that segment
+/// lasts one picture) and the others half a target duration apart, then ends
+/// its input: on a camera whose keyframes come further apart than some two
+/// seconds it stopped at that one picture, where go2rtc 1.9.15 and MediaMTX
+/// 1.21.3 played on. FFmpeg 7 takes a hundred. With no waiting slot left the
+/// list is answered as it is.
+async fn after_the_first_picture(
+    state: &ApiState,
+    remote: Option<std::net::SocketAddr>,
+    session: &Session,
+    bound: Duration,
+) {
+    if session.at_live_edge() && session.read(|s| s.window.only_first_alone()) {
+        let _ = wait_for(state, remote, session, bound, |s| !s.window.only_first_alone()).await;
+    }
 }
 
 /// `GET /api/hls/init.mp4?id=&i=`: init segment `i`, the one an `EXT-X-MAP`

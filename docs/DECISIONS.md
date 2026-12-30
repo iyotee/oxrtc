@@ -3865,6 +3865,17 @@ before: the first playlist answered 6.4 s after the first picture), `an_mpeg_ts_
 decodes both forms of a camera with AAC sound with `-xerror` and no line; every segment of 13 s read one after
 the other holds its pictures 40 ms apart, the first keyframe twice).
 
+**Amended 2026-12-30: a reader past that first picture waits for the next segment.** FFmpeg 6.1.1 (Ubuntu
+24.04's) read one picture and ended, on every cold start: its `max_reload` is 3 (100 from FFmpeg 7), its first
+reload comes after the last segment's length (one picture) and the next two half a target duration apart, so
+it gave up some two seconds in, before the second keyframe. go2rtc 1.9.15 (`mp4`) and MediaMTX 1.21.3, measured
+the same day on the same camera, gave it 12 s of 12. A playlist asked for again with no `_HLS_msn`, by a reader
+that has read segment 0 while nothing follows it, is now answered once segment 1 is complete, `FIRST_WAIT` at
+most (`after_the_first_picture`, the DASH manifest's `at_live_edge` rule); the first playlist is still answered
+at the first keyframe. Proven by `crates/api/tests/hls/first.rs`
+`a_reader_past_the_first_picture_is_given_the_list_once_it_has_the_next_segment` and, with the real FFmpeg 6.1.1
+in CI's Ubuntu job, `apps/oxrtc/tests/paths_http.rs`.
+
 MPEG-TS: segment 0's copied packets have their continuity counters moved back (`oxrtc_mpegts::rewound`), so that
 segment 1, which starts with the same packets, runs on from them: FFmpeg 8.0.1 read the same counters twice as
 lost packets ("Packet corrupt (stream = 0, dts = 63000)", one line under `-v warning`, in each TS run of the
