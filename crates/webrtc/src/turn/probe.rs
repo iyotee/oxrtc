@@ -1,6 +1,7 @@
 //! One STUN server, asked through the shared socket for the address it sees.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::Instant;
@@ -22,6 +23,8 @@ pub(crate) struct Probe {
     url: ServerUrl,
     state: Mutex<(Reflexive, Option<SocketAddr>)>,
     wake: Notify,
+    /// Its name did not resolve: it has nothing to give, nobody waits for it.
+    unresolved: AtomicBool,
     /// Ends the probe's task.
     stop: CancellationToken,
 }
@@ -29,7 +32,8 @@ pub(crate) struct Probe {
 impl Probe {
     /// A probe that runs until `stop` is cancelled.
     pub(crate) fn new(url: ServerUrl, stop: CancellationToken) -> Self {
-        Self { url, state: Mutex::new((Reflexive::new(Instant::now()), None)), wake: Notify::new(), stop }
+        let state = Mutex::new((Reflexive::new(Instant::now()), None));
+        Self { url, state, wake: Notify::new(), unresolved: AtomicBool::new(false), stop }
     }
 
     pub(crate) fn stop(&self) {
@@ -45,8 +49,8 @@ impl Probe {
         lock(&self.state).0.mapped()
     }
 
-    pub(super) fn settled(&self) -> bool {
-        lock(&self.state).0.settled()
+    pub(crate) fn settled(&self) -> bool {
+        self.unresolved.load(Ordering::Acquire) || lock(&self.state).0.settled()
     }
 
     /// A datagram on the shared socket: `true` when it was this server's answer.
@@ -65,11 +69,14 @@ impl Probe {
         let v4 = socket.local_addr().map(|a| a.is_ipv4()).unwrap_or(true);
         loop {
             let Some(server) = resolve(&self.url, Some(v4)).await else {
+                self.unresolved.store(true, Ordering::Release);
+                changed.notify_waiters();
                 tokio::select! {
                     () = self.stop.cancelled() => return,
                     () = tokio::time::sleep(PROBE_RETRY) => continue,
                 }
             };
+            self.unresolved.store(false, Ordering::Release);
             lock(&self.state).1 = Some(server);
             let mut known = None;
             loop {
@@ -98,5 +105,30 @@ impl Probe {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_name_that_does_not_resolve_is_settled_at_once_so_nobody_waits_for_it() {
+        let url = super::super::url::parse("stun:no-such-host.invalid:3478");
+        let Ok(url) = url else { panic!("a URL") };
+        let probe = Arc::new(Probe::new(url, CancellationToken::new()));
+        let socket = UdpSocket::bind("127.0.0.1:0").await;
+        let Ok(socket) = socket else { panic!("a socket") };
+        let changed = Arc::new(Notify::new());
+        assert!(!probe.settled());
+        let task = tokio::spawn(probe.clone().run(Arc::new(socket), changed.clone()));
+        let waited = tokio::time::timeout(Duration::from_secs(10), async {
+            while !probe.settled() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert!(waited.await.is_ok() && probe.mapped().is_none());
+        probe.stop();
+        assert!(task.await.is_ok());
     }
 }

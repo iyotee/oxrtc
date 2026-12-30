@@ -141,6 +141,20 @@ synchronous publish-or-read question of the ingest admission, still exists
 beside it and is replaced by an adapter over this trait when the listeners are
 wired (F20A5, F20P1).
 
+A worked example, the API (`crates/api/src/authz/gate.rs`): it asks
+`routes::resolve` what the request needs (an action, a stream name, a protocol),
+reads `Authorization` or the session cookie into `Credentials`, asks the
+authorizer (`identify`, or `authorize` for a request with none), checks every
+need against the grant and turns a `Denied` into `401` after its `pause`, `429`
+or `503`. RTSP follows the same shape in F20P1 (the request's URL names the
+stream, DESCRIBE, SETUP and PLAY are `Read`, ANNOUNCE and RECORD `Publish`, the
+challenge is `Authorizer::challenge(Protocol::Rtsp)`).
+
+A new listener does three things in the commit that adds it: its row in
+`LISTENERS` (`apps/oxrtc/tests/listeners.rs`), its probe in
+`apps/oxrtc/tests/auth_matrix.rs` (a `testkit::Probe` on its own wire, replacing
+its stub), and, for a route of the API, its row in `authz/table.rs`.
+
 `crates/auth` implements the contract for the internal method: `pattern.rs`
 (`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
 regular expressions in all), `permission.rs` (`{action, path, except,
@@ -674,6 +688,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   read once for the MP4 sample entries (`oxrtc-mp4`) and for the WebRTC
   answer's `profile-id`, `tier-flag` and `level-id` (`oxrtc-webrtc`); the
   `mp4_writer` fuzz target checks the two readings agree.
+- **Recovery points** (`sei.rs`): whether an H.264 or H.265 SEI says a decoder
+  can start there (a stream refreshed a stripe at a time has no IDR), one rule
+  for the MPEG-TS access units (`oxrtc-mpegts`) and the bare byte streams
+  (`oxrtc-rawfmt`).
 - **The output memory budget** (`memory.rs`, `host_memory.rs`, D45): one
   `MemoryBudget` on the hub that every queue of an HTTP or WebSocket reader
   draws from (`ConsumerTag::pooled`), sized from what the host gives the
@@ -2289,6 +2307,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `relay.rs` | the TURN allocations (UDP, TCP, TLS) and STUN probes of one session, on the server side's `turn/` client (D241); the offer waits for them, `pull_stun_timeout_ms` at most |
 | `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
@@ -2298,7 +2317,7 @@ handle).
 The roles of DTLS follow str0m: an offering session is the DTLS client (the
 answerer's `a=setup:passive`), an answering one answers an `actpass` offer
 `passive` (the peer is the client). Not here yet: STUN and TURN, the address
-filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
+filters and the admission of the peer's candidates (WP3, done), ICE over TCP and TURN (WP4, done),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 
@@ -3039,7 +3058,13 @@ Where the servers listen beyond a plain port, and who a peer really is.
   chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
   never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
   is a session's half of it and `egress.rs` the packetizers and drop
-  policy both transports share.
+  policy both transports share. A publisher over UDP (F13S3, D240) uses the
+  same sockets and table: `udp/inbound.rs` takes its datagrams (source and
+  SSRC checked, counted for the receiver report, queued bounded), `udp/receive.rs`
+  sends it a report every 5 s, `recorder_udp.rs` is its session's half (the
+  registrations, the queue, one `oxrtc_depacketize::Reorder` per track) and
+  `recorder_dating.rs` places each track's first frame from the sender
+  reports of the publisher, UDP or TCP.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

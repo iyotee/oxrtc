@@ -3,9 +3,10 @@
 //! sets the track is made from.
 
 use bytes::Bytes;
+use oxrtc_core::sei::has_recovery_point;
 use oxrtc_core::{Codec, CodecParams, TrackInfo};
 
-use crate::h26x_au::{AuState, Kind, Syntax, sei_recovery_point};
+use crate::h26x_au::{AuState, Kind, Syntax};
 use crate::h264_slice::{Headers, SliceKey};
 
 /// The last slice read: the key that says whether the next one is of the same
@@ -73,7 +74,7 @@ impl Syntax for H264 {
     }
 
     fn recovery_point(&self, nal: &[u8]) -> bool {
-        nal_type(nal) == 6 && sei_recovery_point(nal.get(1..).unwrap_or_default())
+        nal_type(nal) == 6 && has_recovery_point(nal.get(1..).unwrap_or_default())
     }
 
     fn track(&self) -> Option<TrackInfo> {

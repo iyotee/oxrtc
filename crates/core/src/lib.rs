@@ -31,8 +31,8 @@ mod channel;
 pub mod children;
 pub mod codec_params;
 mod codec_params_check;
-pub mod derived;
 pub mod demand_events;
+pub mod derived;
 pub mod driver;
 pub mod error;
 pub mod eviction;
@@ -75,10 +75,12 @@ pub mod queue;
 pub mod rate;
 pub mod raw_video;
 pub mod refusals;
+mod reselect;
 mod retry;
 mod route;
 pub mod secret_values;
 pub mod secrets;
+pub mod sei;
 mod select;
 pub mod silent;
 mod slot;
@@ -104,6 +106,7 @@ pub use accounts::{Holding, StreamMemory};
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use carry::Carry;
 pub use channel::ProducerSink;
+pub use demand_events::{DemandObserver, UndemandReason};
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, MAX_CHILD_DEPTH, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use eviction::Unheard;
@@ -112,7 +115,6 @@ pub use gap::{
     ForcedGap, GapCause, GapConfig, GapError, GapFile, GapForce, GapFrame, GapMaker, GapRequest, GapResolver, GapRun,
     GapText, MAX_FORCE, NoGapMaker, Shape,
 };
-pub use demand_events::{DemandObserver, UndemandReason};
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot, UdpDetail};

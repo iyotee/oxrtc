@@ -15,6 +15,8 @@
 //! the SSRC this server chose for that client. Media is only ever sent to the
 //! address of the client's TCP connection, never to one a header names.
 
+mod inbound;
+mod receive;
 mod rtcp;
 mod send;
 mod table;
@@ -29,9 +31,12 @@ use oxrtc_core::{CancellationToken, Refusals};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::UdpSocket;
 
+pub(crate) use inbound::{Datagram, QUEUE as INBOUND_QUEUE, SenderInfo, TrackIn, Uplink, rtp_header};
+pub(crate) use receive::{Reported, spawn_receiver_reports};
+pub(crate) use rtcp::sender_report;
 pub(crate) use send::{Destination, spawn_sender};
 pub use table::ReceiverStats;
-pub(crate) use table::{Refused, Registration, Session};
+pub(crate) use table::{Refused, Registration, RtpTarget, Session};
 
 /// Default `rtsp.udp_max_payload`: the largest datagram, 1500 less the IP and
 /// UDP headers (MediaMTX's `udpMaxPayloadSize`).
@@ -98,6 +103,16 @@ pub struct UdpStats {
     pub dropped_full: u64,
     /// Datagrams dropped for being larger than `rtsp.udp_max_payload`.
     pub dropped_big: u64,
+    /// RTP datagrams of publishers, queued for their connections.
+    pub published: u64,
+    /// Datagrams of a publisher that were no RTP.
+    pub published_malformed: u64,
+    /// Datagrams of a publisher with another SSRC than its stream's.
+    pub published_foreign: u64,
+    /// Datagrams of a publisher dropped because its connection's queue was full.
+    pub published_full: u64,
+    /// Receiver reports sent to publishers.
+    pub reports_sent: u64,
 }
 
 #[derive(Debug, Default)]
@@ -113,6 +128,11 @@ pub(crate) struct Counters {
     pub(crate) sent_bytes: AtomicU64,
     pub(crate) dropped_full: AtomicU64,
     pub(crate) dropped_big: AtomicU64,
+    published: AtomicU64,
+    published_malformed: AtomicU64,
+    published_foreign: AtomicU64,
+    published_full: AtomicU64,
+    pub(crate) reports_sent: AtomicU64,
 }
 
 impl Counters {
@@ -130,6 +150,11 @@ impl Counters {
             sent_bytes: get(&self.sent_bytes),
             dropped_full: get(&self.dropped_full),
             dropped_big: get(&self.dropped_big),
+            published: get(&self.published),
+            published_malformed: get(&self.published_malformed),
+            published_foreign: get(&self.published_foreign),
+            published_full: get(&self.published_full),
+            reports_sent: get(&self.reports_sent),
         }
     }
 }
@@ -250,6 +275,17 @@ impl Mux {
         self.table.register(ip.to_canonical(), ports, ssrc, session)
     }
 
+    /// Registers a track of a publisher at `ip` that sends from `ports`;
+    /// `track` takes its datagrams, `None` drops them.
+    pub(crate) fn register_publisher(
+        &self,
+        ip: IpAddr,
+        ports: (u16, u16),
+        track: Option<Arc<TrackIn>>,
+    ) -> Result<Registration, Refused> {
+        self.table.register_publisher(ip.to_canonical(), ports, track)
+    }
+
     /// Tracks registered.
     #[cfg(test)]
     pub(crate) fn registered(&self) -> usize {
@@ -308,12 +344,25 @@ impl Mux {
                 table::Taken::Foreign | table::Taken::Stranger => &self.counters.foreign,
             };
             counter.fetch_add(1, Ordering::Relaxed);
-        } else if self.table.knows_rtp(ip, from.port()) {
-            // What a client sends to the RTP port is a hole punch for its
-            // NAT (go2rtc, gortsplib), never media: read and let go.
-            self.counters.punches.fetch_add(1, Ordering::Relaxed);
         } else {
-            self.stranger(from);
+            match self.table.rtp_target(ip, from.port()) {
+                // What a reader sends to the RTP port is a hole punch for its
+                // NAT (go2rtc, gortsplib), never media: read and let go.
+                Some(RtpTarget::Punch) => {
+                    self.counters.punches.fetch_add(1, Ordering::Relaxed);
+                }
+                Some(RtpTarget::Media(track)) => {
+                    let counter = match track.rtp(data, std::time::Instant::now()) {
+                        inbound::Taking::Queued => &self.counters.published,
+                        inbound::Taking::Malformed => &self.counters.published_malformed,
+                        inbound::Taking::Foreign => &self.counters.published_foreign,
+                        inbound::Taking::Full => &self.counters.published_full,
+                    };
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
+                Some(RtpTarget::Ignored) => {}
+                None => self.stranger(from),
+            }
         }
     }
 
@@ -332,6 +381,7 @@ mod tests;
 /// What the fuzz harness reaches (`fuzzing_udp.rs`).
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzzing {
+    pub(crate) use super::inbound::{Taking, TrackIn, Uplink, rtp_header};
     pub(crate) use super::rtcp::{Packet, parse as parse_rtcp};
     pub(crate) use super::send::packets;
     pub(crate) use super::table::{Session, Table, Taken};

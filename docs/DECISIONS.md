@@ -13021,7 +13021,7 @@ for the same stream in software and for the `cuda` stream that brings pictures b
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
 
-## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers (N-HASS HASAPI3, 2026-12-28)
+## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers read (N-HASS HASAPI3, 2026-12-28)
 
 **Decision.** Mode `webrtc` of a `hass:` source (and `auto` for a camera whose `camera/capabilities` lists `web_rtc`) speaks the
 exchange of `components/camera/webrtc.py` of Home Assistant 2026.11.3: `camera/webrtc/get_client_config`, then the subscription
@@ -13032,9 +13032,13 @@ on its own UDP socket, the engine's address admission and its 64 KiB SDP bound) 
 1. *The offer goes whole and at once.* Every host candidate is already in the SDP (the engine adds them before it makes the offer); go2rtc's
    `hass://` waits for ICE gathering to finish (`CreateCompleteOffer`) before it sends anything. Candidates found later (a server
    reflexive or relayed one) go as trickle, at most 32.
-2. *Home Assistant's own ICE servers join ours.* `get_client_config` gives the STUN and TURN servers Home Assistant hands its browsers; they
-   are appended to `webrtc.ice_servers` for this session only. Only `stun:`, `stuns:`, `turn:` and `turns:` URLs are kept (8 servers of
-   8 URLs, 512 bytes each), so a hostile or confused answer cannot make this server dial anything else; a TURN credential is a `Secret`.
+2. *Home Assistant's own ICE servers are read, and handed to the engine; the engine does not use them yet.* `get_client_config` gives the STUN
+   and TURN servers Home Assistant hands its browsers; they are appended to `webrtc.ice_servers` in this session's `PeerConfig`. Only `stun:`,
+   `stuns:`, `turn:` and `turns:` URLs are kept (8 servers of 8 URLs, 512 bytes each); a TURN credential is a `Secret`. Corrected at the review
+   (2026-12-30): the client engine (C-PEER, `crates/webrtc/src/client/`) gathers host candidates only and reads `PeerConfig.ice_servers` nowhere,
+   for this source as for `whep://`, so no reflexive or relayed candidate is gathered and a camera reachable only through a relay is not read.
+   A LAN camera and a camera whose far end answers connectivity checks (Home Assistant's go2rtc, a public media server) do not need one.
+   The gap is an open item of `docs/ROADMAP.md` (F29).
 3. *A data channel when the camera needs one.* A named `dataChannel` in the configuration (Nest, Ring and Matter cameras) becomes the
    `application` line of the offer, as the browser's frontend does (the probe camera of the rig proves the offer carries it); the channel is
    opened and its messages are ignored.
@@ -13050,7 +13054,7 @@ Home Assistant stopped answering in 2024.11.0: against 2026.11.3 it fails with `
 WebRTC camera, an RTSP camera and an unknown entity alike, so it reads no camera of a current Home Assistant; it also waits for gathering,
 has no TURN from Home Assistant, no data channel for a native camera (it adds an `app` media always), no timeout and no end of
 session. MediaMTX 1.21.3 has no Home Assistant source at all. So this mode is the same where go2rtc works (the legacy window, HASAPI4) and
-better everywhere else: it works on the current protocol, sends the offer without waiting, uses Home Assistant's own relay, and leaves no
+better everywhere else: it works on the current protocol, sends the offer without waiting, and leaves no
 session behind.
 
 **Checked on the real path.** The engine on real packets: `apps/oxrtc/tests/hass_webrtc.rs` has the stand-in Home Assistant hand the offer to a second
@@ -13215,6 +13219,82 @@ passing after the `common.js` changes.
 and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
+
+## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
+
+F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,
+FFmpeg's `-f rtsp -rtsp_transport udp`) was answered `461` (D78, D161 did readers only). It is served now, on the
+sockets of `rtsp.udp_listen`: no second mux.
+
+**Measured on 2026-12-30** (go2rtc 1.9.15 and MediaMTX 1.21.3 on probed ports, a raw client announcing PCMA,
+`SETUP` over UDP with `mode=record`, 160-sample packets every 20 ms for 26 s, the RTCP socket read; FFmpeg 8.0.1
+publishing H.264 and AAC into oxrtc and reading it back):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| `SETUP` over UDP, `mode=record` | `461 Unsupported transport` (TCP only) | `200`, `Transport: RTP/AVP;unicast;client_port=a-b;server_port=c-d` (no `mode=`, no `ssrc=`); the RTP port must be even | `200`, the same plus `mode=record`; any pair the sockets could bind |
+| What it sends the publisher | nothing (refused) | an empty receiver report (8 bytes) at `RECORD`, then a report with one block every 10 s, 32 bytes, from its RTCP port | a compound (report with one block, SDES CNAME) every 5 s from the RTCP socket, the block carrying the loss, highest sequence, jitter, last-SR and delay as RFC 3550 6.4.1 asks |
+| A stranger's datagram, another SSRC | n/a | gortsplib reads datagrams of the publisher's address and port (source checked) | dropped and counted: a stranger by the table (address and port), another SSRC by the lock the first accepted packet set |
+| Sound and picture of FFmpeg's H.264 + AAC | n/a | n/a (it republishes the streams' own RTP times) | placed by the publisher's sender reports, see below |
+| A publisher that stops | n/a | closed at its read timeout (10 s by default) | closed after 10 s with no datagram, however its control connection keeps alive |
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **The datagrams go through the readers' table** (`udp/table.rs`): a registration is now one of a reader (the
+   server sends, the client reports), a publisher's track (the client sends) or a track nobody carries (read and let
+   go). The source address must be that of the publisher's TCP connection and the port the pair it announced; the
+   announced `destination=` is not read. The SSRC of the first datagram that was queued locks the track, any other
+   is counted (`published_foreign`) and dropped. The queue between the shared read task and the publisher's
+   connection is 1,024 datagrams and never waited on: a full one drops and counts (`published_full`), so a flood
+   from a publisher's own address costs it frames and costs no one else anything.
+2. **Reordering is bounded**: `oxrtc_depacketize::Reorder` holds at most 64 packets of a track for at most 100 ms, puts
+   a swap back in order, gives up on a gap once either bound is reached, counts what was late, repeated or a stray,
+   and restarts only when two packets in a row follow a jump of the counter (one stray is not a restart). The
+   connection wakes at its deadline; nothing can stay held. The depacketizer, which counts a gap as a loss and a late
+   packet as a reset, never sees an out-of-order packet. MediaMTX's gortsplib also reorders over UDP; go2rtc has no UDP
+   publisher to compare.
+3. **The report is real**: `oxrtc_depacketize::Reception` counts at the instant a datagram is read (RFC 3550 A.1,
+   A.3, A.8: extended sequence number with cycles, restart after two, expected and received, fraction and cumulative
+   loss, interarrival jitter, last-SR and delay since it), so a publisher that adapts its rate (FFmpeg, gortsplib,
+   hardware encoders) hears the network's loss and jitter, never the queue's. Every 5 s, to the pair the publisher
+   named, one small compound per track: a client that names a victim's port makes this server send that port one
+   report per track per 5 s and nothing else.
+4. **Sound and picture are placed by the sender's reports** (`recorder_dating.rs`). D12 anchors a track at the instant
+   its first frame was received. Measured on FFmpeg 8.0.1 publishing `testsrc2` and a sine into oxrtc (three runs each):
+   dated by arrival the first picture was 35 ms (UDP) and 43 to 114 ms (TCP) *before* the first sound frame, an error
+   that follows the machine's load, while the sender's own timeline puts it 21 ms after (the AAC encoder's priming).
+   Now the first track whose sender report is known keeps its arrival and each later track's first frame is placed from
+   it by the difference of their capture times (the NTP and RTP time of the report, and the frame's RTP time); with no
+   report, or a difference of more than ten seconds, a track keeps its arrival. Measured again: 21 ms on both
+   transports, in every run. The report that FFmpeg sends before its first packet is kept until the first packet shows
+   the SSRC it names. TCP publishers are dated the same way, from the reports on the odd interleaved channel (the
+   same error, the same gain).
+5. **Silence ends a UDP publication**: 10 s with no datagram closes the session even when the control connection
+   still answers (MediaMTX's read timeout); a datagram or a report counts as the publisher being heard, so a TCP
+   connection that is quiet for the session timeout does not end a publisher that sends.
+6. **The tracks of a session travel the same way** (a TCP track after a UDP one is `400`, gortsplib's rule), UDP needs
+   `client_port` (`400` without), `rtsp.transports` must list `udp` and the sockets be bound (`461` otherwise), and the
+   ports are free again the instant the session ends (the registrations drop with it).
+
+**Proven** by `tests/udp_publish.rs` on real sockets (datagrams from the announced port as frames in order, swaps put
+back, a stranger's and another SSRC's datagrams counted and dropped, a goodbye ending it only from the right port and
+SSRC, the report's fraction, cumulative loss and highest sequence for 4 packets lost of 20, ten seconds of silence,
+`461` and `400`, the placement of sound and picture on both transports, and FFmpeg 8.0.1 publishing H.264 over UDP
+and read back by FFmpeg over TCP and over UDP with no datagram dropped or foreign), the unit tests of `Reorder`,
+`Reception`, `TrackIn`, the report writer and the dating, and the fuzz target `rtp_ingest` (reorder, reception and
+depacketizer on any stream, with its proptest twins) beside `udp_datagram`, which now also feeds a publisher's track.
+
+**Also proven** (same day): `apps/oxrtc/tests/publish_ffmpeg.rs` publishes H.265 with Opus over UDP by the stream's
+name into the running application, FFmpeg reads it back over TCP and over UDP and a WHEP viewer gets H.264;
+`tests/udp_publish_loss.rs` drops one RTP datagram in a hundred between FFmpeg and the server (a relay that rewrites the
+`Transport` ports: `bench/clients/udp_impair.py` carries a WebRTC pair, not an RTSP publisher), the publication keeps
+playing and the reports count the loss. The empty report at `RECORD` is sent as MediaMTX sends it (it is not counted in
+`reports_sent`).
+
+**Not done** (named, not hidden): GStreamer `rtspclientsink protocols=udp` (no GStreamer on this machine); the
+publishers' statistics in the API listing (F13P4); the bench rows RS03 and RS06 (F13S9); `crates/rawnet/src/receiver.rs`
+keeps a reorder window of its own (D210) beside `oxrtc_depacketize::Reorder` (ROADMAP). Changes if a camera sends
+sender reports whose NTP clock jumps within a run: the placement is made once, at the first frame of each track.
 
 ## D232 - A stream's demand told to the application: `stream.demand` and `stream.undemand` from the core's clock (F23 HKC2, 2026-12-30)
 
@@ -13445,12 +13525,55 @@ RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the ser
 - **A dead TCP connection that carried the media ends the session at once** (the source reconnects).
 - Before the peer connection is up, ICE saying "no pair can work" no longer ends the session: a TCP connection
   that opens makes a new pair, and `webrtc.pull_handshake_timeout_ms` bounds the wait.
-- `stats().transport` says `udp` or `tcp`, from the pair media and feedback actually leave on.
+- `stats().transport` says `udp`, `tcp` or `relay`, from the pair media and feedback actually leave on.
+- `webrtc.pull_tcp_after_ms` (2000) is the wait before TCP.
+
+**Relays of a pulled session** (the client side had none until now). Every usable `turn:` or `turns:` server of
+`webrtc.ice_servers` or `#ice_servers=` gets one allocation per session (four at most, `client/relay.rs`), over
+UDP, TCP or TLS to the server, with the server side's TURN client (`turn/`), released when the session ends;
+every `stun:` server (four at most) is asked through the session's own socket. The offer waits for their first
+answer or failure, `webrtc.pull_stun_timeout_ms` at most, and nothing when none is configured. The peer's
+candidate addresses get a permission as they are admitted. `#ice=relay` gathers the relayed candidates only and
+never dials from an address of this side; without a usable TURN server it is refused at once. pion does the
+same for go2rtc's and MediaMTX's clients over UDP, TCP and TLS; oxrtc adds the bounds.
+A pulled session keeps the allocation to itself, where the server shares one between its viewers: a session
+lives for days and its credential may be its own (Kinesis, a vendor's).
 
 **Proof on the real path** (`crates/webrtc/tests/pull_tcp.rs`): MediaMTX 1.21.3 with no UDP address and go2rtc
 1.9.15 listening on `/tcp` with `networks: [tcp4]`, each with an FFmpeg 8.0.1 camera: 60 pictures decoded by
 FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
 receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
+candidate is never connected to. `tests/pull_relay.rs`: with `ice=relay` the offer lists the relayed candidate
+alone and the session is carried by the tests' TURN server over UDP, over TCP and over TLS (a certificate the
+test trusts through `WebRtcClient::trusting_turn_roots`). Not proven: a relay of another implementation (coturn).
+
+## D242 - One decision table every protocol reproduces, and every socket declared (F20P3, 2026-12-30)
+
+**Decision.** `crates/auth` carries, behind the feature `testkit`, the fixture
+users, a hand-written table (who, action, stream name, outcome), a `Probe` trait
+and `run`. `apps/oxrtc/tests/auth_matrix.rs` implements a probe per wire of the
+API (its routes, stills, HLS, WHEP and WHIP, MediaMTX's addresses, the
+WebSocket) and keeps one checked stub per listener that does not ask the
+contract yet. `apps/oxrtc/tests/listeners.rs` declares every socket.
+
+**Measured** (`scripts/auth_matrix_mtx.py`, MediaMTX 1.21.3, the same users from
+127.0.0.1, `golden_mediamtx_gives_the_tables_verdicts`): 120 attempts over RTSP
+DESCRIBE and ANNOUNCE, the HLS playlist, WHEP, WHIP, the path list and the
+recording list give the table's verdict on all 120. MediaMTX has no `streams` and
+no `talk` action (its `api` covers configuration), and no glob: `cam*` is
+`~^cam` there. go2rtc 1.9.15 has one pair of credentials and no permissions, so
+it has no column.
+
+**Two defects the table found**, both reachable only when the API's users are an
+authorizer's (`Auth::Users`, which the binary does not build yet): `POST
+/api/webrtc?dst=` was checked as `Read` of the empty name, so a user who may read
+everything passed and the publisher of that stream was refused; and `/api/ws?src=&dst=`
+was checked the same way while the socket took the publisher's role. Both now ask
+`Publish` on `dst`.
+
+**Why.** A permission model that each protocol re-implements drifts; a table
+written once by hand, and asked on each wire, shows the drift as a test failure.
+
 candidate is never connected to.
 
 ## D245 - A stream made from a `paths:` pattern: who makes it, its bounds and its end (N-PATHS-REGEX PC3)

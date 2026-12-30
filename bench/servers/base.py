@@ -219,6 +219,8 @@ class Server:
     def ingest_url(self, protocol: str, stream: str) -> str | None:
         if protocol == "whip":
             return self.publish_url(stream)
+        if protocol == "rtsp":
+            return self.rtsp_url(stream)
         return self.rtmp_url(stream) if protocol == "rtmp" else None
 
     # -- WHIP and the browser as a camera (whip_keys.py) -------------------------

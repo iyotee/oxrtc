@@ -56,6 +56,9 @@ pub(crate) struct Relay {
     wake: Notify,
     /// Ends the allocation (released at the server) and its task.
     stop: CancellationToken,
+    /// What a `turns:` server's certificate is checked against, when not the
+    /// system's roots.
+    tls: Option<Arc<oxrtc_net::Tls>>,
     /// When this relay stopped being offered to new sessions.
     retired: Mutex<Option<Instant>>,
     /// The relays this one replaces, retired once it holds an allocation.
@@ -86,9 +89,16 @@ impl Relay {
             status: AtomicU8::new(STARTING),
             wake: Notify::new(),
             stop,
+            tls: None,
             retired: Mutex::new(None),
             replaces: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Checks a `turns:` server's certificate against `tls`.
+    pub(crate) fn trusting(mut self, tls: Arc<oxrtc_net::Tls>) -> Self {
+        self.tls = Some(tls);
+        self
     }
 
     /// Retires `old` once this relay holds an allocation: at once when it
@@ -147,7 +157,7 @@ impl Relay {
         lock(&self.active).as_ref().and_then(|a| a.allocation.relayed())
     }
 
-    pub(super) fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         self.status.load(Ordering::Acquire) != STARTING
     }
 
@@ -214,7 +224,11 @@ impl Relay {
             Some(server) => server,
             None => return Some(Failure::Lost("the server name did not resolve")),
         };
-        let (link, mut wire, closing) = match link::connect(&self.url, server).await {
+        let connected = match &self.tls {
+            Some(tls) => link::connect_with(&self.url, server, tls).await,
+            None => link::connect(&self.url, server).await,
+        };
+        let (link, mut wire, closing) = match connected {
             Ok(connected) => connected,
             Err(failure) => return Some(failure),
         };
