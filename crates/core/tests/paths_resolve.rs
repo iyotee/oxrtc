@@ -12,7 +12,7 @@ use common::{FakeFactory, Script, hub_with, limits};
 use oxrtc_core::paths::{
     Action, Origin, PathDefaults, PathPartial, PathTable, Resolve, ResolveError, Secret, expand_sources,
 };
-use oxrtc_core::{Codec, ConsumerTag, Hub, HubError, Limits, Want};
+use oxrtc_core::{Codec, ConsumerTag, GapForce, Hub, HubError, Limits, Want};
 use proptest::prelude::*;
 
 /// An entry whose source is `source`, pulled on demand.
@@ -301,4 +301,20 @@ proptest! {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
         runtime.block_on(run(steps));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_under_a_maintenance_slate_is_not_swept_until_the_slate_is_lifted() {
+    let (hub, _) = cameras(limits());
+    assert!(hub.set_gap_maker(Arc::new(common::gap::Maker::default())));
+    hub.resolve("cam1", &read(1)).unwrap();
+    hub.force_gap("cam1", Some(GapForce::default())).unwrap();
+    pass(120).await;
+    hub.sweep_dynamic();
+    assert!(hub.get("cam1").is_some(), "the operator's stream was removed under them");
+    assert!(hub.forced_gap("cam1").is_some(), "and the camera would be shown to the next reader");
+    hub.force_gap("cam1", None).unwrap();
+    pass(120).await;
+    hub.sweep_dynamic();
+    assert!(hub.get("cam1").is_none(), "lifted, it is unused like any other");
 }
