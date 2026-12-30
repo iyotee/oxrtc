@@ -1237,7 +1237,8 @@ carries `page_count`, `item_count` and `items`; `?page=` (from 0, default 0)
 and `?per_page=` (default 100, **1 to 1,000**: where MediaMTX takes up to
 2^31-1, a larger value is refused with `400 per_page is invalid`, never cut,
 and a refusal names the parameter, never the value). A page past the end is an
-empty `items`, not an error. Streams are listed by name.
+empty `items`, not an error, and an empty list has `page_count` 0, as
+MediaMTX's. Streams are listed by name.
 
 ### `GET /api/v1/info`
 
@@ -1252,9 +1253,10 @@ Every stream as `GET /api/v1/streams/{name}` shows it, a page at a time.
 
 ### `GET /api/v1/streams/{name}`
 
-`name`; `state`, MediaMTX's three (`ready`: a source delivers tracks now;
-`available`: one has and may again; `online`: the stream exists and neither
-holds); `sources` (`url` redacted, `state`, `error` redacted, `frames`,
+`name`; `available` (the stream has tracks to read, a slate's included) and
+`online` (a source delivers its own media), the two words of `GET /api/streams`:
+a camera nobody reads, or one that cannot be reached, is neither, and its
+`sources[].state` says which (`idle`, `retrying`, `failed`...); `sources` (`url` redacted, `state`, `error` redacted, `frames`,
 `bytes`, `last_frame_age_ms`); `source`, the one delivering now (`type`, its
 URL's scheme, and its `index` in `sources`; absent while none runs); `tracks`
 as MediaMTX's `tracks2` has them, flat (`kind`, `codec`, `codec_string`,
@@ -1270,7 +1272,9 @@ as MediaMTX's `tracks2` has them, flat (`kind`, `codec`, `codec_string`,
 that the next demand starts each again: a camera that rebooted is reached
 without waiting for its own stall timeout. Its readers keep their place and
 resolve against the new run's next keyframe; an alias (`stream:`) restarts
-nothing of its own. `200 {"status":"ok"}`, `404`. Neither go2rtc nor MediaMTX
+nothing of its own. On a stream a client publishes into, the running source
+is that publisher's connection: it is closed, and the client has to publish
+again. `200 {"status":"ok"}`, `404`. Neither go2rtc nor MediaMTX
 has it.
 
 ### `POST /api/v1/streams/{name}/kick`
@@ -1288,10 +1292,12 @@ listeners join it when F21O1's listener contract lands.
 
 ### `GET /api/v1/limits`
 
-Every bound the API and the hub enforce, `name`, `value` and, for those the
-server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
-`hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
-MediaMTX has.
+The bounds of the hub and of the API's own pools, `name`, `value` and, for
+those the server counts, `used` (`streams`, `websocket_sockets`,
+`mp4_responses`, `hls_sessions`, `preloads`, and `output_memory_bytes`, the
+budget of queued output of `GET /api`, when one is set). The protocol
+listeners' own bounds are in `docs/THREAT_MODEL.md` until they join this list.
+Neither go2rtc nor MediaMTX has such a view.
 
 ### `GET /api/v1/diagnostics`
 

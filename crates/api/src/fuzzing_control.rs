@@ -27,10 +27,10 @@ pub fn control_query(data: &[u8]) -> Result<(), String> {
             if slice.len() > page.per_page {
                 return Err(format!("{} items on a page of {}", slice.len(), page.per_page));
             }
-            if listing.item_count != len || listing.page_count == 0 {
+            if listing.item_count != len || (len > 0 && listing.page_count == 0) {
                 return Err(format!("{} items counted as {}, {} pages", len, listing.item_count, listing.page_count));
             }
-            if listing.page_count != len.div_ceil(page.per_page).max(1) {
+            if listing.page_count != len.div_ceil(page.per_page) {
                 return Err(format!("{} pages for {len} items of {}", listing.page_count, page.per_page));
             }
             let start = page.page.saturating_mul(page.per_page).min(len);

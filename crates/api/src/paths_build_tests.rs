@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use oxrtc_core::gap::GapCause;
+use oxrtc_core::info::GapSnapshot;
 use oxrtc_core::queue::ConsumerClass;
 use oxrtc_core::{Codec, PublisherSnapshot, TrackInfo};
 
@@ -169,4 +171,30 @@ fn readers_are_mapped_hidden_or_named_and_their_ids_are_stable_uuids() {
     assert_eq!(uuid("cam", 9), uuid("cam", 9));
     assert_ne!(uuid("cam", 9), uuid("cam", 10));
     assert_ne!(uuid("cam", 9), uuid("other", 9));
+}
+
+fn slated(state: SourceState, cause: GapCause) -> SourceSnapshot {
+    let mut source = source("rtsp://***@10.0.0.2/stream", state, vec![TrackInfo::video(Codec::H264)]);
+    source.gap = Some(GapSnapshot { active: true, cause, since: None, frames: 3, bytes: 300, runs: 1, forced: None });
+    source
+}
+
+/// MediaMTX's `alwaysAvailable` path whose camera is away: the offline
+/// segment is readable (`available`, `ready`, its tracks) and the path is
+/// not `online` (`path.go`, `isAvailable` and `isOnline`).
+#[test]
+fn a_slate_standing_in_is_available_and_not_online() {
+    let away = slated(SourceState::Retrying { attempt: 1, error: "no route".into() }, GapCause::Away);
+    let path = item(&stream(vec![away], vec![consumer(1, "rtsp", 400)]), "cam");
+    assert!(path.ready && path.available, "the slate is readable");
+    assert!(!path.online, "the camera is away");
+    assert_eq!(path.tracks, ["H264"]);
+    assert_eq!(path.outbound_bytes, 400);
+}
+
+#[test]
+fn a_maintenance_slate_on_a_camera_that_delivers_keeps_it_online() {
+    let forced = slated(SourceState::Running, GapCause::Forced);
+    let path = item(&stream(vec![forced], vec![]), "cam");
+    assert!(path.available && path.online);
 }

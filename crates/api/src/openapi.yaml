@@ -333,13 +333,11 @@ components:
         status: { type: string, enum: [ok] }
     V1Stream:
       type: object
-      required: [name, state, sources, tracks, consumers, inbound_bytes, outbound_bytes, inbound_frames_in_error]
+      required: [name, available, online, sources, tracks, consumers, inbound_bytes, outbound_bytes, inbound_frames_in_error]
       properties:
         name: { type: string }
-        state:
-          type: string
-          enum: [ready, available, online]
-          description: MediaMTX's three states. ready, a source delivers tracks now; available, one has and may again; online, the stream exists and neither holds.
+        available: { type: boolean, description: "The stream has tracks to read, a slate's included (MediaMTX's available)." }
+        online: { type: boolean, description: "A source delivers its own media; a camera nobody reads or one that cannot be reached is not online." }
         sources:
           type: array
           items:
@@ -1800,7 +1798,7 @@ paths:
   /api/v1/limits:
     get:
       tags: [Control v1]
-      summary: Every bound this server enforces, with its use where it counts one
+      summary: The bounds of the hub and of the API, with their use where it is counted
       responses:
         "200":
           description: OK
