@@ -13644,6 +13644,29 @@ was checked the same way while the socket took the publisher's role. Both now as
 **Why.** A permission model that each protocol re-implements drifts; a table
 written once by hand, and asked on each wire, shows the drift as a test failure.
 
+candidate is never connected to.
+
+## D245 - A stream made from a `paths:` pattern: who makes it, its bounds and its end (N-PATHS-REGEX PC3)
+
+**What the references do** (MediaMTX 1.21.3 measured, plan M1 and M6; go2rtc 1.9.15 has no pattern). MediaMTX makes a
+path for every name a pattern matches, after authentication. It has no cap and no rate limit, and a path with a static
+source is never forgotten: after its reader left and `sourceOnDemandCloseAfter` passed it was still listed by
+`/v3/paths/list`, and so was one whose source never worked, until a reload.
+
+**oxrtc.** `Hub::resolve` makes the stream only for a reader the egress already authenticated (`Action::Read`; a probe
+and a publisher make nothing: publisher paths are PC5). `Hub::get` stays exact. Bounds: `api.max_dynamic_streams` (256)
+and the entry's `maxDynamic`, inside `api.max_streams`; 20 creations a second, 40 at once, per client address (an IPv6
+/64 as one). Past a bound the answer is `503`, not `404`: the name is right and will work later. A sweeper removes a
+dynamic stream with no consumer, no source read through an alias and no publisher for `sourceOnDemandCloseAfter`, at
+least 5 s. A stream the file or the API writes is the operator's and is never swept. A new table closes the dynamic
+streams whose entry is gone or whose sources changed, and leaves the others running.
+
+**HTTP query.** `$MTX_QUERY` is the RTSP reader's query. The API's media routes pass an empty one: their query is
+oxrtc's own (`src`, the media wanted, possibly a credential), which must not reach a camera. PE3 may pass the rest of it.
+
+**Why equal or better.** The same names are served from the same file; memory and camera connections are bounded where
+MediaMTX's grow with every name a client invents.
+
 ## D243 - A peer's candidate lines are rewritten before str0m reads them (F29 WQ3, 2026-12-30)
 
 str0m 0.25's SDP reader takes a candidate's extensions in one order only (`raddr`, `tcptype`, `generation`,

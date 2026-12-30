@@ -68,7 +68,7 @@ pub(crate) fn wish_of(raw: &str) -> Result<(Kind, Wish), String> {
 /// The stream a request names, and what opening its session reads.
 fn asked(state: &ApiState, request: &Request) -> Result<(Arc<Stream>, Asked), Fail> {
     let query = Query::of(request.uri())?;
-    let stream = query.stream(state)?;
+    let stream = query.stream_read(state, request)?;
     let raw = request.uri().query().unwrap_or_default();
     let class =
         ConsumerClass::from_query(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?.unwrap_or_default();
