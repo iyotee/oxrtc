@@ -35,6 +35,8 @@ mod select;
 mod tags;
 mod text;
 mod time;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod trace;
 mod window;
 mod window_types;
 mod write;
@@ -50,6 +52,8 @@ mod tests;
 mod tests_ll;
 #[cfg(test)]
 mod tests_master;
+#[cfg(test)]
+mod tests_traces;
 #[cfg(test)]
 mod tests_window;
 

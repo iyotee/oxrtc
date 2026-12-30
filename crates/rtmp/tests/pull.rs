@@ -12,8 +12,8 @@ use std::time::Duration;
 use common::peers::tools::ffmpeg;
 use common::peers::{free_port, go2rtc, mediamtx, start_go2rtc, start_mediamtx};
 use common::{Amf, Wire, command};
-use oxrtc_core::{Codec, ConsumerTag, Drivers, Hub, Limits, MediaKind, Want};
 use oxrtc_core::subscription::Event;
+use oxrtc_core::{Codec, ConsumerTag, Drivers, Hub, Limits, MediaKind, Want};
 use oxrtc_rtmp::RtmpFactory;
 use oxrtc_rtmp::message::COMMAND_AMF0;
 use tokio::net::TcpListener;
@@ -45,12 +45,10 @@ async fn watch(url: String, pictures: usize, sound: bool) -> (Vec<Codec>, usize,
         };
         match event {
             Event::Tracks(tracks) => codecs = tracks.iter().map(|t| t.codec).collect(),
-            Event::Frame { frame, .. } => {
-                match codecs.get(usize::from(frame.track)).map(|c| c.kind()) {
-                    Some(MediaKind::Audio) => audio += 1,
-                    _ => video += 1,
-                }
-            }
+            Event::Frame { frame, .. } => match codecs.get(usize::from(frame.track)).map(|c| c.kind()) {
+                Some(MediaKind::Audio) => audio += 1,
+                _ => video += 1,
+            },
             Event::Discontinuity => {}
         }
     }
@@ -178,7 +176,11 @@ async fn adobe_server(listener: TcpListener, accepts: bool) -> Vec<String> {
             }
             return seen;
         }
-        let status = [("level", Amf::Text("error")), ("code", Amf::Text("NetConnection.Connect.Rejected")), ("description", Amf::Text(why))];
+        let status = [
+            ("level", Amf::Text("error")),
+            ("code", Amf::Text("NetConnection.Connect.Rejected")),
+            ("description", Amf::Text(why)),
+        ];
         wire.command(0, &[Amf::Text("_error"), Amf::Number(transaction), Amf::Null, Amf::Object(&status)]).await;
         // Read until the client hangs up, so that the answer is not cut off.
         while wire.next().await.is_some() {}
@@ -199,7 +201,11 @@ async fn adobe_authentication_is_answered_on_two_new_connections() {
     assert_eq!(seen.len(), 4, "{seen:?}");
     assert!(!seen[0].contains("authmod"), "{}", seen[0]);
     assert!(seen[1].contains("live?authmod=adobe&user=alice"), "{}", seen[1]);
-    assert!(seen[2].contains("live?authmod=adobe&user=alice&challenge=") && seen[2].contains("&response="), "{}", seen[2]);
+    assert!(
+        seen[2].contains("live?authmod=adobe&user=alice&challenge=") && seen[2].contains("&response="),
+        "{}",
+        seen[2]
+    );
     assert!(seen.iter().all(|s| !s.contains("secret")), "the password went on the wire: {seen:?}");
     assert_eq!(seen[3], "play");
 }

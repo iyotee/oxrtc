@@ -73,6 +73,12 @@ const LISTENERS: &[(&str, usize, Guard, &str)] = &[
         "`api.unix_listen`: the API's router and its `Auth`, plus the socket file's permissions (D62)",
     ),
     (
+        "crates/net/src/addr_class.rs",
+        1,
+        Guard::Outbound,
+        "asks the system whether an address is one of this machine's (D238): a free port, closed at once; nothing is read or sent",
+    ),
+    (
         "crates/net/src/multicast.rs",
         1,
         Guard::Outbound,

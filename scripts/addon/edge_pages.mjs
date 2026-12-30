@@ -17,6 +17,9 @@ const PAGES = [
   'index.html', 'stream.html', 'links.html', 'add.html', 'config.html', 'log.html', 'net.html',
   'hooks.html', 'paths.html', 'recordings.html', 'publish.html', 'webrtc.html', 'login.html',
 ]
+// Refusals a page asks for and explains, so no fault: the add page asks for the
+// file list to know whether to offer it (403 unless ffmpeg.allow_files is set).
+const EXPECTED = [{ page: 'add.html', status: 403, path: '/api/ffmpeg/files' }]
 // Pages that show one stream.
 const WITH_STREAM = ['stream.html', 'links.html', 'webrtc.html']
 
@@ -45,7 +48,12 @@ for (const name of PAGES) {
     const u = new URL(url)
     if (u.host === origin && !u.pathname.startsWith(under)) problems.add(`request outside the prefix: ${u.pathname}`)
   }
-  page.on('console', m => { if (m.type() === 'error') problems.add(`console: ${m.text()}`) })
+  const expected = (status, url) => EXPECTED.some(e => e.page === name && e.status === status && new URL(url).pathname === run.prefix + e.path)
+  page.on('console', m => {
+    // The browser's own note about a refused request names it in the location.
+    const note = /Failed to load resource.*\b(\d{3})\b/.exec(m.text())
+    if (m.type() === 'error' && !(note && expected(Number(note[1]), m.location().url))) problems.add(`console: ${m.text()}`)
+  })
   page.on('pageerror', e => problems.add(`page error: ${e.message}`))
   page.on('request', r => seen(r.url()))
   page.on('websocket', ws => seen(ws.url()))
@@ -55,7 +63,7 @@ for (const name of PAGES) {
   })
   page.on('response', r => {
     // A 401 that the browser answers with the credential is the protocol, not a fault.
-    if (r.status() >= 400 && !(r.status() === 401 && run.username)) problems.add(`${r.status()} ${new URL(r.url()).pathname}`)
+    if (r.status() >= 400 && !(r.status() === 401 && run.username) && !expected(r.status(), r.url())) problems.add(`${r.status()} ${new URL(r.url()).pathname}`)
   })
   const stream = video ?? 'cam'
   const query = WITH_STREAM.includes(name) ? `?src=${encodeURIComponent(stream)}` : ''
