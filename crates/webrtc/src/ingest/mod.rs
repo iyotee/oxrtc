@@ -44,7 +44,7 @@ pub use offer::MAX_PUBLISH_OFFER_BYTES;
 pub(crate) use stats::Publication;
 pub use stats::{PublisherState, PublisherStats, TrackStats};
 
-use crate::candidates::offer_addresses;
+use crate::candidates::{offer_addresses, readable};
 use crate::client::codecs::config_for;
 use crate::client::frames::Publisher;
 use crate::negotiate::negotiate;
@@ -116,7 +116,7 @@ impl WebRtcServer {
             return Err(PublishOfferError::BadOffer(format!("more than {} media lines", offer::MAX_PUBLISH_LINES)));
         }
         let place = shared.publishers.reserve(request.peer.ip()).map_err(PublishOfferError::TooMany)?;
-        let offer = SdpOffer::from_sdp_string(offer_sdp)
+        let offer = SdpOffer::from_sdp_string(&readable(offer_sdp))
             .map_err(|_| PublishOfferError::BadOffer("the SDP cannot be parsed".into()))?;
         let read = offer::read(&offer);
         if !read.usable() {
@@ -124,7 +124,7 @@ impl WebRtcServer {
         }
         // Lines that send nothing this server receives are answered refused, and the
         // ones that send are read as sending only: the answer receives (`rewrite.rs`).
-        let offer = SdpOffer::from_sdp_string(&rewrite::for_str0m(offer_sdp, &read.refused))
+        let offer = SdpOffer::from_sdp_string(&readable(&rewrite::for_str0m(offer_sdp, &read.refused)))
             .map_err(|_| PublishOfferError::BadOffer("the SDP cannot be parsed".into()))?;
         let peer_ips = offer_addresses(offer_sdp);
         shared.ice.settle(ICE_SETTLE.min(shared.config.answer_timeout)).await;

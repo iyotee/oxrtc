@@ -563,6 +563,10 @@ pub struct WebRtcSection {
     /// (MediaMTX's `whepHandshakeTimeout`). A source's `#handshake_timeout=`
     /// overrides it.
     pub pull_handshake_timeout_ms: Option<u64>,
+    /// `webrtc.pull_tcp_after_ms` (oxrtc only): how long UDP may try before a
+    /// pulled session connects to the peer's ICE-TCP candidates too; `None`
+    /// is 2000.
+    pub pull_tcp_after_ms: Option<u64>,
     /// `webrtc.pull_tracks_timeout_ms` (oxrtc only): how long a pulled session
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
@@ -630,6 +634,7 @@ impl Default for WebRtcSection {
             max_pull_sessions: None,
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
+            pull_tcp_after_ms: None,
             pull_tracks_timeout_ms: None,
             pull_filters: WebRtcFilters::default(),
             max_publishers: None,

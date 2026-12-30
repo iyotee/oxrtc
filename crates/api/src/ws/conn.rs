@@ -49,10 +49,17 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    /// The stream `src` names, or go2rtc's `GetOrPatch` of `src` and `name`
+    /// The stream `src` names (made from its `paths:` entry when there is
+    /// none, `crate::lookup`), or go2rtc's `GetOrPatch` of `src` and `name`
     /// (`crate::streams::get_or_patch`): every mode of the socket, as go2rtc's.
     pub(crate) fn stream(&self) -> Option<std::sync::Arc<oxrtc_core::Stream>> {
-        crate::streams::get_or_patch(&self.state, self.src.as_deref()?, self.name.as_deref())
+        let src = self.src.as_deref()?;
+        let peer = self.remote.map(|a| a.ip());
+        match crate::lookup::resolve(&self.state, src, peer) {
+            Ok(Some(stream)) => Some(stream),
+            Ok(None) => crate::streams::get_or_patch(&self.state, src, self.name.as_deref()),
+            Err(_) => None,
+        }
     }
 }
 

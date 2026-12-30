@@ -9,6 +9,7 @@
 //! stack resend its flight).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oxrtc_core::{CancellationToken, KeyframeRequests, PeerError};
@@ -17,6 +18,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
 
 use super::engine::Engine;
+use super::relay::{Relayed, Servers};
 use super::session::Command;
 use super::tcp_active::{TcpEvent, TcpLinks};
 use crate::candidates::arrival_address;
@@ -25,8 +27,12 @@ use crate::socket::{ERROR_PAUSE, RECV_BUFFER, per_datagram};
 pub(crate) struct Task {
     pub(crate) engine: Engine,
     pub(crate) commands: mpsc::Receiver<Command>,
-    pub(crate) socket: UdpSocket,
+    pub(crate) socket: Arc<UdpSocket>,
     pub(crate) hosts: Vec<SocketAddr>,
+    /// The TURN and STUN servers, when any is configured.
+    pub(crate) servers: Option<Servers>,
+    /// `webrtc.pull_stun_timeout_ms`: how long the SDP waits for them.
+    pub(crate) gather_for: Duration,
     /// ICE-TCP, when the networks allow it.
     pub(crate) tcp: Option<TcpLinks>,
     /// `pull_networks` names no UDP: nothing is waited for before TCP.
@@ -67,6 +73,12 @@ impl Task {
         let mut out = std::mem::take(&mut self.engine.out);
         for transmit in out.drain(..) {
             self.note_selected(&transmit);
+            if transmit.proto == Protocol::Udp
+                && let Some(servers) = &self.servers
+                && servers.send(transmit.source, transmit.destination, &transmit.contents).await
+            {
+                continue;
+            }
             if transmit.proto != Protocol::Udp {
                 if let Some(tcp) = &self.tcp {
                     tcp.send(transmit.source, transmit.destination, &transmit.contents);
@@ -91,7 +103,12 @@ impl Task {
             return;
         }
         self.selected = Some(pair);
-        let transport = if transmit.proto == Protocol::Udp { "udp" } else { "tcp" };
+        let relayed = self.servers.as_ref().is_some_and(|s| s.relayed().contains(&transmit.source));
+        let transport = match transmit.proto {
+            _ if relayed => "relay",
+            Protocol::Udp => "udp",
+            _ => "tcp",
+        };
         *self.engine.shared.peer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((transmit.destination, transport));
     }
@@ -108,6 +125,41 @@ impl Task {
         let no_udp = self.tcp_only || (!remotes.udp && !remotes.tcp.is_empty());
         let wait = if no_udp { Duration::ZERO } else { self.tcp_after };
         tcp.arm(Instant::now() + wait);
+    }
+
+    /// Waits for every ICE server's first answer or failure, `gather_for` at
+    /// most, so that the SDP carries what they give.
+    async fn gather(&mut self) -> Result<(), PeerError> {
+        let Some(servers) = &self.servers else { return Ok(()) };
+        let deadline = tokio::time::Instant::now() + self.gather_for;
+        let changed = servers.changed.clone();
+        let mut buf = vec![0u8; RECV_BUFFER];
+        loop {
+            let answered = changed.notified();
+            tokio::pin!(answered);
+            answered.as_mut().enable();
+            if servers.settled() {
+                break;
+            }
+            tokio::select! {
+                () = self.cancel.cancelled() => return Err(PeerError::Unreachable("closed".to_owned())),
+                () = answered => {}
+                // The STUN servers answer on the session's own socket.
+                received = self.socket.recv_from(&mut buf) => if let Ok((len, source)) = received
+                    && let Some(data) = buf.get(..len)
+                {
+                    servers.probe_answer(source, data);
+                },
+                () = tokio::time::sleep_until(deadline) => break,
+            }
+        }
+        // The socket's own address a STUN server saw it from: a host one.
+        let base = self.hosts.iter().find(|h| !h.ip().is_loopback()).copied();
+        let reflexive = base.map_or_else(Vec::new, |base| {
+            servers.reflexive().into_iter().filter(|m| m.is_ipv4() == base.is_ipv4()).map(|m| (m, base)).collect()
+        });
+        self.engine.gathered(servers.relayed(), reflexive);
+        Ok(())
     }
 
     fn tcp_event(&mut self, event: TcpEvent) -> Result<(), PeerError> {
@@ -158,11 +210,23 @@ impl Task {
                     Some(command) => self.command(command).await,
                     None => return PeerError::Unreachable("the session was dropped".to_owned()),
                 },
+                datagram = async {
+                    match &mut self.servers {
+                        Some(servers) => servers.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let Relayed { peer, relayed, data } = datagram;
+                    self.engine.receive(Instant::now(), Protocol::Udp, peer, relayed, &data)
+                },
                 Some(()) = self.requests.next() => {
                     self.engine.want_pictures(Instant::now(), true);
                     Ok(())
                 },
                 received = self.socket.recv_from(&mut buf) => match received {
+                    Ok((len, source)) if self.servers.as_ref().is_some_and(|s| {
+                        buf.get(..len).is_some_and(|data| s.probe_answer(source, data))
+                    }) => Ok(()),
                     Ok((len, source)) => {
                         let destination = arrival_address(bound, &self.hosts, source);
                         match buf.get(..len) {
@@ -200,6 +264,9 @@ impl Task {
         {
             self.engine.set_signalling(ip);
         }
+        if matches!(command, Command::Offer { .. } | Command::AcceptOffer { .. }) {
+            self.gather().await?;
+        }
         let now = Instant::now();
         match command {
             Command::Offer { media, reply } => {
@@ -220,6 +287,10 @@ impl Task {
                     tracing::debug!(%error, "a remote candidate was refused");
                 }
             }
+        }
+        // A relay passes only what it has a permission for.
+        if let Some(servers) = &self.servers {
+            servers.permit(&self.engine.remotes.take_new()).await;
         }
         Ok(())
     }

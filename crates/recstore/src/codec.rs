@@ -22,6 +22,9 @@ pub struct SegmentName {
     /// The wall time of the segment's first sample, to the microsecond (to the
     /// second without `%f`).
     pub start: SystemTime,
+    /// The UTC offset, in seconds, of the time as the name writes it: its
+    /// `%z`, else the zone the store reads with.
+    pub offset_s: i32,
 }
 
 /// A wall time as the variables write it.
@@ -281,7 +284,11 @@ impl Fields {
             }
         };
         let start = UNIX_EPOCH.checked_add(Duration::new(seconds, micros.checked_mul(1000)?))?;
-        Some(SegmentName { stream: self.stream?, start })
+        let offset_s = match self.offset_s {
+            Some(offset) => offset,
+            None => zone.to_offset(Timestamp::try_from(start).ok()?).seconds(),
+        };
+        Some(SegmentName { stream: self.stream?, start, offset_s })
     }
 }
 

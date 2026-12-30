@@ -8,7 +8,7 @@
 
 pub(crate) mod allocation;
 pub(crate) mod driver;
-mod link;
+pub(crate) mod link;
 pub(crate) mod peers;
 pub(crate) mod probe;
 pub(crate) mod reflexive;
@@ -16,7 +16,7 @@ mod retry;
 pub(crate) mod servers;
 mod transactions;
 pub(crate) mod url;
-mod wanted;
+pub(crate) mod wanted;
 
 pub(crate) use allocation::{Allocation, Credentials};
 pub(crate) use reflexive::Reflexive;

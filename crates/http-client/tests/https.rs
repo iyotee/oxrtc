@@ -50,6 +50,20 @@ async fn a_certificate_the_factory_trusts_for_the_host_gives_pictures() {
     }
 }
 
+/// go2rtc's `httpx://` (internal/http/http.go) is `https://` with no check of
+/// the certificate: a camera with a self-signed one, trusted by nobody, gives
+/// pictures, and `https://` to the same camera still refuses.
+#[tokio::test]
+async fn httpx_reads_a_certificate_nobody_trusts() {
+    let (_, acceptor) = identity(&["127.0.0.1"]);
+    let server = Server::start_tls(acceptor, camera()).await;
+    let hub = hub_with(config(Vec::new()));
+    let stream = hub.upsert("cam", &[format!("httpx://127.0.0.1:{}/video", server.port)]).unwrap();
+    let (tracks, got) = watch(&stream, 3).await;
+    assert_eq!(tracks[0].codec, Codec::Jpeg);
+    assert_eq!(got.len(), 3);
+}
+
 #[tokio::test]
 async fn a_certificate_nobody_trusts_is_refused() {
     let (_, acceptor) = identity(&["127.0.0.1"]);

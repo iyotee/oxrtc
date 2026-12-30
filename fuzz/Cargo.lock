@@ -1759,6 +1759,7 @@ name = "oxrtc-flv"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "thiserror 2.0.21",
 ]

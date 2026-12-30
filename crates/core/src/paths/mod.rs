@@ -2,17 +2,20 @@
 //! pure part of the paths programme (names, regular-expression keys,
 //! `$G1`/`$MTX_PATH`/`$MTX_QUERY` substitution, [`PathConf`], the immutable
 //! [`PathTable`] with MediaMTX's way of finding an entry, and the
-//! [`ReloadPlan`] between two tables). No network, no protocol: the hub's
-//! resolution and the file that fills the table are other steps.
+//! [`ReloadPlan`] between two tables), and the hub's resolution of a name a
+//! client asks for against that table ([`crate::Hub::resolve`]). No network,
+//! no protocol: the file that fills the table is the application's.
 
 mod capture;
 mod conf;
 mod diff;
 mod family;
 pub mod fuzzing;
+mod gc;
 mod golang;
 mod name;
 mod pattern;
+mod resolve;
 mod route;
 mod table;
 mod table_fuzzing;
@@ -25,6 +28,8 @@ pub use name::{
 pub use pattern::{
     MAX_GROUPS, MAX_PATTERN_BYTES, NEST_LIMIT, PathKey, PathPattern, PatternError, REPEAT_LIMIT, SIZE_LIMIT,
 };
+pub(crate) use resolve::PathState;
+pub use resolve::{Action, Origin, Resolve, ResolveError, expand_sources};
 pub use route::{RtspTarget, TargetError, rtsp_target};
 pub use template::{MAX_CAPTURES, MAX_EXPANSION_LEN, MAX_QUERY_LEN, PathContext, Template, TemplateError};
 
