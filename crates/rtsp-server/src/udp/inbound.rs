@@ -131,7 +131,8 @@ impl TrackIn {
         tx: mpsc::Sender<Datagram>,
         clock_rate: std::num::NonZeroU32,
     ) -> Arc<Self> {
-        let state = State { ssrc: None, reception: Reception::new(clock_rate, Instant::now()), sender: None, early: None };
+        let state =
+            State { ssrc: None, reception: Reception::new(clock_rate, Instant::now()), sender: None, early: None };
         Arc::new(Self { uplink, track, tx, state: Mutex::new(state) })
     }
 

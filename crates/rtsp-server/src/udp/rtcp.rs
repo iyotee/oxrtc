@@ -134,7 +134,6 @@ pub(crate) fn sender_report(datagram: &[u8], at: std::time::Instant) -> Option<(
 /// report with one block about `source`, and the SDES with the CNAME that
 /// RFC 3550 6.1 asks every compound to carry.
 pub(crate) fn receiver_report(reporter: u32, source: u32, block: &oxrtc_depacketize::reception::Block) -> Vec<u8> {
-    const CNAME: &[u8] = b"oxrtc";
     let mut out = Vec::with_capacity(8 + 24 + 16);
     out.extend_from_slice(&[0x81, 201, 0, 7]);
     out.extend_from_slice(&reporter.to_be_bytes());
@@ -143,6 +142,23 @@ pub(crate) fn receiver_report(reporter: u32, source: u32, block: &oxrtc_depacket
     for word in [loss, block.highest_seq, block.jitter, block.last_sr, block.delay_since_sr] {
         out.extend_from_slice(&word.to_be_bytes());
     }
+    with_cname(out, reporter)
+}
+
+/// The compound sent once, at `RECORD`, before anything has arrived: a report
+/// with no block. It tells a publisher its server is there and opens a
+/// stateful firewall's way back for the publisher's datagrams (MediaMTX sends
+/// the same).
+pub(crate) fn opening_report(reporter: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + 16);
+    out.extend_from_slice(&[0x80, 201, 0, 1]);
+    out.extend_from_slice(&reporter.to_be_bytes());
+    with_cname(out, reporter)
+}
+
+/// `out` with the SDES that ends a compound.
+fn with_cname(mut out: Vec<u8>, reporter: u32) -> Vec<u8> {
+    const CNAME: &[u8] = b"oxrtc";
     // SDES: one chunk, SSRC then CNAME, ended and padded to a word.
     let item = 2 + CNAME.len();
     let chunk = (4 + item + 1).div_ceil(4) * 4;

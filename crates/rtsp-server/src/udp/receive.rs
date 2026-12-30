@@ -1,13 +1,13 @@
-//! The receiver reports a publisher over UDP is sent: one every few seconds
-//! per track, from the RTCP socket to the RTCP port the publisher announced,
+//! The receiver reports a publisher over UDP is sent: an empty one per track
+//! at `RECORD`, then one every few seconds per track, from the RTCP socket to the RTCP port the publisher announced,
 //! with the loss and jitter this server really measured (FFmpeg and gortsplib
 //! adapt to them, and a publisher that hears nothing back cannot tell a dead
 //! server from a lossy path).
 //!
 //! What is sent goes only to the address of the publisher's TCP connection and
 //! the port it named: a client that names a victim's port makes this server
-//! send that victim one small report per track every few seconds, which is
-//! all a registered port can ever receive.
+//! send that victim one small report per track at `RECORD` and every few
+//! seconds, which is all a registered port can ever receive.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use oxrtc_core::CancellationToken;
 
 use super::Mux;
 use super::inbound::TrackIn;
-use super::rtcp::receiver_report;
+use super::rtcp::{opening_report, receiver_report};
 use super::send::target;
 
 /// How often a report is sent (RFC 3550 6.2 and MediaMTX: 5 s).
@@ -41,6 +41,11 @@ pub(crate) fn spawn_every(mux: &Mux, tracks: Vec<Reported>, cancel: Cancellation
     let (rtcp, v6, counters) = (mux.rtcp.clone(), mux.v6, mux.counters.clone());
     let reporter = fastrand::u32(..);
     tokio::spawn(async move {
+        let opening = opening_report(reporter);
+        for reported in &tracks {
+            // Not counted in `reports_sent`: it reports on nothing.
+            let _ = rtcp.try_send_to(&opening, target(v6, reported.ip, reported.rtcp_port));
+        }
         let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

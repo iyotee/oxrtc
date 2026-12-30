@@ -13280,10 +13280,16 @@ and read back by FFmpeg over TCP and over UDP with no datagram dropped or foreig
 `Reception`, `TrackIn`, the report writer and the dating, and the fuzz target `rtp_ingest` (reorder, reception and
 depacketizer on any stream, with its proptest twins) beside `udp_datagram`, which now also feeds a publisher's track.
 
-**Not done** (named, not hidden): H.265 with Opus and the loss proxy's 1 % run (FFmpeg proof of F13S3 lists them; the
-loss path is proven by the reorder and the report tests, not through the impairment proxy); GStreamer
-`rtspclientsink protocols=udp` (no GStreamer on this machine); the empty report MediaMTX sends at `RECORD`; the
-publishers' statistics in the API listing (F13P4); the bench rows RS03 and RS06 (F13S9). Changes if a camera sends
+**Also proven** (same day): `apps/oxrtc/tests/publish_ffmpeg.rs` publishes H.265 with Opus over UDP by the stream's
+name into the running application, FFmpeg reads it back over TCP and over UDP and a WHEP viewer gets H.264;
+`tests/udp_publish_loss.rs` drops one RTP datagram in a hundred between FFmpeg and the server (a relay that rewrites the
+`Transport` ports: `bench/clients/udp_impair.py` carries a WebRTC pair, not an RTSP publisher), the publication keeps
+playing and the reports count the loss. The empty report at `RECORD` is sent as MediaMTX sends it (it is not counted in
+`reports_sent`).
+
+**Not done** (named, not hidden): GStreamer `rtspclientsink protocols=udp` (no GStreamer on this machine); the
+publishers' statistics in the API listing (F13P4); the bench rows RS03 and RS06 (F13S9); `crates/rawnet/src/receiver.rs`
+keeps a reorder window of its own (D210) beside `oxrtc_depacketize::Reorder` (ROADMAP). Changes if a camera sends
 sender reports whose NTP clock jumps within a run: the placement is made once, at the first frame of each track.
 
 ## D232 - A stream's demand told to the application: `stream.demand` and `stream.undemand` from the core's clock (F23 HKC2, 2026-12-30)

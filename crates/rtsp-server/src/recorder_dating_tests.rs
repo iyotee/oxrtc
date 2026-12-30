@@ -27,7 +27,8 @@ async fn a_picture_the_sender_made_before_the_sound_is_placed_before_it() {
     let t0 = Instant::now() + Duration::from_secs(1);
     dating.received(0, Some(&sender(1000, 0)), 0, 48_000, t0);
     // 100 ms earlier by the sender's clock.
-    let placed = dating.received(1, Some(&sender(1000, 0)), 0u32.wrapping_sub(9000), 90_000, t0 + Duration::from_millis(5));
+    let placed =
+        dating.received(1, Some(&sender(1000, 0)), 0u32.wrapping_sub(9000), 90_000, t0 + Duration::from_millis(5));
     assert_eq!(placed, t0 - Duration::from_millis(100));
 }
 

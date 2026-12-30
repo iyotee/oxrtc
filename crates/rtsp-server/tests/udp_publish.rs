@@ -230,11 +230,15 @@ async fn the_server_sends_a_receiver_report_with_the_loss_it_measured() {
     let (mut p, set) = set_up(udp_config(), "").await;
     set.unwrap();
     p.record().await;
+    // At RECORD, before anything was sent: a report on nothing.
+    let mut buffer = vec![0u8; 512];
+    let (n, from) = tokio::time::timeout(Duration::from_secs(2), p.rtcp.recv_from(&mut buffer)).await.unwrap().unwrap();
+    assert_eq!(from, p.to_rtcp);
+    assert_eq!((buffer[0], buffer[1]), (0x80, 201), "an empty receiver report: {:?}", &buffer[..n]);
     // 20 packets sent, 4 never arrive.
     for i in (0..20u16).filter(|i| i % 5 != 2) {
         p.rtp.send_to(&packet(i, u32::from(i) * 160, SSRC), p.to_rtp).await.unwrap();
     }
-    let mut buffer = vec![0u8; 512];
     let (n, from) = tokio::time::timeout(Duration::from_secs(8), p.rtcp.recv_from(&mut buffer)).await.unwrap().unwrap();
     assert_eq!(from, p.to_rtcp, "the report comes from the RTCP socket the SETUP named");
     let report = &buffer[..n];
