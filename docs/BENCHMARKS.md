@@ -427,6 +427,20 @@ alone, "slow viewer" (the same, its longest wait, and its lost and NACK counts a
 and the server tree's CPU and RSS. Until the review of 2026-12-30 the tables had no row for R03 at all and the
 session report averaged the slow viewer with the other three.
 
+### R03, the review's runs (2026-12-30)
+
+Not a measurement either (other lanes' compilers ran beside them), same lab and binaries.
+
+- One R03 pass of 30 s through the new rows. Slow viewer, go2rtc / oxrtc / MediaMTX: first picture 5.4 / 3.2 / 4.1 s,
+  latency mean 1704 / 786 / 804 ms, pictures a second 0.7 / 12.3 / 12.2, longest wait 4633 / 700 / 683 ms, freezes
+  1 / 24 / 28. Other viewers: latency mean 619 / 183 / 267 ms, P95 842 / 335 / 351 ms, nothing dropped, no freeze.
+  MediaMTX's figures are a second launch: in the first one the harness gave its API and its WHEP listener the same
+  port.
+- The smoke's "4.7 s first picture" of oxrtc's slow viewer was one lost packet, not the server: with the delay and no
+  loss (three passes of 15 s), POST -> answer was 1206-1464 ms for oxrtc, 1221-1463 for go2rtc and 1261-1408 for
+  MediaMTX. The same passes show oxrtc's ICE about 200 ms later than both, from the order of its candidates
+  ([ROADMAP.md](ROADMAP.md), R03).
+
 ## The rule (D29, 2026-11-17)
 
 **Better than go2rtc and MediaMTX on every row.** A domain is claimed in the
