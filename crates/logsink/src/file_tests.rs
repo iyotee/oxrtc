@@ -176,3 +176,30 @@ fn keep_is_capped() {
     let sink = FileSink::open(&path, 10, 1_000_000).unwrap();
     assert_eq!(sink.keep, MAX_KEEP);
 }
+
+/// Docker images set `log.file: /dev/stdout` and `/dev/null`: as root a
+/// rotation would rename the device away.
+#[cfg(unix)]
+#[test]
+fn a_device_is_written_to_and_never_rotated() {
+    let mut sink = FileSink::open(Path::new("/dev/null"), 1, 1).unwrap();
+    for _ in 0..3 {
+        sink.write_line(b"a line\n").unwrap();
+    }
+    assert_eq!(sink.take_notice(), None);
+}
+
+#[test]
+fn a_probe_says_what_an_open_would_refuse_and_creates_nothing() {
+    let root = std::env::temp_dir().join(format!("oxrtc-logprobe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(probe(&root).unwrap_err().to_string().contains("cannot open the log file"), "a directory");
+    assert!(probe(&root.join("a/b/o.log")).is_err(), "two levels short");
+    assert!(probe(Path::new("")).is_err());
+    probe(&root.join("o.log")).unwrap();
+    probe(&root.join("made/o.log")).unwrap();
+    probe(Path::new("o.log")).unwrap();
+    assert!(!root.join("o.log").exists() && !root.join("made").exists(), "nothing created");
+    std::fs::remove_dir_all(root).unwrap();
+}

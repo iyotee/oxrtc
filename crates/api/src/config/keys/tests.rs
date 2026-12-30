@@ -19,6 +19,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "api",
         "rtsp",
         "webrtc",
+        "rtmp",
         "streams",
         "publish",
         "preload",

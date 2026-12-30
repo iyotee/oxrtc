@@ -342,8 +342,8 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 4:2:0 BT.709 picture, the text laid out centred in up to 4 lines) and `audio.rs` (silence of every sound codec a slate
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 `h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
-its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
-`update.rs` writes the P picture that changes the text (the macroblocks that differ as `I_PCM`, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
+its profile, level and size, `picture.rs` writes the IDR picture and the skipped P picture, `dc.rs` the macroblock of flat quadrants (Intra16x16 DC, exact at QP 16: the background and the text `layout.rs` puts on the 8-pixel grid; other macroblocks are `I_PCM`), `cavlc.rs` its few codes,
+`update.rs` writes the P picture that changes the text (the macroblocks that differ, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
 for each cause (and the clock line). The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
@@ -558,7 +558,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   each selection (a stream named before it exists is read once it does). A
   subscription watches the streams its routes were resolved through, and
   the sources of those routes: a source stopped for good (it left its
-  stream's list when `Hub::upsert` replaced the sources in place, D67) or a
+  stream's list when `Hub::upsert` replaced the sources in place, D67; the choice
+  again is `reselect.rs`: new sources that do not answer yet are waited for, a
+  further replacement restarts it, and only sources that hold nothing the reader
+  reads end it, D189) or a
   stream removed, and those routes are resolved again in the subscribed
   stream and reach what is there now (frames resume on a keyframe; a
   swapped-in source's clock goes on after what the source it replaces had
@@ -2132,7 +2135,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 | `amf/amf0.rs`, `amf/amf3.rs` | the two readers (AMF3 behind AMF0's switch marker `0x11`, with reference tables of its own for each switch) |
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
-| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `fuzzing.rs` | the harnesses of `fuzz/fuzz_targets/amf_values.rs` and `flv_tags.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_flv_tests.rs`) |
 | `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
 | `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
 | `header.rs` | the 9-byte file header and the 11-byte tag header |
@@ -2144,7 +2147,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 The reader is sans I/O: bytes and the clock go in, `Event`s come out
 (`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
 `Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
-arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+arrives), 5 s of probe for the second track, 8 MiB and 1,024 frames held during it, a
 header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in
@@ -2160,9 +2163,11 @@ never a value.
 
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
-nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3). Its commands are read and answered by
-the server session (SRV2, D204). The client's address book (`url.rs`, `client_tls.rs`,
+nothing. The wire is state machines on bytes with no socket and no clock; its
+commands are read and answered by the server session (SRV2, D204), and
+`server.rs` is the listener that puts both on sockets (SRV3, D247): the only
+part of the crate that looks at a clock. It takes a `connect`; `publish` and
+`play` are refused until SRV4 and SRV5. The client's address book (`url.rs`, `client_tls.rs`,
 CLI2, D92) is pure too - no socket - and depends on `oxrtc-core` for
 `SourceSpec`'s notation and redaction, which every other driver's URL already
 uses.
@@ -2182,6 +2187,10 @@ uses.
 | `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
 | `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
 | `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
+| `server.rs` | `RtmpServer::bind`/`run`: the accept loop, the total and per-address places, the silent-connection eviction, a 2 s shutdown grace | `rtmp.max_connections` 256, 128 per address (an IPv6 `/64` is one) |
+| `server/conn.rs` | one connection: the handshake, then messages into a `ServerSession` and its actions out | 10 s for the whole handshake, 10 s from it to `publish` or `play`, 10 s a write; 64 KiB a message before `publish` |
+| `server/registry.rs`, `server/stats.rs` | `ConnRegistry` (`list`, `get`, `kick`, for SRV8's routes) and the `Counter`s of `RtmpStats` (for the metrics page) | an entry lives as long as its place |
+| `server/redact.rs` | what of a client's query may be listed: the values of `video` and `audio`, every other blanked | 256 characters |
 | `fuzzing.rs` | the harnesses of `rtmp_handshake`, `rtmp_chunks`, `rtmp_url` and `rtmp_reject` | |
 
 `tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
@@ -2189,7 +2198,11 @@ publishes through it (every tag arrives as an event, in order) and plays from
 it, go2rtc 1.9.15's `publish:` pushes into it, MediaMTX 1.21.3's
 `source: rtmp://` pulls from it.
 
-The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
+`tests/listener.rs` holds the listener to each of its bounds on real sockets and
+puts FFmpeg 8.0.1 against it; `apps/oxrtc/tests/rtmp.rs` does the binary's
+`GET /api` and `POST /api/restart`.
+
+In the protocol modules the caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and
 MediaMTX 1.21.3 on the other end, and `tests/captures.rs` reads again what the
 three were captured sending (`tests/fixtures/`).

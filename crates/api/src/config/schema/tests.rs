@@ -62,7 +62,7 @@ fn the_maps_take_any_name_with_their_value_schema() {
 #[test]
 fn what_go2rtc_has_and_oxrtc_does_not_serve_is_deprecated_with_its_hint() {
     let schema = schema();
-    for path in ["api.static_dir", "rtsp.default_query", "rmtp", "rtmp", "exec", "homekit"] {
+    for path in ["api.static_dir", "rtsp.default_query", "rmtp", "srtp", "exec", "homekit"] {
         let mut at = &schema;
         let mut found = true;
         for segment in path.split('.') {

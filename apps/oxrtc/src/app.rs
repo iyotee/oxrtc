@@ -68,6 +68,8 @@ pub struct Addresses {
     pub playback_tls: Option<SocketAddr>,
     /// The RTSP server (TCP).
     pub rtsp: SocketAddr,
+    /// The RTMP listener (`rtmp.listen`), when there is one.
+    pub rtmp: Option<SocketAddr>,
     /// WebRTC media (UDP).
     pub webrtc: SocketAddr,
     /// The profiler's listener of its own (`profiling.listen`), when it has one.
@@ -399,7 +401,7 @@ pub(crate) fn client_transport(config: &Config) -> Result<ClientTransport, Strin
     }
 }
 
-fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
+pub(crate) fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
     move |source| StartError::Bind { what, addr, source }
 }
 
@@ -547,6 +549,7 @@ impl App {
         let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let profiling_listener = crate::diag::bind(config).await?;
         let metrics_listener = crate::observe::bind(config).await?;
+        let rtmp = crate::rtmp::bind(config).await?;
         let onvif_listener = crate::onvif_device::bind(config, onvif_device.as_ref()).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
@@ -564,6 +567,7 @@ impl App {
             playback: playback_bound,
             playback_tls: playback_tls_bound,
             rtsp: rtsp.local_addr(),
+            rtmp: rtmp.as_ref().map(oxrtc_rtmp::RtmpServer::local_addr),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
             metrics: metrics_listener.as_ref().map(|(_, addr)| *addr),
@@ -670,6 +674,9 @@ impl App {
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
         }
+        if !config.rtmp.listen.is_empty() {
+            api = api.with_rtmp_listen(config.rtmp.listen.clone());
+        }
         if let Some(view) = launch.effective {
             api = api.with_effective(view);
         }
@@ -741,6 +748,9 @@ impl App {
             tracing::info!(%addr, "onvif: listen");
         }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
+        if let Some(server) = rtmp {
+            crate::rtmp::serve(server, cancel.child_token(), &tasks);
+        }
         // go2rtc's `preload:`: the streams held from the start, once the API
         // that answers for them is served.
         // The `paths:` entries that hold their source (`sourceOnDemand: no`)

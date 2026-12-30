@@ -44,7 +44,7 @@ pub fn module(target: &str) -> &str {
         "oxrtc_hooks" => "hooks",
         "oxrtc_http_client" => "http",
         "oxrtc_metrics" => "metrics",
-        "oxrtc_net" => "net",
+        "oxrtc_net" | "oxrtc_rawnet" => "net",
         "oxrtc_rawfmt" => "rawfmt",
         "oxrtc_record" | "oxrtc_recstore" => "record",
         "oxrtc_rest" => "rest",

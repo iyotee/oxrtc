@@ -177,6 +177,24 @@ pub fn color(time: TimeStyle, stamp: Stamp, event: &Event<'_>, scrub: Scrub<'_>)
     out
 }
 
+/// `line` without the colours [`color`] painted: what a destination that is
+/// not a terminal is given when the colour was chosen for another one. The
+/// painter's sequences are the only escapes a line can hold (every piece has
+/// its control characters blanked first), so this removes exactly them.
+pub fn unpainted(line: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(line.len());
+    let mut painting = false;
+    for &byte in line {
+        match (painting, byte) {
+            (true, b'm') => painting = false,
+            (true, _) => {}
+            (false, 0x1b) => painting = true,
+            (false, _) => out.push(byte),
+        }
+    }
+    out
+}
+
 /// Writes `text` as the inside of a JSON string: one line, bounded, with
 /// `"` and `\` escaped.
 fn push_json(out: &mut String, text: &str, limit: usize) {

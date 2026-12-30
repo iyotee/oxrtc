@@ -2537,7 +2537,8 @@ adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same o
 | an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
 
 Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
-`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path and ends them, also while the new source does not answer; go2rtc leaves them
+on the replaced source; measured 2026-12-30, D189), and writes the file only with `?persist=true`.
 
 ## Playing a sound on a camera against go2rtc 1.9.15 (F12C2, D213)
 
@@ -2604,3 +2605,12 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The RTMP listener today (`rtmp.listen`, F10 SRV3)
+
+FFmpeg 8.0.1 handshakes, its `connect` is answered `NetConnection.Connect.Success`, and its
+`publish` or `play` is answered `NetStream.Publish.Failed` or `NetStream.Play.Failed` with "not
+served by this version", which FFmpeg prints before it exits. No client publishes or plays yet:
+SRV4 and SRV5 add that, and this section then lists each client. go2rtc 1.9.15 and MediaMTX 1.21.3
+serve both.
+

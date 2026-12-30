@@ -131,6 +131,7 @@ the host's reading it is sized from: the process's `limit` and what it could
 still take, `available`, in bytes, and their `source`: `cgroup v2 memory.max`,
 `cgroup v1 memory.limit_in_bytes`, `/proc/meminfo` or `physical memory`;
 `null` and `unknown` when the host could not be read),
+`"rtmp": {"listen": ...}` is there only when `rtmp.listen` is set.
 `uptime_seconds`, `allow`, `log`, `web_ui` and `session` (whether this request
 was authenticated by the web interface's session cookie, D58) are oxrtc only.
 
