@@ -334,7 +334,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Live,
         with: &[],
-        summary: r##"(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request"##,
+        summary: r##"(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push feeds the stream until its body ends, as one more source after the stream's own: a camera that answers keeps its readers (as go2rtc's), so a stream meant for pushes is declared with no source. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request"##,
     },
     Key {
         path: "api.ingest_max_mbit",

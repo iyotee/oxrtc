@@ -12546,6 +12546,8 @@ the like), so there is no row to be measured against.
    bytes, H.264 and H.265 Annex B, ADTS, WAV). Review of 2026-12-30, measured on both binaries: go2rtc reads FLV and YUV4MPEG2 pushes too, which oxrtc tells and
    refuses `415` until a reader of them exists (F10 FMT2, RAWF5); go2rtc takes neither a Motion JPEG nor a multipart push. And on a stream whose camera answers,
    readers keep the camera with both servers: the push is one more source after it, serving when the camera does not.
+   And `dst` may be any declared stream (`front door`, `yard/sub`, an accented name), as go2rtc's: the publisher's plain-name rule holds for a name a client
+   chooses, not for one the file gave (it was refused `400` until this review, for RTSP `ANNOUNCE` and WHIP too, which share the registry).
 2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
    `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
    `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher

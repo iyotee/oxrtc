@@ -2562,6 +2562,7 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 | `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
 | a push into a stream whose camera answers | readers keep the camera's picture | the same |
 | a push into a stream whose camera is down | readers get the pushed picture | the same |
+| `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
 | a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
 | 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
 | two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |

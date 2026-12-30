@@ -268,6 +268,23 @@ async fn a_stream_full_of_sources_takes_no_publisher_of_its_own() {
     assert!(ingest.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_declared_stream_is_published_into_under_the_name_it_was_given() {
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("cam", Script::video(Codec::H264, Script::gop(5)));
+    let hub = hub_with(factory, limits());
+    let ingest = ingest(&hub, PublishPolicy::Streams);
+    for name in ["front door", "yard/sub", "entr\u{e9}e"] {
+        hub.upsert(name, &["fake:cam"]).unwrap();
+        let opened = ingest.open(&request("rtsp", name, LOOPBACK));
+        assert!(opened.is_ok(), "{name}: {:?}", opened.err());
+    }
+    // A name nobody declared is still the client's own choice, and held to
+    // the publisher's rule.
+    let chosen = ingest.open(&request("rtsp", "back door", LOOPBACK)).err();
+    assert_eq!(chosen, Some(PublishRefusal::BadName(oxrtc_core::NameRefusal::Invalid)));
+}
+
 #[test]
 fn a_peer_address_is_what_the_listing_shows() {
     let peer: SocketAddr = "[2001:db8::1]:9".parse().unwrap();
