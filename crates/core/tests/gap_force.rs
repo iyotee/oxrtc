@@ -142,3 +142,39 @@ async fn an_away_source_is_not_online_and_its_slate_makes_it_available() {
     let gap = shown.sources[0].gap.clone().unwrap();
     assert!(gap.active && gap.cause != GapCause::Forced && gap.forced.is_none());
 }
+
+/// The camera was read a moment ago, its source still runs with its cached group: a
+/// reader that arrives under a maintenance slate is given none of it.
+#[tokio::test(start_paused = true)]
+async fn a_reader_that_arrives_under_a_maintenance_slate_is_never_shown_the_camera() {
+    let (hub, _) = gap_hub(healthy(), limits());
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let start = Instant::now();
+    let mut first_reader = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.unwrap();
+    let seen = watch(&mut first_reader, start, ms(1500)).await;
+    assert!(first(&seen, is_live).is_some());
+    drop(first_reader);
+    hub.force_gap("cam", force(None, None)).unwrap();
+    tokio::time::sleep(ms(300)).await;
+    let mut late = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.unwrap();
+    let seen = watch(&mut late, start, ms(3000)).await;
+    assert!(first(&seen, is_slate).is_some(), "{seen:?}");
+    assert!(first(&seen, is_live).is_none(), "the camera under its maintenance: {seen:?}");
+}
+
+/// A stream whose own slate is a picture (not played yet) still says the
+/// operator's words under maintenance: the picture would leave the camera shown.
+#[tokio::test(start_paused = true)]
+async fn a_maintenance_slate_is_made_of_words_whatever_the_streams_own_slate_is() {
+    let (hub, maker) = gap_hub(healthy(), limits());
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let mut own = config(2000, 500);
+    own.image = Some(bytes::Bytes::from_static(b"\x89PNG"));
+    hub.set_gap("cam", Some(own)).unwrap();
+    hub.force_gap("cam", force(None, None)).unwrap();
+    let start = Instant::now();
+    let mut reader = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.unwrap();
+    watch(&mut reader, start, ms(1500)).await;
+    let requests = maker.requests.lock().unwrap();
+    assert!(requests[0].config.image.is_none() && requests[0].config.file.is_none());
+}

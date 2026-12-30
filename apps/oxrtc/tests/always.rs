@@ -24,7 +24,9 @@ const USER: &str = "admin";
 const PASS: &str = "s3cret-api";
 const ANY: &str = "127.0.0.1:0";
 /// `quiet_ms` of the outage test: the silence after which the camera is away.
-const QUIET: Duration = Duration::from_millis(2000);
+/// Long enough for a camera that stalls while the whole workspace is tested: at 2 s one
+/// such stall showed a slate before the first outage.
+const QUIET: Duration = Duration::from_millis(4000);
 /// What a loaded machine may add to a step of presentation time, in seconds.
 const SLACK: f64 = 0.5;
 /// The longest step anywhere else: the camera's own first pictures through go2rtc have
@@ -386,15 +388,25 @@ async fn without_the_section_the_picture_freezes_as_before() {
         })
     };
     until("the camera's pictures", || shown.camera() >= 100).await;
+    // The operator's maintenance slate needs no section: it works on any stream.
+    let api = app.addresses().api;
+    let reply = Request::new("POST", "/api/slate?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    until("the maintenance slate", || shown.slate() >= 25).await;
+    let reply = Request::new("DELETE", "/api/slate?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let lifted = shown.camera();
+    until("the camera after the maintenance slate", || shown.camera() >= lifted + 100).await;
+    let maintenance = shown.slate();
     camera.go_away().await;
     tokio::time::sleep(Duration::from_secs(8)).await;
     let frozen_at = shown.camera();
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(shown.camera(), frozen_at, "pictures still came");
-    assert_eq!(shown.slate(), 0, "no slate without the section");
+    assert_eq!(shown.slate(), maintenance, "no slate for an outage without the section");
     stop.notify_waiters();
     let seen = reader.await.unwrap();
-    assert!(seen.pictures.iter().all(|p| !p.slate()));
+    assert!(seen.ok, "{:?}", seen.errors);
     camera.stop().await;
     assert!(app.shutdown().await);
 }

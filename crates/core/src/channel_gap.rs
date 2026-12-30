@@ -207,6 +207,7 @@ impl Channel {
         }
         let live_tracks = inner.tracks.as_ref().map(|tracks| tracks.to_vec());
         let min_until = (!min.is_zero()).then(|| Instant::now() + min);
+        inner.withheld = false;
         inner.gap = Some(GapState {
             live_tracks,
             live_since: None,
@@ -273,6 +274,26 @@ impl Channel {
     /// Whether the source has spoken (announced tracks) since the slate began.
     pub(crate) fn gap_source_spoke(&self) -> bool {
         self.lock().gap.as_ref().is_some_and(|gap| gap.live_tracks.is_some())
+    }
+
+    /// The operator's maintenance slate is set and its slate has not begun: the
+    /// cached group is the camera's, and is not for a reader that arrives now,
+    /// nor is what the source sends next. The slate's start ends this, or
+    /// [`Self::release_withheld`] when the maintenance is lifted first. While a
+    /// slate runs, it changes nothing (the slate's own rules hold).
+    pub(crate) fn withhold(&self) {
+        let mut inner = self.lock();
+        if inner.gap.is_none() {
+            inner.withheld = true;
+            inner.gop.clear();
+            inner.gop_bytes = 0;
+            inner.gop_open = false;
+        }
+    }
+
+    /// The maintenance slate was lifted: the source's frames are the readers' again.
+    pub(crate) fn release_withheld(&self) {
+        self.lock().withheld = false;
     }
 
     /// Tells the slate that runs whether it is the operator's maintenance

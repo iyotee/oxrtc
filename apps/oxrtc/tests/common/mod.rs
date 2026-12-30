@@ -234,6 +234,12 @@ impl FakeCamera {
         Self::publishing(tools, &["-c:a", "aac", "-ar", "16000", "-ac", "1", "-b:a", "32k"], "aac").await
     }
 
+    /// The camera, and FFmpeg publishing `/with_sound` with Opus beside the
+    /// picture.
+    pub async fn start_with_opus(tools: &Tools) -> Self {
+        Self::publishing(tools, &["-c:a", "libopus", "-ar", "48000", "-ac", "2", "-b:a", "64k"], "opus").await
+    }
+
     /// The camera, and FFmpeg publishing `/with_sound` with AAC whose sound
     /// drops out for 2 s every 10 s of the publisher's clock (its encoded
     /// frames dropped by the `noise` filter, their times kept: a gap in the

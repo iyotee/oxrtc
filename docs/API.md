@@ -425,7 +425,9 @@ as set, `active: false`, until one comes. The same request again changes
 nothing a reader sees; a new text is read by the next slate, so lift one and set
 another to change what a running one says. Not saved in the file, and gone with
 the stream or at a restart. A stream made from a `paths:` pattern is not removed
-as unused while its maintenance slate is set.
+as unused while its maintenance slate is set. A reader that arrives while it is
+set is never given the camera's cached pictures, and the slate is made of the
+text even when the stream's own slate is a `file` or an `image`.
 
 ### `DELETE /api/slate`
 
