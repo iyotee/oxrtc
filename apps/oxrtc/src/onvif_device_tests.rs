@@ -19,6 +19,7 @@ fn call(device: &Device, authorization: Option<&str>) -> OnvifResponse {
     device.handle(OnvifRequest {
         method: "POST".into(),
         target: "/onvif/device_service".into(),
+        prefix: String::new(),
         headers,
         body: GET_INFO.as_bytes().to_vec().into(),
         context: OnvifContext { peer: Some("192.168.1.9:5000".parse().unwrap()), local: None, secure: false },

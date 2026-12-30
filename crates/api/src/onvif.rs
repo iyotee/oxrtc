@@ -34,6 +34,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::OriginPolicy;
+use crate::base_path::WrittenUri;
 use crate::counted::PeerAddr;
 use crate::listener::{ServeLimits, serve_with_limits};
 
@@ -68,8 +69,11 @@ pub struct OnvifContext {
 pub struct OnvifRequest {
     /// The method.
     pub method: String,
-    /// The request target: path and query.
+    /// The request target, path and query, as the client wrote it.
     pub target: String,
+    /// What of the target's path comes before `/onvif` (`api.base_path`), or
+    /// empty: the addresses the device advertises start there.
+    pub prefix: String,
     /// The headers that are text, names as the client wrote them.
     pub headers: Vec<(String, String)>,
     /// The body, at most [`MAX_ONVIF_BODY`] bytes.
@@ -122,9 +126,13 @@ async fn device(State(route): State<Arc<Route>>, request: Request) -> Response {
         .iter()
         .filter_map(|(name, value)| Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned())))
         .collect();
+    // Under `api.base_path` the router saw the path without it.
+    let written = parts.extensions.get::<WrittenUri>().map_or(&parts.uri, |original| &original.0);
+    let prefix = written.path().strip_suffix(parts.uri.path()).unwrap_or_default().to_owned();
     let answered = route.device.handle(OnvifRequest {
         method: parts.method.to_string(),
-        target: parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_owned(), ToString::to_string),
+        target: written.path_and_query().map_or_else(|| written.path().to_owned(), ToString::to_string),
+        prefix,
         headers,
         body: bytes,
         context: OnvifContext { peer, local: route.local, secure },

@@ -24,13 +24,14 @@ struct Echo {
 
 impl OnvifDevice for Echo {
     fn handle(&self, request: OnvifRequest) -> OnvifResponse {
-        let OnvifRequest { method, target, headers, body, context } = request;
+        let OnvifRequest { method, target, prefix, headers, body, context } = request;
         self.seen.lock().unwrap().push((method, target.clone(), body.len(), context));
         let has_api_credential = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization"));
+        let under = if prefix.is_empty() { String::new() } else { format!(" under {prefix}") };
         OnvifResponse {
             status: 200,
             headers: vec![("Content-Type".to_owned(), "application/soap+xml".to_owned())],
-            body: Bytes::from(format!("device {target} {} {has_api_credential}", body.len())),
+            body: Bytes::from(format!("device {target} {} {has_api_credential}{under}", body.len())),
         }
     }
 }
@@ -102,6 +103,22 @@ async fn another_sites_page_may_not_post_to_the_device() {
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     assert!(device.seen.lock().unwrap().is_empty());
     cancel.cancel();
+}
+
+/// HTTP Digest signs the request target as the client wrote it: under
+/// `api.base_path` the device is told the whole of it, not what is left after
+/// the base path is taken off (a right password was then refused, and counted
+/// as a guess).
+#[tokio::test]
+async fn under_a_base_path_the_device_is_told_the_target_the_client_wrote() {
+    let device = Arc::new(Echo::default());
+    let api = Api::build({
+        let device = device.clone();
+        |s| s.with_base_path("/oxrtc").with_onvif(device)
+    });
+    let reply = api.send(Method::POST, "/oxrtc/onvif/device_service?a=1", b"<x/>".to_vec(), None).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.text(), "device /oxrtc/onvif/device_service?a=1 4 false under /oxrtc");
 }
 
 #[tokio::test]

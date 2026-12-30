@@ -122,6 +122,7 @@ fn onvif_status(device: &crate::onvif_device::Device, basic: &str) -> u16 {
         .handle(OnvifRequest {
             method: "POST".into(),
             target: "/onvif/device_service".into(),
+            prefix: String::new(),
             headers,
             body: GET_INFO.as_bytes().to_vec().into(),
             context: OnvifContext { peer: Some("192.168.1.9:5000".parse().unwrap()), local: None, secure: false },

@@ -26,10 +26,11 @@ pub(crate) struct Device(DeviceService);
 
 impl OnvifDevice for Device {
     fn handle(&self, request: OnvifRequest) -> OnvifResponse {
-        let OnvifRequest { method, target, headers, body, context } = request;
+        let OnvifRequest { method, target, prefix, headers, body, context } = request;
         let answer = self.0.handle(&Request {
             method,
             target,
+            prefix,
             headers,
             body: body.to_vec(),
             peer: context.peer.map(|p| p.ip()),
