@@ -141,14 +141,26 @@ pub fn parse_event(event: &Value) -> Result<Event, HassError> {
     })
 }
 
+/// The mid of the offer's first media line, which the bundle's candidates
+/// belong to; `"0"` (the browser's own first mid) when the offer names none.
+pub fn bundle_mid(offer: &str) -> &str {
+    offer
+        .lines()
+        .find_map(|line| line.trim_end().strip_prefix("a=mid:"))
+        .filter(|mid| !mid.is_empty() && mid.len() <= MAX_SESSION_ID_BYTES)
+        .unwrap_or("0")
+}
+
 /// The fields of `camera/webrtc/candidate`: `line` is a candidate of this side
 /// (`candidate:...`), or `None` for the end of them (an empty candidate).
-/// Every candidate is sent for the first media line of the bundle.
-pub fn candidate_fields(entity_id: &str, session_id: &str, line: Option<&str>) -> Value {
+/// Every candidate is sent for the first media line of the bundle, named by
+/// `mid` ([`bundle_mid`] of the offer): a peer that checks `sdpMid` refuses a
+/// mid its offer does not have.
+pub fn candidate_fields(entity_id: &str, session_id: &str, mid: &str, line: Option<&str>) -> Value {
     json!({
         "entity_id": entity_id,
         "session_id": session_id,
-        "candidate": { "candidate": line.unwrap_or_default(), "sdpMid": "0", "sdpMLineIndex": 0 },
+        "candidate": { "candidate": line.unwrap_or_default(), "sdpMid": mid, "sdpMLineIndex": 0 },
     })
 }
 
