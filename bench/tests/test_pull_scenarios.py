@@ -18,7 +18,7 @@ from cams.mtx_server import MediamtxCameraServer  # noqa: E402
 from cams.publisher import CameraServer  # noqa: E402
 from clients.browser import analyze_viewer  # noqa: E402
 
-IDS = ("WR01", "WR01M", "WR02S", "WR02", "WR02L", "WR03", "WR04", "WR05", "WR06", "WR07", "WR07M", "WR08")
+IDS = ("WR01", "WR01M", "WR02S", "WR02", "WR02L", "WR03", "WR04", "WR04H", "WR05", "WR06", "WR07", "WR07M", "WR08")
 
 
 def data(**keys) -> dict:
@@ -42,11 +42,15 @@ class Files(unittest.TestCase):
             self.assertTrue(pull_keys.pulled(loaded), sid)
             self.assertIn("upstream", loaded, sid)
 
-    def test_the_one_not_ready_says_why_it_waits(self):
-        loaded = scenario.load("WR04")
-        self.assertEqual(loaded["status"], "not-implemented")
-        self.assertIn("WQ3", loaded["reason"])
-        self.assertEqual([s for s in IDS if scenario.load(s)["status"] != "ready"], ["WR04"])
+    def test_every_scenario_is_ready(self):
+        self.assertEqual([s for s in IDS if scenario.load(s)["status"] != "ready"], [])
+
+    def test_the_loss_scenarios_cross_the_relay_at_one_and_five_percent(self):
+        for sid, loss in (("WR04", 0.01), ("WR04H", 0.05)):
+            loaded = scenario.load(sid)
+            self.assertEqual(pull_keys.impair(loaded)["loss"], loss)
+            self.assertEqual(pull_keys.source(loaded), "whep")  # the WebSocket signalling is not proxied
+            self.assertEqual(pull_rows.kind(sid), "04")
 
     def test_the_cold_camera_is_not_the_camera_that_stays(self):
         # A viewer that stays on the camera it measures cold would keep that camera's pull warm.
@@ -323,3 +327,44 @@ class Rows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImpairKey(unittest.TestCase):
+    def check(self, **impair):
+        scenario_data = data(impair=impair)
+        pull_keys.validate(scenario_data, "plain", ValueError)
+
+    def test_a_good_key_validates_and_a_bad_one_names_what_is_wrong(self):
+        self.check(loss=0.05, burst=3, directions="down", seed=4)
+        for bad, word in ((dict(loss=1.5), "loss"), (dict(lost=0.1), "impair is a mapping"),
+                          (dict(loss=0.1, directions="sideways"), "directions"), ({}, "impair is a mapping")):
+            with self.assertRaises(ValueError, msg=str(bad)) as ctx:
+                self.check(**bad)
+            self.assertIn(word, str(ctx.exception))
+
+    def test_it_is_for_whep_over_udp_only(self):
+        for extra, word in (({"camera_source": "ws"}, "whep"), ({"upstream_tcp": True}, "UDP")):
+            with self.assertRaises(ValueError) as ctx:
+                pull_keys.validate(data(impair={"loss": 0.01}, **extra), "plain", ValueError)
+            self.assertIn(word, str(ctx.exception))
+        with self.assertRaises(ValueError):
+            pull_keys.validate({"camera_source": "rtsp", "impair": {"loss": 0.01}}, "plain", ValueError)
+
+    def test_the_loss_rows_are_read_for_the_loss_scenarios_only(self):
+        rows = []
+        pull_rows.add_rows(lambda sid, key, *a: rows.append((sid, key)), lambda *a: None, lambda key: None, lambda i: None,
+                           {"WR04": {}, "WR03": {}})
+        self.assertIn(("WR04", "longest_gap_ms"), rows)
+        self.assertNotIn(("WR03", "longest_gap_ms"), rows)
+
+    def test_a_run_reports_the_relay_loss_and_the_viewer_waits(self):
+        run = {"impair": {"down": {"seen": 2000, "dropped_total": 40}}, "browser": {"viewers": [
+            {"longest_gap_ms": 900, "freezes_1s": 0}, {"longest_gap_ms": 2100, "freezes_1s": 2}]}}
+        got = report.run_metrics(run)
+        self.assertEqual((got["relay_lost_pct"], got["longest_gap_ms"], got["freezes_1s"]), (2.0, 2100, 1.0))
+        self.assertIsNone(report.run_metrics({})["relay_lost_pct"])
+
+    def test_a_viewer_that_waited_over_a_second_is_counted(self):
+        viewer = {"frames": [[0, -1], [40, -1], [80, -1], [1500, -1], [1540, -1]]}
+        got = analyze_viewer(viewer, None, 40.0)
+        self.assertEqual((got["longest_gap_ms"], got["freezes_1s"]), (1420, 1))

@@ -1,0 +1,26 @@
+id: TW03
+title: A talk starts under three viewers of the camera's picture - the longest gap in new pictures, viewers that dropped, the camera's connections
+measures: [viewer_gap, viewers_dropped, camera_connections]
+status: ready
+notes: >
+  F12D3. Three WebRTC viewers (headless Edge, no frame code: the speaker camera fixture's picture is a plain test pattern)
+  watch the camera through the contender. At 20 s a 40 s file is played on the camera's speaker (`POST /api/streams?dst=&src=`),
+  at 50 s it is stopped. Per viewer: the longest wait between two consecutive new pictures before the talk and during it
+  (from one second before the request to three seconds after the stop), whether the viewer was dropped (its pictures stopped
+  or its session was lost); the camera's own connection count (the fixture counts its RTSP connections and sessions) before
+  and during the talk. Not assumed: go2rtc's play reconnects the camera with a speaker line, which may stop every viewer's
+  picture for a moment; oxrtc opens a session of its own and leaves the reading one alone. Smoke run only here.
+duration_s: 82
+cameras:
+  count: 1
+  profile: {codec: h264, width: 320, height: 240, fps: "25", gop: 25, bitrate: 200k, audio: none}
+family:
+  kind: talk_viewers
+  calibrate: []
+talk:
+  viewers: 3
+  start_s: 20
+  stop_s: 50
+  seconds: 70
+  file_seconds: 40
+  speaker: pcma

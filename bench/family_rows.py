@@ -16,7 +16,7 @@ import tables  # noqa: E402
 from tables import CONTENDERS, HIGH, INFO, LOW, Row, run_error  # noqa: E402
 
 FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "X01",
-                    "OV01", "OV02", "OV03")
+                    "OV01", "OV02", "OV03", "TW01", "TW02", "TW03", "TW04")
 
 
 def _mean(values):
@@ -227,6 +227,9 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
     import onvif_rows
 
     onvif_rows.rows(syn, add)
+    import talk_rows
+
+    talk_rows.rows(syn, add)
     return rows
 
 
