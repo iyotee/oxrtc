@@ -370,6 +370,12 @@ pub(crate) fn udp_answer(client: (u16, u16), server: (u16, u16), ssrc: u32) -> S
     )
 }
 
+/// The `Transport` answer for RTP over UDP to a publisher: the ports it
+/// sends from, written back as a pair, and the server's.
+pub(crate) fn udp_record_answer(client: (u16, u16), server: (u16, u16)) -> String {
+    format!("RTP/AVP;unicast;client_port={}-{};server_port={}-{};mode=record", client.0, client.1, server.0, server.1)
+}
+
 #[cfg(test)]
 #[path = "transport_tests.rs"]
 mod tests;

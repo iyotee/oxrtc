@@ -83,7 +83,7 @@ fn two_sessions_never_share_a_port() {
     assert_eq!(table.len(), 2);
     drop(first);
     assert_eq!(table.len(), 1);
-    assert!(!table.knows_rtp(IP, 5000));
+    assert!(table.rtp_target(IP, 5000).is_none());
     let again = table.register(IP, (5000, 5001), 3, &a).unwrap();
     drop((second, again));
     assert_eq!(table.len(), 0);
