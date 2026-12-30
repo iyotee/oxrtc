@@ -347,7 +347,12 @@ impl Hub {
 
     /// [`Self::upsert`], or with `only_new` the stream already there left as
     /// it is.
-    pub(crate) fn put<S: AsRef<str>>(&self, name: &str, sources: &[S], only_new: bool) -> Result<Arc<Stream>, HubError> {
+    pub(crate) fn put<S: AsRef<str>>(
+        &self,
+        name: &str,
+        sources: &[S],
+        only_new: bool,
+    ) -> Result<Arc<Stream>, HubError> {
         validate_name(name)?;
         if sources.is_empty() {
             return Err(HubError::NoSources);
