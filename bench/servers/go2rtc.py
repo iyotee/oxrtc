@@ -18,6 +18,8 @@ source (an openIVR service, absent when it is not running).
 
 from __future__ import annotations
 
+import time
+
 import yaml
 
 import bitrate
@@ -163,7 +165,9 @@ class Go2rtc(Server):
             return streams
         for cam in self.cameras:
             copy = self.stream(cam.index)
-            streams[copy] = [self.source_line(cam.main_url)]
+            # `plain_source`: the address as it is (the two-way audio scenarios): go2rtc 1.9.15 answers "can't find consumer" to
+            # a play on a stream whose RTSP source carries `#timeout=` (measured, TW01 smoke 2026-12-30: 200 without it).
+            streams[copy] = [cam.main_url if self.options.get("plain_source") else self.source_line(cam.main_url)]
             if cam.sub_url:
                 streams[self.stream(cam.index, sub=True)] = [self.source_line(cam.sub_url)]
             for want in sorted(wants - {"copy"}):
@@ -242,6 +246,42 @@ class Go2rtc(Server):
     def hostile_listeners(self) -> dict[str, int | None]:
         # `webrtc.listen` is one number for UDP and for ICE-TCP (go2rtc's README: "address of the WebRTC TCP and UDP listener")
         return {**super().hostile_listeners(), "ice_tcp": self.webrtc_port}
+
+    # -- two-way audio (talk_keys.py): a sound played on a camera's speaker. oxrtc answers go2rtc's own calls (F12C2), so
+    # one spelling serves both; the differences are the probe link go2rtc needs first and oxrtc's own stop.
+    def talk_prepare(self, stream: str) -> None:
+        """go2rtc dials the camera for its probe link before a play: its own documented page does that (`microphone`).
+        Its API answers before every module has registered its schemes (the `ffmpeg:` one comes after WebRTC's listener,
+        seconds later on a busy machine: 'unsupported scheme'): wait for that first, so that no play of a run pays for it."""
+        from common import wait_until
+
+        wait_until(self.publish_ready, 30, 0.25)
+        time.sleep(1.0)
+        self.request("GET", f"http://127.0.0.1:{self.api_port}/api/streams?src={stream}&video=all&audio=all&microphone",
+                     timeout=20)
+
+    def talk_start(self, stream: str, spelling: str, kind: str, value: str, codec: str = "pcma") -> tuple[int, bytes]:
+        """Play `value` (a file path or a URL) on `stream`'s speaker; `spelling` is go2rtc's `streams` call
+        (`POST /api/streams?dst=&src=ffmpeg:<input>#audio=<codec>#input=<file|live>`) or its `ffmpeg` one
+        (`POST /api/ffmpeg?dst=&file=|live=`). Returns the status and the body (status 0: no answer)."""
+        from urllib.parse import quote
+
+        base = f"http://127.0.0.1:{self.api_port}"
+        if spelling == "ffmpeg":
+            return self.request("POST", f"{base}/api/ffmpeg?dst={stream}&{kind}={quote(value, safe='')}", timeout=60)
+        # `#input=file` plays a file at its own rate; a live URL has none: go2rtc 1.9.15 refuses `#input=live` ("Unable to
+        # choose an output format", measured) and picks the input by the URL's scheme, which oxrtc does as well.
+        src = f"ffmpeg:{value}#audio={codec}" + ("#input=file" if kind == "file" else "")
+        for _ in range(40):  # 'unsupported scheme' while the modules register: asked again, as a client would
+            status, body = self.request("POST", f"{base}/api/streams?dst={stream}&src={quote(src, safe='')}", timeout=60)
+            if b"unsupported scheme" not in body:
+                break
+            time.sleep(0.25)
+        return status, body
+
+    def talk_stop(self, stream: str) -> tuple[int, bytes]:
+        """Stop what plays on `stream`'s speaker: go2rtc's call, an empty `src`."""
+        return self.request("POST", f"http://127.0.0.1:{self.api_port}/api/streams?dst={stream}&src=", timeout=20)
 
     def ws_path(self, stream: str) -> str | None:
         return f"/api/ws?src={stream}"

@@ -50,6 +50,9 @@ recording stream). `queries` are tried in order until one is not answered
                                          says each; HA02, HA02W, HA02L, HA02K)
     onvif:   {...}               the parameters of an ONVIF family scenario (family.kind onvif_source, onvif_device,
                                  onvif_discovery; onvif_keys.py says each; OV01, OV02, OV03)
+    talk:    {...}, mic: {...}   two-way audio (family.kind talk_play, talk_mic, talk_viewers, talk_hostile): what is played on
+                                 the speaker camera fixture's speaker, how many talks, how long; `mic` the browser's microphone
+                                 (talk_keys.py says each; TW01-TW04, PLAN-F12-TWOWAY.md F12D3)
     smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
                                           published: left out of `--scenarios all` and of the published-ids
                                           test (test_stats.py); run it by name to prove something, nothing more
@@ -75,6 +78,7 @@ import netem_keys  # noqa: E402
 import onvif_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import shim_keys  # noqa: E402
+import talk_keys  # noqa: E402
 import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
 
@@ -83,12 +87,12 @@ STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
             "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *hass_keys.KEYS, *shim_keys.KEYS, *ingest_keys.KEYS, *onvif_keys.KEYS, *pull_keys.KEYS,
-            *record_keys.KEYS}
+            *record_keys.KEYS, *talk_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
 FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile",
-                *onvif_keys.KINDS, *shim_keys.KINDS}
+                *onvif_keys.KINDS, *shim_keys.KINDS, *talk_keys.KINDS}
 LAYOUTS = {"plain", "openivr", "real", hass_keys.LAYOUT}
 SUFFIXES = {"", "_rec", "_src"}
 AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}
@@ -227,6 +231,7 @@ def validate(data: dict) -> None:
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
     onvif_keys.validate(data, ScenarioError)
+    talk_keys.validate(data, ScenarioError)
     pull_keys.validate(data, layout(data), ScenarioError)
     hass_keys.validate(data, layout(data), count, ScenarioError)
     shim_keys.validate(data, layout(data), count, ScenarioError)
