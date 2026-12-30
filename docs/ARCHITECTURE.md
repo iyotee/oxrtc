@@ -674,6 +674,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   read once for the MP4 sample entries (`oxrtc-mp4`) and for the WebRTC
   answer's `profile-id`, `tier-flag` and `level-id` (`oxrtc-webrtc`); the
   `mp4_writer` fuzz target checks the two readings agree.
+- **Recovery points** (`sei.rs`): whether an H.264 or H.265 SEI says a decoder
+  can start there (a stream refreshed a stripe at a time has no IDR), one rule
+  for the MPEG-TS access units (`oxrtc-mpegts`) and the bare byte streams
+  (`oxrtc-rawfmt`).
 - **The output memory budget** (`memory.rs`, `host_memory.rs`, D45): one
   `MemoryBudget` on the hub that every queue of an HTTP or WebSocket reader
   draws from (`ConsumerTag::pooled`), sized from what the host gives the
