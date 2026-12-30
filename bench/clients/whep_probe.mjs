@@ -26,6 +26,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { playwrightFrom } from './playwright_from.mjs'
+import { drain } from './drain.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const from = playwrightFrom(here)
@@ -484,7 +485,8 @@ try {
   await Promise.race([connecting, page.waitForTimeout(job.seconds * 1000)])
   const left = job.seconds * 1000 - (Date.now() - launchedAt)
   if (left > 0) await page.waitForTimeout(left)
-  const data = await page.evaluate(() => (window.__benchStop ? window.__benchStop() : null))
+  // in pieces: one evaluate cannot return a day of readings (drain.mjs)
+  const data = await drain(page)
   output = { ...output, ...data, pageError, launchedAt, seconds: job.seconds, channel: isFirefox ? 'firefox' : channel || 'chromium',
     ua: await page.evaluate(() => navigator.userAgent), consoleErrors }
 } catch (e) {
