@@ -100,6 +100,7 @@ pub mod talk_testing;
 pub mod tasks;
 pub mod timeline;
 pub mod token_store;
+pub mod tts;
 pub mod want;
 
 pub use accounts::{Holding, StreamMemory};
