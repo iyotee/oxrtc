@@ -60,12 +60,17 @@ fn plausible(id: &str) -> bool {
 }
 
 /// `path` as a log line may carry it: the id of a session resource is a
-/// capability, so the segment after `/api/webrtc/` is elided (`ice` is a route
-/// of its own, not an id).
+/// capability, so the segment after `/api/webrtc/`, or after `whip` and `whep`
+/// in MediaMTX's layout, is elided (`ice` is a route of its own, not an id).
 pub(crate) fn loggable(path: &str) -> &str {
     match path.strip_prefix("/api/webrtc/") {
         Some(rest) if rest != "ice" => "/api/webrtc/{id}",
-        _ => path,
+        Some(_) => path,
+        None => match path.rsplit_once('/') {
+            Some((head, id)) if !id.is_empty() && head.ends_with("/whip") => "/{name}/whip/{id}",
+            Some((head, id)) if !id.is_empty() && head.ends_with("/whep") => "/{name}/whep/{id}",
+            _ => path,
+        },
     }
 }
 

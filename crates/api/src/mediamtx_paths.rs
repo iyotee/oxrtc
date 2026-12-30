@@ -59,6 +59,7 @@ pub(crate) fn router(state: &ApiState) -> Router<ApiState> {
         .route("/{name}/whep", any(whep))
         .route("/{name}/whip/{id}", patch(patch_whip).delete(delete_whip).fallback(missing))
         .route("/{name}/whep/{id}", patch(patch_whep).delete(delete_whep).fallback(missing))
+        .route("/{name}/index.m3u8", get(crate::mediamtx_deep::index).fallback(missing))
         .route("/{name}/publish", get(publisher).fallback(missing))
         .route("/{name}/", get(player).fallback(missing))
         .route("/{name}", get(redirect).fallback(missing))
@@ -71,18 +72,18 @@ async fn missing() -> Response {
     text(StatusCode::NOT_FOUND, "not found").into_response()
 }
 
-async fn whip(State(state): State<ApiState>, Path(name): Path<String>, request: Request) -> Response {
+pub(crate) async fn whip(State(state): State<ApiState>, Path(name): Path<String>, request: Request) -> Response {
     endpoint(Kind::Whip, state, name, request).await
 }
 
-async fn whep(State(state): State<ApiState>, Path(name): Path<String>, request: Request) -> Response {
+pub(crate) async fn whep(State(state): State<ApiState>, Path(name): Path<String>, request: Request) -> Response {
     endpoint(Kind::Whep, state, name, request).await
 }
 
 /// An offer's endpoint: `OPTIONS` says what it takes, `POST` takes the offer,
 /// anything else is `405`.
 async fn endpoint(kind: Kind, state: ApiState, name: String, request: Request) -> Response {
-    if !usable(&name) {
+    if !usable(&name) && !crate::mediamtx_deep::deep_name(&name) {
         return text(StatusCode::NOT_FOUND, "not found").into_response();
     }
     match *request.method() {
@@ -216,7 +217,7 @@ fn well_formed(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-async fn patch_whip(
+pub(crate) async fn patch_whip(
     State(state): State<ApiState>,
     Path((name, id)): Path<(String, String)>,
     request: Request,
@@ -224,7 +225,7 @@ async fn patch_whip(
     trickle(Kind::Whip, state, name, id, request).await
 }
 
-async fn patch_whep(
+pub(crate) async fn patch_whep(
     State(state): State<ApiState>,
     Path((name, id)): Path<(String, String)>,
     request: Request,
@@ -232,17 +233,17 @@ async fn patch_whep(
     trickle(Kind::Whep, state, name, id, request).await
 }
 
-async fn delete_whip(State(state): State<ApiState>, Path((name, id)): Path<(String, String)>) -> Response {
+pub(crate) async fn delete_whip(State(state): State<ApiState>, Path((name, id)): Path<(String, String)>) -> Response {
     close(Kind::Whip, state, name, id).await
 }
 
-async fn delete_whep(State(state): State<ApiState>, Path((name, id)): Path<(String, String)>) -> Response {
+pub(crate) async fn delete_whep(State(state): State<ApiState>, Path((name, id)): Path<(String, String)>) -> Response {
     close(Kind::Whep, state, name, id).await
 }
 
 /// The refusal of a request on a resource whose name or id cannot be one.
 fn unfit(name: &str, id: &str) -> Option<Response> {
-    if !usable(name) {
+    if !usable(name) && !crate::mediamtx_deep::deep_name(name) {
         return Some(text(StatusCode::NOT_FOUND, "not found").into_response());
     }
     (!well_formed(id)).then(|| error(StatusCode::BAD_REQUEST, "invalid secret"))

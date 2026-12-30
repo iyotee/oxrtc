@@ -19,6 +19,10 @@ bytes.workspace = true
 oxrtc-flv.workspace = true
 oxrtc-core.workspace = true
 thiserror.workspace = true
+# The listener (`server`, SRV3): sockets, deadlines, one warning per interval.
+tokio = { workspace = true, features = ["net", "io-util", "rt", "time", "macros", "sync"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
 # HMAC-SHA256 and random bytes for the Flash Player 9+ handshake. Already in
 # the lock through rustls and the DTLS stack: no new package (with rustls's
 # features, so that this crate alone builds on Windows without NASM).

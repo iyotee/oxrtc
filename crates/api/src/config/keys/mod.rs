@@ -34,6 +34,7 @@ mod preload;
 mod profiling;
 mod publish;
 mod record;
+mod rtmp;
 mod rtsp;
 mod samples;
 mod sources;
@@ -196,10 +197,11 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 23] = [
+pub const SECTIONS: [&[Key]; 24] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
+    rtmp::KEYS,
     streams::KEYS,
     publish::KEYS,
     preload::KEYS,

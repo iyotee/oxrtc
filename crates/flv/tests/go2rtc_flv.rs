@@ -63,6 +63,27 @@ async fn wait_for_the_route(port: u16) {
     panic!("go2rtc does not serve /api/stream.flv");
 }
 
+/// The body of `/api/stream.flv?src=cam`, read for `time`.
+async fn stream_flv(port: u16, time: Duration) -> Vec<u8> {
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    // HTTP/1.0: no chunked framing around the FLV.
+    let request = format!("GET /api/stream.flv?src=cam HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let until = tokio::time::Instant::now() + time;
+    let mut chunk = vec![0; 16 * 1024];
+    while let Ok(Ok(count)) = tokio::time::timeout_at(until, socket.read(&mut chunk)).await {
+        if count == 0 {
+            break;
+        }
+        answer.extend_from_slice(&chunk[..count]);
+    }
+    let body = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("no HTTP answer") + 4;
+    let said = String::from_utf8_lossy(&answer[..body]).into_owned();
+    assert!(said.starts_with("HTTP/1.0 200"), "{said}");
+    answer.split_off(body)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_stream_flv_of_go2rtc_reads_as_ffprobe_reads_it() {
     let (Some(go2rtc), Some(ffmpeg), Some(ffprobe)) = (go2rtc(), ffmpeg(), ffprobe()) else { return };
@@ -120,23 +141,15 @@ async fn the_stream_flv_of_go2rtc_reads_as_ffprobe_reads_it() {
         .spawn()
         .unwrap();
     wait_for_the_route(port).await;
-    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    // HTTP/1.0: no chunked framing around the FLV.
-    let request = format!("GET /api/stream.flv?src=cam HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-    socket.write_all(request.as_bytes()).await.unwrap();
-    let mut answer = Vec::new();
-    let until = tokio::time::Instant::now() + Duration::from_secs(8);
-    let mut chunk = vec![0; 16 * 1024];
-    while let Ok(Ok(count)) = tokio::time::timeout_at(until, socket.read(&mut chunk)).await {
-        if count == 0 {
+    // go2rtc gives its source a few seconds to start and then answers with
+    // nothing ("streams: unknown error"), which a loaded machine can reach.
+    let mut flv = Vec::new();
+    for _ in 0..3 {
+        flv = stream_flv(port, Duration::from_secs(8)).await;
+        if flv.len() > 20_000 {
             break;
         }
-        answer.extend_from_slice(&chunk[..count]);
     }
-    let body = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("no HTTP answer") + 4;
-    let said = String::from_utf8_lossy(&answer[..body]).into_owned();
-    assert!(said.starts_with("HTTP/1.0 200"), "{said}");
-    let mut flv = answer.split_off(body);
     let log = || std::fs::read_to_string(dir.path().join("go2rtc.log")).unwrap_or_default();
     assert!(flv.len() > 20_000, "go2rtc sent {} bytes: {}", flv.len(), log());
     flv.truncate(whole_tags(&flv));

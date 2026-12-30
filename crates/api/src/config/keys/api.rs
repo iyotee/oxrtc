@@ -388,7 +388,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{"status":"error","error":"..."}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only"##,
+        summary: r##"serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, `GET /<name>/index.m3u8` (HLS; these take a name with slashes), and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{"status":"error","error":"..."}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only"##,
     },
     Key {
         path: "api.web_ui",

@@ -59,6 +59,9 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
         listen::parse("api.listen", &config.api.listen)?;
     }
     listen::parse("rtsp.listen", &config.rtsp.listen)?;
+    if !config.rtmp.listen.is_empty() {
+        listen::parse("rtmp.listen", &config.rtmp.listen)?;
+    }
     listen::parse("webrtc.listen", &config.webrtc.listen)?;
     // The profiler's own credential and, when it has a listener of its own, its address (D152).
     config.profiling.auth().map_err(|e| e.to_string())?;
