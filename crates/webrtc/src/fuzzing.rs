@@ -25,6 +25,7 @@ mod signal;
 mod source;
 pub use crate::client::fuzz::pull_datagrams;
 pub use crate::client::fuzz_admit::ice_candidate_line;
+pub use crate::rfc4571::rfc4571_stream;
 #[path = "fuzzing_vendor.rs"]
 mod vendor;
 #[path = "fuzzing_whep.rs"]
