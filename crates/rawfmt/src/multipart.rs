@@ -13,6 +13,10 @@
 //!
 //! Everything is bounded: the buffer holds one part at most plus its headers,
 //! and an input that would take more is an error, not memory.
+//!
+//! One parser for both ways the parts arrive: `http(s)://` (`oxrtc-http-client`,
+//! which reads it from here) and a raw socket or pipe with no HTTP head (the
+//! `mpjpeg` reader of this crate).
 
 use bytes::{Buf, Bytes, BytesMut};
 use thiserror::Error;
@@ -26,7 +30,7 @@ const MAX_DELIMITER_LINE: usize = 256;
 
 /// Why the stream cannot be read on.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub(crate) enum MultipartError {
+pub enum MultipartError {
     /// A part, or the stretch before a delimiter, is longer than allowed.
     #[error("a part over {0} bytes")]
     TooLarge(usize),
@@ -41,14 +45,16 @@ pub(crate) enum MultipartError {
 /// One part: its `Content-Type` as the camera wrote it (cleaned, bounded)
 /// and its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Part {
-    pub(crate) content_type: Option<String>,
-    pub(crate) data: Bytes,
+pub struct Part {
+    /// Its `Content-Type`, if it says one.
+    pub content_type: Option<String>,
+    /// Its body.
+    pub data: Bytes,
 }
 
 /// What a response's `Content-Type` says its body is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Body {
+pub enum Body {
     /// A stream of parts, with the declared boundary when there is one.
     Parts(Option<String>),
     /// One picture.
@@ -58,7 +64,7 @@ pub(crate) enum Body {
 }
 
 /// Reads a `Content-Type` value.
-pub(crate) fn body_of(content_type: Option<&str>) -> Body {
+pub fn body_of(content_type: Option<&str>) -> Body {
     let Some(value) = content_type else { return Body::Image };
     let (media, params) = value.split_once(';').unwrap_or((value, ""));
     let media = media.trim().to_ascii_lowercase();
@@ -85,7 +91,7 @@ fn boundary_of(params: &str) -> Option<String> {
 
 /// `text` with anything but printable ASCII replaced and cut to `max` bytes:
 /// a remote value that goes into an error message.
-pub(crate) fn printable(text: &str, max: usize) -> String {
+pub fn printable(text: &str, max: usize) -> String {
     text.chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }).take(max).collect()
 }
 
@@ -106,7 +112,7 @@ enum State {
 /// The incremental reader. Feed it with [`Self::push`], take parts out with
 /// [`Self::next_part`] until it has none, push again.
 #[derive(Debug)]
-pub(crate) struct Parser {
+pub struct Parser {
     /// `--` and the boundary; found in the first line when none is declared.
     delimiter: Option<Vec<u8>>,
     /// Leading dashes the declared boundary had, which a part may end with.
@@ -122,7 +128,7 @@ impl Parser {
     /// A reader for parts of at most `max_part` bytes. `boundary` is the
     /// declared one, if any; without it the first line that starts with `--`
     /// names it.
-    pub(crate) fn new(boundary: Option<&str>, max_part: usize) -> Self {
+    pub fn new(boundary: Option<&str>, max_part: usize) -> Self {
         let token = boundary.map(|b| b.trim_start_matches('-')).filter(|t| !t.is_empty());
         let extra_dashes = boundary.map_or(0, |b| b.len() - b.trim_start_matches('-').len());
         Self {
@@ -136,29 +142,39 @@ impl Parser {
     }
 
     /// Adds bytes read from the camera.
-    pub(crate) fn push(&mut self, data: &[u8]) {
+    pub fn push(&mut self, data: &[u8]) {
         self.buf.extend_from_slice(data);
     }
 
     /// Bytes held: at most [`Self::limit`] once [`Self::next_part`] has said
     /// it has nothing more.
-    #[cfg(any(test, feature = "fuzzing"))]
-    pub(crate) fn buffered(&self) -> usize {
+    pub fn buffered(&self) -> usize {
         self.buf.len()
     }
 
     /// What the buffer may hold between two pushes.
-    pub(crate) fn limit(&self) -> usize {
+    pub fn limit(&self) -> usize {
         self.max_part + MAX_HEAD + self.delimiter.as_ref().map_or(MAX_BOUNDARY, Vec::len) + MAX_DELIMITER_LINE
     }
 
     /// Whether the closing delimiter was read: nothing more will come.
-    pub(crate) fn is_done(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         matches!(self.state, State::Done)
     }
 
+    /// The stream ended: the last part, when no length and no delimiter says
+    /// where it ends. It may be cut short; the caller judges it.
+    pub fn finish(&mut self) -> Option<Part> {
+        let State::Body { content_type, length: None } = std::mem::replace(&mut self.state, State::Done) else {
+            return None;
+        };
+        let mut data = std::mem::take(&mut self.buf).freeze();
+        data.truncate(data.trim_ascii_end().len());
+        image_part(content_type, data)
+    }
+
     /// The next complete part, or `None` when more bytes are needed.
-    pub(crate) fn next_part(&mut self) -> Result<Option<Part>, MultipartError> {
+    pub fn next_part(&mut self) -> Result<Option<Part>, MultipartError> {
         loop {
             let step = match self.state {
                 State::Delimiter => self.find_delimiter()?,
@@ -324,11 +340,14 @@ impl Parser {
         let content_type = content_type.clone();
         self.state = State::Delimiter;
         self.searched = 0;
-        if data.is_empty() || content_type.as_deref().is_some_and(|t| !t.to_ascii_lowercase().starts_with("image/")) {
-            return Ok(Some(None));
-        }
-        Ok(Some(Some(Part { content_type, data })))
+        Ok(Some(image_part(content_type, data)))
     }
+}
+
+/// The part, unless it is empty or says it is not an image.
+fn image_part(content_type: Option<String>, data: Bytes) -> Option<Part> {
+    let other = content_type.as_deref().is_some_and(|t| !t.to_ascii_lowercase().starts_with("image/"));
+    (!data.is_empty() && !other).then_some(Part { content_type, data })
 }
 
 #[cfg(test)]

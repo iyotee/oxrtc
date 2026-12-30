@@ -2595,7 +2595,7 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
 | `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
 | `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
-| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | read (D259): the pictures as sent, `JPEG` in the listing and over RTSP |
 | a push into a stream whose camera answers | readers keep the camera's picture | the same |
 | a push into a stream whose camera is down | readers get the pushed picture | the same |
 | `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |

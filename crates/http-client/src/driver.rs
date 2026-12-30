@@ -26,8 +26,8 @@ use crate::multipart::{Body, Parser, body_of, printable};
 use crate::target::Target;
 use oxrtc_net::Tls;
 
-/// Largest picture accepted (the core's own default bound for a frame).
-pub const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
+/// Largest picture accepted: one bound for every source of Motion JPEG.
+pub use oxrtc_core::jpeg::MAX_PICTURE_BYTES;
 
 /// A picture starts with this (JPEG's start of image).
 const SOI: [u8; 2] = [0xff, 0xd8];

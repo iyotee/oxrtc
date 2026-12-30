@@ -4,6 +4,7 @@
 
 pub use crate::fuzzing_adts::adts_stream;
 pub use crate::fuzzing_annexb::annexb_stream;
+pub use crate::fuzzing_mjpeg::mjpeg_raw;
 pub use crate::fuzzing_pcm::pcm_stream;
 use crate::sniff::{MAX_SNIFF, Sniff, sniff, sniff_at_end};
 
