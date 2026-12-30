@@ -423,7 +423,8 @@ slate maker. A slate needs a reader to run (as any slate does) and is listed
 as set, `active: false`, until one comes. The same request again changes
 nothing a reader sees; a new text is read by the next slate, so lift one and set
 another to change what a running one says. Not saved in the file, and gone with
-the stream or at a restart.
+the stream or at a restart. A stream made from a `paths:` pattern is not removed
+as unused while its maintenance slate is set.
 
 ### `DELETE /api/slate`
 
