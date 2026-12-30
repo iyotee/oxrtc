@@ -98,21 +98,25 @@ pub fn preferred(kind: MediaKind, accepted: &[Codec]) -> Vec<Codec> {
     PREFERENCE.iter().copied().filter(|c| c.kind() == kind && accepted.contains(c)).collect()
 }
 
-static NO_DATA: MediaWant = MediaWant::Skip;
-
-/// A consumer's wish for video and audio.
+/// A consumer's wish for video, audio and data.
+///
+/// Data (KLV, other metadata) is never taken by default: [`Want::all`] and a
+/// query that does not name `data` leave it [`MediaWant::Skip`], so an egress
+/// that does not ask for it never sees a data track (F30 CDC4, D234).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Want {
     /// Video.
     pub video: MediaWant,
     /// Audio.
     pub audio: MediaWant,
+    /// Data tracks.
+    pub data: MediaWant,
 }
 
 impl Want {
-    /// Every media, any codec.
+    /// Every picture and sound, any codec; no data track.
     pub fn all() -> Self {
-        Self { video: MediaWant::Any, audio: MediaWant::Any }
+        Self { video: MediaWant::Any, audio: MediaWant::Any, data: MediaWant::Skip }
     }
 
     /// The wish for `kind`.
@@ -120,8 +124,7 @@ impl Want {
         match kind {
             MediaKind::Video => &self.video,
             MediaKind::Audio => &self.audio,
-            // A consumer asks for data in a later step (CDC4): until then none does.
-            MediaKind::Data => &NO_DATA,
+            MediaKind::Data => &self.data,
         }
     }
 
@@ -132,18 +135,29 @@ impl Want {
             let codecs = preferred(kind, accepted);
             if codecs.is_empty() { MediaWant::Skip } else { MediaWant::OneOf(codecs) }
         };
-        Self { video: wish(MediaKind::Video), audio: wish(MediaKind::Audio) }
+        // The data codecs are not ranked ([`PREFERENCE`]): an egress that
+        // takes some takes them in the order it lists them.
+        let data: Vec<Codec> =
+            accepted.iter().copied().filter(|c| c.kind() == MediaKind::Data && !c.is_pass_through()).collect();
+        let data = if data.is_empty() { MediaWant::Skip } else { MediaWant::OneOf(data) };
+        Self { video: wish(MediaKind::Video), audio: wish(MediaKind::Audio), data }
     }
 
     /// Whether nothing at all is wanted.
     pub fn is_empty(&self) -> bool {
-        !self.video.is_wanted() && !self.audio.is_wanted()
+        !self.video.is_wanted() && !self.audio.is_wanted() && !self.data.is_wanted()
     }
 
     /// Reads go2rtc's query notation: `video`, `video=h264`, `video=h264,h265`
     /// (or the key repeated), `audio=opus`; `copy`, `all` and `any` mean any
     /// codec. A query naming no media wants everything; one that names a media
     /// excludes the other. Other keys belong to the protocol and are ignored.
+    ///
+    /// `data` and `data=klv` are oxrtc's own (go2rtc has no data tracks): they
+    /// add the data tracks (of those codecs) to what the rest of the query
+    /// wants and never exclude a picture or a sound, so `?data` is everything
+    /// and the data, `?video&data` the picture and the data. A query that does
+    /// not name `data` wants none.
     pub fn from_query(query: &str) -> Result<Self, WantError> {
         let mut want = Self::default();
         let mut named = false;
@@ -152,12 +166,17 @@ impl Want {
             let (kind, slot) = match key {
                 "video" => (MediaKind::Video, &mut want.video),
                 "audio" => (MediaKind::Audio, &mut want.audio),
+                "data" => (MediaKind::Data, &mut want.data),
                 _ => continue,
             };
-            named = true;
+            named |= kind != MediaKind::Data;
             slot.widen(parse_codecs(kind, value)?);
         }
-        Ok(if named { want } else { Self::all() })
+        if !named {
+            want.video = MediaWant::Any;
+            want.audio = MediaWant::Any;
+        }
+        Ok(want)
     }
 }
 
@@ -238,7 +257,7 @@ mod tests {
         let w = Want::from_query("video=vp9,av1,vp8&audio=mp3,ac-3,g722").unwrap();
         assert_eq!(w.video, MediaWant::OneOf(vec![Codec::Vp9, Codec::Av1, Codec::Vp8]));
         assert_eq!(w.audio, MediaWant::OneOf(vec![Codec::MpegAudio, Codec::Ac3, Codec::G722]));
-        assert_eq!(Want::default().get(MediaKind::Data), &MediaWant::Skip, "no consumer asks for data yet");
+        assert_eq!(Want::default().get(MediaKind::Data), &MediaWant::Skip, "no consumer asks for data by default");
     }
 
     #[test]
@@ -247,5 +266,36 @@ mod tests {
         assert!(matches!(Want::from_query("video=klv"), Err(WantError::WrongKind { .. })), "data is not a video");
         assert!(matches!(Want::from_query("audio=vp9"), Err(WantError::WrongKind { .. })));
         assert!(matches!(Want::from_query("audio=h264"), Err(WantError::WrongKind { .. })));
+    }
+
+    #[test]
+    fn data_is_asked_for_by_name_and_never_taken_by_default() {
+        assert_eq!(Want::all().data, MediaWant::Skip);
+        assert_eq!(Want::from_query("video&audio").unwrap().data, MediaWant::Skip);
+        assert!(!Want { data: MediaWant::Any, ..Want::default() }.is_empty());
+        assert!(Want::default().is_empty());
+        // `data` adds to the rest of the query and never excludes a picture or a sound.
+        let w = Want::from_query("data").unwrap();
+        assert_eq!((w.video, w.audio, w.data), (MediaWant::Any, MediaWant::Any, MediaWant::Any));
+        let w = Want::from_query("?data=klv").unwrap();
+        assert_eq!((w.video, w.audio, w.data), (MediaWant::Any, MediaWant::Any, MediaWant::OneOf(vec![Codec::Klv])));
+        let w = Want::from_query("video=h264&data=klv,smpte336m").unwrap();
+        assert_eq!((&w.video, &w.audio), (&MediaWant::OneOf(vec![Codec::H264]), &MediaWant::Skip));
+        assert_eq!(w.data, MediaWant::OneOf(vec![Codec::Klv]), "the alias names the same codec once");
+        assert_eq!(w.get(MediaKind::Data), &w.data);
+        let w = Want::from_query("data=copy&audio=opus").unwrap();
+        assert_eq!((w.video, w.audio, w.data), (MediaWant::Skip, MediaWant::OneOf(vec![Codec::Opus]), MediaWant::Any));
+        assert!(matches!(Want::from_query("data=h264"), Err(WantError::WrongKind { .. })), "a video is no data");
+        assert!(matches!(Want::from_query("data=opus"), Err(WantError::WrongKind { .. })));
+        assert!(matches!(Want::from_query("data=nope"), Err(WantError::UnknownCodec(_))));
+    }
+
+    #[test]
+    fn an_egress_that_lists_a_data_codec_takes_it_and_one_that_does_not_takes_none() {
+        assert_eq!(Want::preferred(&[Codec::H264, Codec::Opus]).data, MediaWant::Skip);
+        let w = Want::preferred(&[Codec::H264, Codec::Klv]);
+        assert_eq!(w.data, MediaWant::OneOf(vec![Codec::Klv]));
+        assert!(!Want::preferred(&[Codec::Klv]).is_empty());
+        assert_eq!(Want::preferred(&[Codec::PassData]).data, MediaWant::Skip, "pass-through is chosen apart");
     }
 }

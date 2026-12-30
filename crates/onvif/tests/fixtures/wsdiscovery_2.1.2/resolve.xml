@@ -1,0 +1,15 @@
+<?xml version="1.0" ?>
+<s:Envelope xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+	<s:Header>
+		<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Resolve</a:Action>
+		<a:MessageID>urn:uuid:f44788cd-f1c2-46b3-a06d-2c2fac490a03</a:MessageID>
+		<a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>
+	</s:Header>
+	<s:Body>
+		<d:Resolve>
+			<a:EndpointReference>
+				<a:Address>urn:uuid:2419d68a-2dd2-21b2-a205-c056e3aabbcc</a:Address>
+			</a:EndpointReference>
+		</d:Resolve>
+	</s:Body>
+</s:Envelope>

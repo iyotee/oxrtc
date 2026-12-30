@@ -16,6 +16,8 @@ use crate::wsse::{self, AuthFault, NonceCache, PasswordForm, Token, Window};
 use crate::xml::{Event, Limits, Reader};
 use crate::{device, device_net, device_sys, device_time, media, media_cfg, media_opt, media2, media2_cfg, uri, value};
 
+pub use crate::fuzzing_wsd::wsd_message;
+
 /// `data` through the pull reader alone, to its end or its first error.
 pub fn reader_bytes(data: &[u8], limits: Limits) -> Result<(), String> {
     let mut reader = match Reader::new(data, limits) {

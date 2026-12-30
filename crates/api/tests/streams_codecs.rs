@@ -51,7 +51,7 @@ fn names(codec: Codec) -> (&'static str, &'static str) {
 async fn every_codec_shows_with_its_ffmpeg_name_and_its_rtpmap_name() {
     for codec in Codec::ALL {
         let api = Api::new();
-        // No consumer asks for data yet (CDC4): a data track rides beside a video one, which starts the source.
+        // This viewer asks for no data (D234): a data track rides beside a video one, which starts the source.
         let tracks = if codec.kind() == MediaKind::Data {
             vec![TrackInfo::video(Codec::H264), stub(codec)]
         } else {
