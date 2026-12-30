@@ -173,6 +173,7 @@ pub use token_store::FileTokenStore;
 pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
 
+pub use preload::PreloadHolds;
 use preload::Preloads;
 
 /// What the routes share.
@@ -678,10 +679,12 @@ impl ApiState {
         self.preloads.keep(&self.hub, items, self.preload_wait, stop);
     }
 
-    /// Releases the preload of one stream, when there is one (a `paths:`
-    /// entry that is gone, or is now on demand).
-    pub fn release_preload(&self, name: &str) -> bool {
-        self.preloads.release(name)
+    /// What holds streams open from the start, to be kept by something the
+    /// state itself holds (the path table's backend): a clone of the whole
+    /// state there would keep it, and what it serves, alive for ever.
+    #[must_use]
+    pub fn preload_holds(&self) -> PreloadHolds {
+        PreloadHolds::new(Arc::clone(&self.preloads), Arc::clone(&self.hub), self.preload_wait)
     }
 
     /// Releases every preload (at shutdown).

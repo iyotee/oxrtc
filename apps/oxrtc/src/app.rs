@@ -687,7 +687,7 @@ impl App {
 
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
-        live_paths.attach(api.clone(), cancel.clone());
+        live_paths.attach(&api, cancel.clone());
         let held = add_streams(&hub, config, &path_plan);
         if let Some(table) = &path_plan.table {
             hub.set_paths(table.clone());

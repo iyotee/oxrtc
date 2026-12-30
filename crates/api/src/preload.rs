@@ -97,6 +97,37 @@ pub(crate) struct PreloadInfo {
     held: bool,
 }
 
+/// The preloads without the API's state ([`crate::ApiState::preload_holds`]):
+/// what a `paths:` entry with `sourceOnDemand: no` is held and let go with.
+#[derive(Clone)]
+pub struct PreloadHolds {
+    preloads: Arc<Preloads>,
+    hub: Arc<Hub>,
+    wait: Duration,
+}
+
+impl std::fmt::Debug for PreloadHolds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreloadHolds")
+    }
+}
+
+impl PreloadHolds {
+    pub(crate) fn new(preloads: Arc<Preloads>, hub: Arc<Hub>, wait: Duration) -> Self {
+        Self { preloads, hub, wait }
+    }
+
+    /// Reads the stream `name` from now on, until [`Self::release`] or `stop`.
+    pub fn hold(&self, name: &str, stop: &CancellationToken) {
+        self.preloads.keep(&self.hub, vec![(name.to_owned(), String::new())], self.wait, stop);
+    }
+
+    /// Lets the stream `name` go, when it is held.
+    pub fn release(&self, name: &str) -> bool {
+        self.preloads.release(name)
+    }
+}
+
 /// The preloads of one server, by stream name.
 pub(crate) struct Preloads {
     entries: Mutex<HashMap<String, Entry>>,

@@ -53,6 +53,13 @@ async fn dry_run(api: SocketAddr, name: &str) -> Value {
     reply.json()
 }
 
+/// The streams the server holds open without a reader.
+async fn held(api: SocketAddr) -> Vec<String> {
+    let reply = Request::new("GET", "/api/preload").auth(API_USER, API_PASS).send(api).await;
+    assert_eq!(reply.status, 200);
+    reply.json().as_object().map(|map| map.keys().cloned().collect()).unwrap_or_default()
+}
+
 const PATTERN: &str = "~%5Ecam(%5Cd%2B)%24";
 const NOT_FOUND: &str = "RTSP/1.0 404 Not Found";
 
@@ -93,6 +100,8 @@ async fn a_change_through_the_api_reaches_the_streams() {
     let (status, reply) = change(api, "POST", "door", json!({"source": source("1")})).await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(streams(api).await, ["door", "fixed"]);
+    // MediaMTX's default, `sourceOnDemand: no`: pulled without a reader.
+    wait_for("the added entry is held", async || held(api).await == ["door"]).await;
     assert_eq!(probe(&tools, &url("door")).await, "h264,640,360");
     let (status, reply) = change(api, "PATCH", "door", json!({"source": source("2")})).await;
     assert_eq!(status, 200, "{reply}");
@@ -101,6 +110,7 @@ async fn a_change_through_the_api_reaches_the_streams() {
     let (status, reply) = change(api, "DELETE", "door", Value::Null).await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(streams(api).await, ["fixed"], "the deleted entry's stream is gone");
+    assert!(held(api).await.is_empty(), "and its hold with it");
 
     // A name `streams:` gives a source cannot be given one again, as at start.
     let (status, reply) = change(api, "POST", "fixed", json!({"source": source("2")})).await;

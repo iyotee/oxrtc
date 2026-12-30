@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use oxrtc_api::config::{Config, PathsSection};
-use oxrtc_api::{ApiState, PathsBackend, PathsFailure};
+use oxrtc_api::{ApiState, PathsBackend, PathsFailure, PreloadHolds};
 use oxrtc_core::Hub;
 use oxrtc_core::paths::Origin;
 use tokio_util::sync::CancellationToken;
@@ -46,7 +46,7 @@ pub(crate) struct LivePaths {
     base: Config,
     state: Mutex<State>,
     /// What holds a source open; set once the API exists.
-    holds: OnceLock<(ApiState, CancellationToken)>,
+    holds: OnceLock<(PreloadHolds, CancellationToken)>,
 }
 
 impl std::fmt::Debug for LivePaths {
@@ -77,16 +77,16 @@ impl LivePaths {
     }
 
     /// Gives it the API's holds, for the entries with `sourceOnDemand: no`.
-    pub(crate) fn attach(&self, api: ApiState, stop: CancellationToken) {
-        let _ = self.holds.set((api, stop));
+    pub(crate) fn attach(&self, api: &ApiState, stop: CancellationToken) {
+        let _ = self.holds.set((api.preload_holds(), stop));
     }
 
     fn hold(&self, name: &str, hold: bool) {
-        let Some((api, stop)) = self.holds.get() else { return };
+        let Some((holds, stop)) = self.holds.get() else { return };
         if hold {
-            api.hold_preloads(vec![(name.to_owned(), String::new())], stop);
+            holds.hold(name, stop);
         } else {
-            api.release_preload(name);
+            holds.release(name);
         }
     }
 
