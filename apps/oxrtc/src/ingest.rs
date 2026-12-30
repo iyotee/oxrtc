@@ -13,16 +13,20 @@ use oxrtc_core::{
 /// The protocol's name in the registry's policies.
 const RTSP: &str = "rtsp";
 
-/// The authorizer of the registry: HTTP ingest is let in as the API let it
-/// in. A request of `POST /api/stream.ts` reaches the registry only after the
-/// API's own credential (and its `api.allow_ingest`) passed, so asking for a
-/// second one would make every sender carry two; every other protocol is
-/// judged by the static rules of `rtsp.publish*`.
+/// The name of WHIP and `/api/ws?dst=` publishers in the registry's policies.
+pub(crate) const WHIP: &str = "whip";
+
+/// The authorizer of the registry: what comes through the API is let in as the
+/// API let it in. A request of `POST /api/stream.ts` or of a WebRTC publisher
+/// reaches the registry only after the API's own credential and permission
+/// passed (with `api.allow_ingest` for the first), so asking for a second one
+/// would make every sender carry two; every other protocol is judged by the
+/// static rules of `rtsp.publish*`.
 struct Gate(StaticAuthorizer);
 
 impl Authorizer for Gate {
     fn authorize(&self, request: &AuthRequest<'_>) -> Verdict {
-        if request.protocol == oxrtc_api::INGEST_PROTOCOL {
+        if request.protocol == oxrtc_api::INGEST_PROTOCOL || request.protocol == WHIP {
             return Verdict::Allow { user: None };
         }
         self.0.authorize(request)
@@ -57,7 +61,10 @@ pub(crate) fn build(config: &Config, hub: &Arc<Hub>) -> Arc<Ingest> {
     }
     .with_policy(RTSP, publish.policy)
     // Into the streams that exist, as go2rtc's `POST /api/stream.ts?dst=`.
-    .with_policy(oxrtc_api::INGEST_PROTOCOL, PublishPolicy::Streams);
+    .with_policy(oxrtc_api::INGEST_PROTOCOL, PublishPolicy::Streams)
+    // And a WebRTC publisher's, go2rtc's rule too: a name the file does not
+    // declare is `404` (MediaMTX makes a path).
+    .with_policy(WHIP, PublishPolicy::Streams);
     Ingest::builder(hub.clone()).config(settings).authorizer(Arc::new(Gate(authorizer))).build()
 }
 

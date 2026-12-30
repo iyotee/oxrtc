@@ -23,6 +23,10 @@ pub mod ns {
     pub const TPTZ: &str = "http://www.onvif.org/ver20/ptz/wsdl";
     /// The Events service (`tev`).
     pub const TEV: &str = "http://www.onvif.org/ver10/events/wsdl";
+    /// WS-Topics (`wstop`), the namespace of a `TopicSet`.
+    pub const WSTOP: &str = "http://docs.oasis-open.org/wsn/t-1";
+    /// ONVIF's topic namespace (`tns1`).
+    pub const TNS1: &str = "http://www.onvif.org/ver10/topics";
     /// WS-BaseNotification (`wsnt`).
     pub const WSNT: &str = "http://docs.oasis-open.org/wsn/b-2";
     /// WS-Addressing (`wsa`).
@@ -49,6 +53,8 @@ pub fn prefix_for(uri: &str) -> Option<&'static str> {
         ns::TIMG => Some("timg"),
         ns::TPTZ => Some("tptz"),
         ns::TEV => Some("tev"),
+        ns::WSTOP => Some("wstop"),
+        ns::TNS1 => Some("tns1"),
         ns::WSNT => Some("wsnt"),
         ns::WSA => Some("wsa"),
         ns::WSD => Some("d"),

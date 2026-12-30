@@ -6,20 +6,20 @@ use crate::attr::{AttrError, Attrs};
 use crate::define::{Context, Variables};
 use crate::error::ParseError;
 use crate::limits::Limits;
-use crate::media::{
-    ByteRange, DateRange, ExtraAttr, Key, KeyMethod, Map, Marker, MarkerKind, Media, PlaylistType, Quirks, Segment,
-    Start,
-};
+use crate::ll::{OpenSegment, Part};
+use crate::ll_parse::{self, byte_range, resolve_range};
+use crate::media::{ByteRange, Key, Map, Marker, MarkerKind, Media, PlaylistType, Quirks, Segment, Start};
 use crate::parse::split_tag;
-use crate::text::{self, Lines};
+use crate::tags;
+use crate::text::{self, Lines, cut};
 use crate::time;
 
 /// The most key formats in force at once.
 const MAX_KEY_FORMATS: usize = 8;
 /// The longest vendor tag value kept.
 const MAX_MARKER_VALUE: usize = 512;
-/// The longest method name kept when it is not one of the four.
-const MAX_METHOD_NAME: usize = 32;
+/// The most preload hints kept (the specification allows one of each type).
+const MAX_HINTS: usize = 8;
 
 /// The tags of the segment being read, until its URI line.
 #[derive(Default)]
@@ -30,6 +30,7 @@ struct Pending {
     discontinuity: bool,
     program_date_time: Option<i64>,
     gap: bool,
+    parts: Vec<Part>,
 }
 
 struct State<'l> {
@@ -42,6 +43,8 @@ struct State<'l> {
     keys_shared: Arc<[Key]>,
     bitrate: Option<u64>,
     saw_media_sequence: bool,
+    /// The parts read so far, in every segment.
+    parts: usize,
 }
 
 pub(crate) fn parse(text: &str, limits: &Limits, ctx: &Context<'_>, quirks: Quirks) -> Result<Media, ParseError> {
@@ -55,6 +58,7 @@ pub(crate) fn parse(text: &str, limits: &Limits, ctx: &Context<'_>, quirks: Quir
         keys_shared: Arc::from(Vec::new()),
         bitrate: None,
         saw_media_sequence: false,
+        parts: 0,
     };
     let mut saw_version = false;
     for (no, raw) in Lines::new(text) {
@@ -83,52 +87,6 @@ pub(crate) fn parse(text: &str, limits: &Limits, ctx: &Context<'_>, quirks: Quir
     Ok(state.finish(saw_version))
 }
 
-/// `n` or `n@o`.
-fn byte_range(value: &str) -> Option<(u64, Option<u64>)> {
-    match value.split_once('@') {
-        Some((n, o)) => Some((text::uint(n)?, Some(text::uint(o)?))),
-        None => Some((text::uint(value)?, None)),
-    }
-}
-
-pub(crate) fn cut(value: &str, max: usize) -> String {
-    let mut end = value.len().min(max);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value.get(..end).unwrap_or("").to_owned()
-}
-
-/// The key an `EXT-X-KEY` or `EXT-X-SESSION-KEY` describes.
-pub(crate) fn key_from(attrs: &Attrs<'_>, no: usize) -> Result<Key, ParseError> {
-    let method = match attrs.str("METHOD").ok_or(ParseError::line(no, "a key without a method"))? {
-        "NONE" => KeyMethod::None,
-        "AES-128" => KeyMethod::Aes128,
-        "SAMPLE-AES" => KeyMethod::SampleAes,
-        "SAMPLE-AES-CTR" => KeyMethod::SampleAesCtr,
-        other => KeyMethod::Other(cut(other, MAX_METHOD_NAME)),
-    };
-    let iv = match attrs.get("IV") {
-        Some(iv) => {
-            let bytes = iv.as_hex().filter(|b| b.len() <= 16).ok_or(ParseError::line(no, "an unreadable IV"))?;
-            let mut padded = [0u8; 16];
-            let skip = 16 - bytes.len();
-            for (slot, byte) in padded.iter_mut().skip(skip).zip(&bytes) {
-                *slot = *byte;
-            }
-            Some(padded)
-        }
-        None => None,
-    };
-    Ok(Key {
-        method,
-        uri: attrs.str("URI").map(str::to_owned),
-        iv,
-        key_format: attrs.str("KEYFORMAT").map(str::to_owned),
-        key_format_versions: attrs.str("KEYFORMATVERSIONS").map(str::to_owned),
-    })
-}
-
 impl State<'_> {
     fn attrs<'a>(&self, no: usize, value: &'a str) -> Result<Attrs<'a>, ParseError> {
         Attrs::parse(value, self.limits.max_attributes).map_err(|e: AttrError| ParseError::line(no, e.reason()))
@@ -148,6 +106,26 @@ impl State<'_> {
             },
             "EXT-X-MAP" => self.map_tag(no, value)?,
             "EXT-X-KEY" => self.key_tag(no, value)?,
+            "EXT-X-PART" => self.part_tag(no, value)?,
+            "EXT-X-PART-INF" => self.media.part_target_us = ll_parse::part_target(&self.attrs(no, value)?),
+            "EXT-X-SERVER-CONTROL" => {
+                self.media.server_control = Some(ll_parse::server_control(&self.attrs(no, value)?));
+            }
+            "EXT-X-PRELOAD-HINT" => {
+                if let Some(hint) = ll_parse::preload_hint(&self.attrs(no, value)?, no)?
+                    && self.media.preload_hints.len() < MAX_HINTS
+                {
+                    self.media.preload_hints.push(hint);
+                }
+            }
+            "EXT-X-RENDITION-REPORT" => {
+                if let Some(report) = ll_parse::rendition_report(&self.attrs(no, value)?)
+                    && self.media.rendition_reports.len() < self.limits.max_variants
+                {
+                    self.media.rendition_reports.push(report);
+                }
+            }
+            "EXT-X-SKIP" => self.skip_tag(no, value)?,
             "EXT-X-BITRATE" => self.bitrate = text::uint(value).or(self.bitrate),
             "EXT-X-VERSION" => self.media.version = text::uint(value).and_then(|v| u8::try_from(v).ok()),
             "EXT-X-TARGETDURATION" => {
@@ -227,7 +205,7 @@ impl State<'_> {
 
     fn key_tag(&mut self, no: usize, value: &str) -> Result<(), ParseError> {
         let attrs = self.attrs(no, value)?;
-        let key = key_from(&attrs, no)?;
+        let key = tags::key_from(&attrs, no)?;
         match self.keys.iter().position(|k| k.format() == key.format()) {
             Some(at) => {
                 if let Some(slot) = self.keys.get_mut(at) {
@@ -249,48 +227,7 @@ impl State<'_> {
             return Err(ParseError::Limit { what: "date ranges", limit: self.limits.max_dateranges });
         }
         let attrs = self.attrs(no, value)?;
-        let (Some(id), Some(start)) = (attrs.str("ID"), attrs.str("START-DATE")) else {
-            return Err(ParseError::line(no, "a date range without an ID and a START-DATE"));
-        };
-        let own = |name: &str| attrs.str(name).map(str::to_owned);
-        let mut range = DateRange {
-            id: id.to_owned(),
-            class: own("CLASS"),
-            start_date: start.to_owned(),
-            start_us: time::parse(start),
-            end_date: own("END-DATE"),
-            duration_us: attrs.get("DURATION").and_then(|a| a.as_micros()),
-            planned_duration_us: attrs.get("PLANNED-DURATION").and_then(|a| a.as_micros()),
-            cue: own("CUE"),
-            scte35_cmd: own("SCTE35-CMD"),
-            scte35_out: own("SCTE35-OUT"),
-            scte35_in: own("SCTE35-IN"),
-            end_on_next: attrs.yes("END-ON-NEXT"),
-            extra: Vec::new(),
-        };
-        const KNOWN: [&str; 11] = [
-            "ID",
-            "CLASS",
-            "START-DATE",
-            "END-DATE",
-            "DURATION",
-            "PLANNED-DURATION",
-            "CUE",
-            "SCTE35-CMD",
-            "SCTE35-OUT",
-            "SCTE35-IN",
-            "END-ON-NEXT",
-        ];
-        for attr in &attrs {
-            if !KNOWN.iter().any(|k| attr.name.eq_ignore_ascii_case(k)) {
-                range.extra.push(ExtraAttr {
-                    name: attr.name.to_owned(),
-                    value: attr.value.to_owned(),
-                    quoted: attr.quoted,
-                });
-            }
-        }
-        self.media.dateranges.push(range);
+        self.media.dateranges.push(tags::daterange(&attrs, no)?);
         Ok(())
     }
 
@@ -306,6 +243,45 @@ impl State<'_> {
         Ok(())
     }
 
+    fn part_tag(&mut self, no: usize, value: &str) -> Result<(), ParseError> {
+        if self.parts >= self.limits.max_parts {
+            return Err(ParseError::Limit { what: "parts", limit: self.limits.max_parts });
+        }
+        let tag = ll_parse::part(&self.attrs(no, value)?, no)?;
+        let byte_range = tag.range.map(|range| {
+            // The previous part of this segment, or the last of the one before.
+            let previous = self.pending.parts.last().or_else(|| self.media.segments.last()?.parts.last());
+            let previous = previous.filter(|p| p.uri == tag.uri).and_then(|p| p.byte_range);
+            let (resolved, found) = resolve_range(range, previous);
+            if !found {
+                self.media.quirks.orphan_byte_ranges += 1;
+            }
+            resolved
+        });
+        self.parts += 1;
+        self.pending.parts.push(Part {
+            uri: tag.uri,
+            duration_us: tag.duration_us,
+            independent: tag.independent,
+            byte_range,
+            gap: tag.gap,
+        });
+        Ok(())
+    }
+
+    /// `EXT-X-SKIP` stands where the skipped segments stood: before any other.
+    fn skip_tag(&mut self, no: usize, value: &str) -> Result<(), ParseError> {
+        if self.media.skip.is_some() || !self.media.segments.is_empty() {
+            return Err(ParseError::line(no, "a skip that is not before the segments"));
+        }
+        let skip = ll_parse::skip(&self.attrs(no, value)?, no)?;
+        if skip.segments > self.limits.max_segments as u64 {
+            return Err(ParseError::Limit { what: "segments", limit: self.limits.max_segments });
+        }
+        self.media.skip = Some(skip);
+        Ok(())
+    }
+
     /// A URI line: the segment the tags before it describe.
     fn segment(&mut self, uri: &str) -> Result<(), ParseError> {
         let pending = std::mem::take(&mut self.pending);
@@ -313,7 +289,8 @@ impl State<'_> {
             self.media.quirks.stray_uris += 1;
             return Ok(());
         };
-        if self.media.segments.len() >= self.limits.max_segments {
+        let skipped = self.media.skip.as_ref().map_or(0, |s| s.segments);
+        if (self.media.segments.len() as u64).saturating_add(skipped) >= self.limits.max_segments as u64 {
             return Err(ParseError::Limit { what: "segments", limit: self.limits.max_segments });
         }
         let range = match pending.range {
@@ -345,11 +322,24 @@ impl State<'_> {
             gap: pending.gap,
             bitrate_kbps: self.bitrate,
             over_target: false,
+            parts: pending.parts,
         });
         Ok(())
     }
 
     fn finish(mut self, saw_version: bool) -> Media {
+        let pending = std::mem::take(&mut self.pending);
+        if !pending.parts.is_empty() {
+            self.media.open = Some(OpenSegment {
+                parts: pending.parts,
+                map: self.map.take(),
+                keys: Arc::clone(&self.keys_shared),
+                discontinuity: pending.discontinuity,
+                program_date_time_us: pending.program_date_time,
+                bitrate_kbps: self.bitrate,
+                gap: pending.gap,
+            });
+        }
         let quirks = &mut self.media.quirks;
         quirks.no_version = !saw_version;
         quirks.no_media_sequence = !self.saw_media_sequence;

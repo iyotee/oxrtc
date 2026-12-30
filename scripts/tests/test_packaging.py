@@ -83,7 +83,7 @@ class Workflow(unittest.TestCase):
     def test_the_assets_and_the_images_are_signed_keylessly(self):
         self.assertIn("cosign sign-blob --yes --bundle", RELEASE)
         self.assertIn('cosign sign --yes', RELEASE)
-        self.assertEqual(RELEASE.count("id-token: write"), 2, "the two jobs that sign, and no other")
+        self.assertEqual(RELEASE.count("id-token: write"), 3, "the three jobs that sign, and no other")
         self.assertNotIn("--key", RELEASE)
         self.assertNotIn("COSIGN_PRIVATE_KEY", RELEASE)
 
@@ -96,15 +96,41 @@ class Workflow(unittest.TestCase):
         # guard leaves a tag that has a release alone: a release made before the
         # images were pushed and signed would make a failure of theirs final.
         release = RELEASE.split("\n  release:\n", 1)[1]
-        self.assertRegex(release, r"needs: \[publish, images\]")
+        self.assertRegex(release, r"needs: \[guard, publish, images, app\]")
+        # A skipped app passes only when the tag holds none: a failed or skipped
+        # build of an app that is there makes no release.
+        self.assertIn("needs.guard.outputs.app != 'true' && needs.app.result == 'skipped'", release)
+        self.assertIn("needs.publish.result == 'success' && needs.images.result == 'success'", release)
         self.assertIn("gh release create", release)
         self.assertEqual(RELEASE.count("gh release create"), 1)
         self.assertNotIn("gh release create", RELEASE.split("\n  release:\n", 1)[0])
         publish = RELEASE.split("\n  publish:\n", 1)[1].split("\n  smoke:\n", 1)[0]
         self.assertNotIn("contents: write", publish)
 
+    def test_the_app_image_runs_on_both_architectures_before_it_is_pushed(self):
+        smoke = RELEASE.split("\n  app-smoke:\n", 1)[1].split("\n  app:\n", 1)[0]
+        self.assertIn("arch: [amd64, arm64]", smoke)
+        self.assertIn("scripts/addon_smoke.sh", smoke)
+        self.assertNotIn("push: true", smoke)
+        app = RELEASE.split("\n  app:\n", 1)[1].split("\n  release:\n", 1)[0]
+        self.assertIn("needs: [checksums, app-smoke, images]", app)
+        self.assertIn("needs.app-smoke.result == 'success'", app)
+
+    def test_a_manual_run_publishes_no_app_image(self):
+        # The registry is the job's own unless a tag was pushed, and the login
+        # and the attestation go with the tag; the signature is verified either
+        # way, against this workflow's identity.
+        app = RELEASE.split("\n  app:\n", 1)[1].split("\n  release:\n", 1)[0]
+        self.assertIn("PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}", app)
+        self.assertIn("base=localhost:5000/oxrtc", app)
+        for action in ("docker/login-action", "actions/attest"):
+            step = app[: app.index(action)].rsplit("\n      - ", 1)[-1] + app[app.index(action) :].split("\n      - ", 1)[0]
+            self.assertIn("if: env.PUBLISH == 'true'", step, action)
+        self.assertIn('cosign verify "$SIGNED"', app)
+        self.assertIn('--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF"', app)
+
     def test_the_images_are_pushed_only_after_every_image_has_run(self):
-        images = RELEASE.split("\n  images:\n", 1)[1].split("\n  release:\n", 1)[0]
+        images = RELEASE.split("\n  images:\n", 1)[1].split("\n  app-smoke:\n", 1)[0]
         self.assertRegex(images, r"needs: \[checksums, smoke\]")
         self.assertIn("github.event_name == 'push'", images)
         smoke = RELEASE.split("\n  smoke:\n", 1)[1].split("\n  images:\n", 1)[0]
