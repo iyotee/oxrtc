@@ -1609,7 +1609,7 @@
         },
         "ingest_max_mbit": {
           "default": 100,
-          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest",
+          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut; a sender that was quiet may write one second's worth at once, no more. go2rtc and MediaMTX bound no ingest",
           "maximum": 10000,
           "minimum": 1,
           "type": "integer"
