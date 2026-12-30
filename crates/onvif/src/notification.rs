@@ -77,7 +77,10 @@ pub fn item<'a>(items: &'a Items, name: &str) -> Option<&'a str> {
 /// and the prefix of its first segment replaced by `tns1` when `chain` binds it
 /// to ONVIF's topic namespace. Other prefixes stay as the camera wrote them.
 pub fn canonical_topic(chain: &[&Node], text: &str) -> String {
-    let text: String = text.trim().trim_end_matches(['/', '.']).chars().take(MAX_TOPIC).collect();
+    // Cut first, then trim: trimming first would leave a `/` the cut uncovers,
+    // and reading the written topic again would give another one.
+    let text: String = text.trim().chars().take(MAX_TOPIC).collect();
+    let text = text.trim_end_matches(|c: char| c == '/' || c == '.' || c.is_whitespace()).to_string();
     let end = text.find('/').unwrap_or(text.len());
     let (head, tail) = text.split_at(end);
     let is_onvif = head.contains(':') && resolve_qname(chain, head).is_some_and(|q| q.ns.as_deref() == Some(ns::TNS1));
