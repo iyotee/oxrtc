@@ -9604,6 +9604,8 @@ per destination; a reload that left `stdout` and came back to it opened the proc
 service is nowhere, instead of the service's log file; the exit waited for ever for a sink that takes nothing (the unread
 pipe of D38), and now leaves it after 2 s; and a path that is not a plain file (`/dev/null`, `/dev/stdout` in a container)
 would have been renamed by a rotation, and is now only written to.
+`--validate-conf` also said a configuration was valid whose log file a start refuses: it now asks, without creating
+anything (a directory that is not writable is still only seen by the start).
 
 ## D145 - TLS verified by default for Home Assistant, a token only to its own host, read from its file at each connection, and a ban-safe count of wrong logins (N-HASS HASAPI2, 2026-12-15)
 

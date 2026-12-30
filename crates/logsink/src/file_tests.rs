@@ -188,3 +188,18 @@ fn a_device_is_written_to_and_never_rotated() {
     }
     assert_eq!(sink.take_notice(), None);
 }
+
+#[test]
+fn a_probe_says_what_an_open_would_refuse_and_creates_nothing() {
+    let root = std::env::temp_dir().join(format!("oxrtc-logprobe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(probe(&root).unwrap_err().to_string().contains("cannot open the log file"), "a directory");
+    assert!(probe(&root.join("a/b/o.log")).is_err(), "two levels short");
+    assert!(probe(Path::new("")).is_err());
+    probe(&root.join("o.log")).unwrap();
+    probe(&root.join("made/o.log")).unwrap();
+    probe(Path::new("o.log")).unwrap();
+    assert!(!root.join("o.log").exists() && !root.join("made").exists(), "nothing created");
+    std::fs::remove_dir_all(root).unwrap();
+}

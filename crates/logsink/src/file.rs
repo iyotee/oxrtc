@@ -24,6 +24,25 @@ use crate::sink::Sink;
 /// How often a problem with the file is said in the log.
 const SAY_EVERY: Duration = Duration::from_secs(60);
 
+/// Whether [`FileSink::open`] can open `path`, as far as that can be told
+/// without creating or changing anything (`--validate-conf`): a directory, a
+/// file that cannot be appended to, or a directory two levels short.
+pub fn probe(path: &Path) -> io::Result<()> {
+    let missing = |p: &Path| !p.as_os_str().is_empty() && !p.exists();
+    match std::fs::metadata(path) {
+        // A pipe is left alone: opening one waits for its reader.
+        Ok(found) if !found.is_file() && !found.is_dir() => Ok(()),
+        Ok(_) => OpenOptions::new().append(true).open(path).map(drop),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match path.parent() {
+            _ if path.as_os_str().is_empty() => Err(e),
+            Some(parent) if missing(parent) && parent.parent().is_some_and(missing) => Err(e),
+            _ => Ok(()),
+        },
+        Err(e) => Err(e),
+    }
+    .map_err(|e| with_path(path, &e))
+}
+
 /// A file the log appends to, rotated at a size if it is a plain file.
 #[derive(Debug)]
 pub struct FileSink {
