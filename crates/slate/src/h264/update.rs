@@ -1,31 +1,35 @@
 //! The P picture that changes the text (ITU-T H.264, 7.3.4 and 7.3.5): the
-//! macroblocks whose samples differ from the picture before are `I_PCM`
+//! macroblocks whose samples differ from the picture before are intra
 //! macroblocks of the new canvas, every other one is skipped.
 //!
 //! A slice of P macroblocks is a run of `mb_skip_run` (skipped macroblocks)
 //! followed by one coded macroblock, repeated; when the last macroblock of the
-//! picture is coded no run follows it. An `I_PCM` macroblock in a P slice has
-//! `mb_type` 5 + 25 = 30 (table 7-13). It is lossless, so the picture the
-//! decoder holds is the new canvas exactly, and deblocking is off, so a
-//! skipped macroblock next to a coded one keeps its samples. Skipped
-//! macroblocks predict a zero motion vector whatever their neighbours are: an
-//! intra neighbour counts as a zero vector with no reference (8.4.1.1 and
-//! 8.4.1.3), so the median of zeros is zero.
+//! picture is coded no run follows it. A coded macroblock is the IDR picture's
+//! (predicted with DC levels, or `I_PCM`), its `mb_type` raised by 5 (table
+//! 7-13); intra prediction reads the neighbours' samples whether they were
+//! coded or skipped (`constrained_intra_pred_flag` 0), and both are the new
+//! canvas's. Either kind is lossless, so the picture the decoder holds is the
+//! new canvas exactly, and deblocking is off, so a skipped macroblock next to a
+//! coded one keeps its samples. Skipped macroblocks predict a zero motion
+//! vector whatever their neighbours are: an intra neighbour counts as a zero
+//! vector with no reference (8.4.1.1 and 8.4.1.3), so the median of zeros is
+//! zero.
 //!
-//! A clock that changes one digit a second costs one or two macroblocks of 385
-//! bytes; the whole line costs the line's macroblocks. The caller compares the
-//! result with an IDR picture and sends the smaller.
+//! A clock that changes one digit a second costs a few tens of bytes; a whole
+//! new line costs the line's macroblocks. The caller compares the result with
+//! an IDR picture and sends the smaller.
 
 use super::bitwriter::{BitWriter, nal_unit};
+use super::dc;
 use super::params::{LOG2_MAX_FRAME_NUM, Params};
-use super::picture::pcm_samples;
+use super::picture::Neighbours;
 use crate::canvas::Canvas;
 
 /// `nal_ref_idc` of the slate's pictures.
 const REF_IDC: u8 = 2;
 
-/// `mb_type` of an `I_PCM` macroblock in a P slice.
-const P_SLICE_PCM: u32 = 30;
+/// What a P slice adds to the `mb_type` of an intra macroblock (table 7-13).
+const INTRA_IN_P: u32 = 5;
 
 /// The macroblocks of `new` that differ from `old`, in raster order, as
 /// (column, row). Canvases of different sizes have none to compare: every
@@ -85,11 +89,7 @@ pub fn encode_update(params: &Params, old: &Canvas, new: &Canvas, frame_num: u32
         return None;
     }
     let list = changed(old, new);
-    // The cheapest bound before any bit is written: a macroblock is 385 bytes.
-    if list.len().saturating_mul(385) > limit {
-        return None;
-    }
-    let mut w = BitWriter::with_capacity(list.len() * 400 + 32);
+    let mut w = BitWriter::with_capacity(limit.min(list.len() * 64) + 32);
     w.ue(0); // first_mb_in_slice
     w.ue(0); // slice_type: P
     w.ue(u32::from(params.pps_id));
@@ -99,12 +99,14 @@ pub fn encode_update(params: &Params, old: &Canvas, new: &Canvas, frame_num: u32
     w.bit(false); // adaptive_ref_pic_marking_mode_flag
     w.se(0); // slice_qp_delta
     w.ue(1); // disable_deblocking_filter_idc
+    let mut around = Neighbours::new(mbw, mbh);
     let mut next = 0usize;
     for (mx, my) in &list {
         let at = my * mbw + mx;
         w.ue(u32::try_from(at - next).ok()?); // mb_skip_run
-        w.ue(P_SLICE_PCM);
-        pcm_samples(&mut w, new, *mx, *my);
+        if !around.write(&mut w, new, INTRA_IN_P, (*mx, *my), dc::levels(new, *mx, *my)) || w.bit_len() / 8 > limit {
+            return None;
+        }
         next = at + 1;
     }
     if next < mbw * mbh {
@@ -142,14 +144,27 @@ mod tests {
         assert!(!list.is_empty() && list.len() <= 6, "{} macroblocks", list.len());
         let update = encode_update(&params, &old, &new, 1, 1 << 20).unwrap();
         assert!(update.len() < 385 * list.len() + 64, "{} bytes", update.len());
-        assert!(update.len() > 385 * list.len(), "the samples are in the picture");
+        assert!(update.len() > 385 * list.len(), "text off the 8-pixel grid is in the picture verbatim");
+    }
+
+    #[test]
+    fn a_changed_digit_on_the_grid_costs_tens_of_bytes() {
+        let params = Params::after_camera(None, (1920, 1080));
+        let drawn = |text: &str| {
+            let mut canvas = Canvas::new(1920, 1080, Rgb(0x20, 0x20, 0x20)).unwrap();
+            canvas.draw_text(text, Rgb(0xE0, 0xE0, 0xE0));
+            canvas
+        };
+        let (old, new) = (drawn("OFFLINE\n3 min 05 s"), drawn("OFFLINE\n3 min 06 s"));
+        let update = encode_update(&params, &old, &new, 1, 1 << 20).unwrap();
+        assert!(update.len() < 400, "{} bytes", update.len());
     }
 
     #[test]
     fn the_limit_refuses_instead_of_cutting() {
         let params = Params::after_camera(None, (640, 360));
         let (old, new) = (drawn("OFFLINE"), drawn("A DIFFERENT TEXT ALTOGETHER"));
-        assert!(encode_update(&params, &old, &new, 1, 500).is_none());
+        assert!(encode_update(&params, &old, &new, 1, 100).is_none());
         assert!(encode_update(&params, &old, &new, 1, 1 << 20).is_some());
     }
 

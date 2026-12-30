@@ -167,6 +167,12 @@ impl Template {
         })
     }
 
+    /// Whether the text holds `$MTX_QUERY`.
+    #[must_use]
+    pub fn uses_query(&self) -> bool {
+        pieces(&self.text, MAX_CAPTURES).any(|(_, _, piece)| matches!(piece, Piece::Query))
+    }
+
     /// Whether a placeholder stands in the scheme or the authority of a URL
     /// (`scheme://user:password@host:port/...`; a text with no `://` is read
     /// as if its authority began at its first byte): where a client's text

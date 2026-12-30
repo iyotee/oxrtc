@@ -24,9 +24,10 @@
 //!   `pathDefaults:`) decides for both.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use oxrtc_api::config::{Config, NameKind, PathPartial, PathValue, name_kind, path_effective};
-use oxrtc_core::paths::{PathContext, PathKey, Template};
+use oxrtc_core::paths::{PathContext, PathKey, PathTable, Template};
 use oxrtc_core::spec::SourceSpec;
 
 /// What a source template is expanded with to prove it builds.
@@ -35,7 +36,7 @@ const SAMPLE_NAME: &str = "sample/name";
 const SAMPLE_QUERY: &str = "a=b";
 
 /// What the two sections ask of the hub.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Plan {
     /// Streams to create, in order: the file's `streams:` first, then the
     /// literal `paths:` entries that give sources.
@@ -46,6 +47,9 @@ pub struct Plan {
     pub entries: usize,
     /// Of those, the ones that are a pattern or the `all_others` alias.
     pub patterns: usize,
+    /// The two sections as the hub's path table (`Hub::set_paths`), which
+    /// makes a pattern's stream when a client asks for a name it matches.
+    pub table: Option<Arc<PathTable>>,
     /// What the file asks and this build does not serve yet, said once each.
     pub notes: Vec<String>,
 }
@@ -141,13 +145,10 @@ pub fn plan(config: &Config) -> Result<Plan, String> {
             plan.held.insert(name.clone());
         }
     }
-    if plan.patterns > 0 {
-        plan.notes.push(format!(
-            "paths: {} pattern or all_others {} read and checked; the names they match are served once the hub resolves them (N-PATHS-REGEX PC3)",
-            plan.patterns,
-            if plan.patterns == 1 { "entry" } else { "entries" }
-        ));
-    }
+    // The rules of a whole table (a pattern's source on demand, `$G` groups,
+    // a capture in a source's host), in MediaMTX's words where they are its.
+    let table = oxrtc_api::core_table(&config.paths).map_err(|why| format!("paths: {why}"))?;
+    plan.table = Some(Arc::new(table));
     Ok(plan)
 }
 

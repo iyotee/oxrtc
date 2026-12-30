@@ -355,6 +355,16 @@ comments are lost, as go2rtc loses them. `400` when the body is not a map.
 
 ## Streams
 
+### Names that a `paths:` pattern serves
+
+A media route's `src` (`/api/frame.jpeg`, the MJPEG, progressive, segment, HLS,
+WebRTC and WebSocket routes) may name no stream yet: when an entry of `paths:`
+serves the name ([PATHS.md](PATHS.md)), the stream is made for this request,
+listed by `GET /api/streams` while it is used and removed after. `503` past
+`api.max_dynamic_streams` or past 20 new names a second from one address. A
+page of another site makes none, and the routes that read or change a stream
+(`GET`, `DELETE` `/api/streams?src=`, `/api/slate`) never make one.
+
 ### `GET /api/streams`
 
 Every stream: `200 {"<name>": StreamInfo, ...}`; `?src=<name>` one stream
@@ -413,7 +423,8 @@ slate maker. A slate needs a reader to run (as any slate does) and is listed
 as set, `active: false`, until one comes. The same request again changes
 nothing a reader sees; a new text is read by the next slate, so lift one and set
 another to change what a running one says. Not saved in the file, and gone with
-the stream or at a restart.
+the stream or at a restart. A stream made from a `paths:` pattern is not removed
+as unused while its maintenance slate is set.
 
 ### `DELETE /api/slate`
 
@@ -1011,7 +1022,10 @@ for `ffmpeg -re -i file -c copy -f mpegts "http://host:1984/api/stream.ts?dst=ca
 same way). The stream must exist (`stream not found`, `404`, as go2rtc's: a
 `streams:` entry with no source, `camera1:`, is the one made for it); the
 request is read at the pace the sender writes it, with no total size, so a
-live feed is one request. Whatever FFmpeg or a script writes, the stream's
+live feed is one request. On a stream that has a source of its own the push is
+one more source after it, as go2rtc's: readers get the camera's picture while
+the camera answers, and the pushed one when it does not. To have the push and
+nothing else, declare the stream with no source. Whatever FFmpeg or a script writes, the stream's
 readers see tracks and frames as from a camera: H.264 and H.265 with AAC,
 Opus or G.711, read by the transport-stream reader of the `udp://` source
 (D168), and WebRTC, RTSP, HLS, `stream.mp4` and the recorders read them as
@@ -1037,7 +1051,9 @@ no media for 15 s too. A body that is not media this build reads is `400`
 
 The same for any format this build reads, told from the first bytes (go2rtc's
 `magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
-as Annex B, ADTS AAC, WAV, YUV4MPEG2 and Motion JPEG: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
+as Annex B, ADTS AAC and WAV. FLV, YUV4MPEG2, Motion JPEG and multipart JPEG
+are told and refused `415`: no reader of them is built yet (go2rtc reads FLV
+and YUV4MPEG2 pushes). As in: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
 or `-f adts`. The answers, the bounds and `api.allow_ingest` are
 `POST /api/stream.ts`'s; `stream.ts` forces MPEG-TS (a body that is not is `400`),
 `stream` tells it.
@@ -1637,7 +1653,7 @@ connects to nothing and starts nothing, and answers `200` also for a name that w
  "settings": {"max_readers": 3, "on_demand": true, "start_timeout_ms": 10000, "close_after_ms": 10000,
               "override_publisher": true, "use_absolute_timestamp": false, "max_dynamic": 0, "fallback": null},
  "unserved": [{"key": "maxReaders", "family": "general"}], "live": false, "reason": null,
- "notes": ["the hub does not create a stream from a pattern yet (N-PATHS-REGEX PC3): ..."]}
+ "notes": ["the keys listed as unserved are read and checked, and not applied to the stream yet"]}
 ```
 
 `kind` is `plain` (an entry of that exact name), `pattern`, `all_others`, `stream` (a stream of `streams:` or made through

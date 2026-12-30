@@ -61,6 +61,9 @@ impl Origin {
 pub(crate) struct Conn {
     pub(crate) origin: Origin,
     pub(crate) sender: SendRequest<Empty<Bytes>>,
+    /// The address the connection goes to, set by a client that looks at it
+    /// ([`crate::policy`]).
+    pub(crate) peer: Option<std::net::SocketAddr>,
     task: JoinHandle<()>,
 }
 
@@ -147,7 +150,7 @@ impl Fetcher {
         let task = tokio::spawn(async move {
             let _ = connection.await;
         });
-        Ok(Conn { origin, sender, task })
+        Ok(Conn { origin, sender, peer: None, task })
     }
 
     /// The request for the current URL, with the answer to the last

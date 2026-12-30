@@ -8,6 +8,7 @@ use str0m::format::Codec as RtcCodec;
 use str0m::media::{Direction, MediaKind as RtcKind};
 
 use crate::WhepError;
+use crate::candidates::readable;
 use crate::mic_offer::MicOffer;
 use oxrtc_core::h265_receiver::HevcReceiver;
 
@@ -97,7 +98,8 @@ pub fn parse_offer(sdp: &str) -> Result<(SdpOffer, OfferedCodecs), WhepError> {
     // str0m's parse error quotes its parser's state, a memory address of the
     // server among it (`PointerOffset(0x...)`), and it reaches the client: it
     // is not repeated.
-    let offer = SdpOffer::from_sdp_string(sdp).map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?;
+    let offer = SdpOffer::from_sdp_string(&readable(sdp))
+        .map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?;
     let mut seen: Vec<Codec> = Vec::new();
     let mut h265: Vec<HevcReceiver> = Vec::new();
     let mut named: Vec<String> = Vec::new();

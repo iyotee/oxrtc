@@ -21,4 +21,13 @@ pub(super) const KEYS: &[Key] = &[
         with: &[],
         summary: r##"listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does"##,
     },
+    Key {
+        path: "sources.hls_allow_private_targets",
+        kind: Kind::Bool,
+        default: Some(r##"false"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"an HLS playlist may name a target in a more private network than itself"##,
+    },
 ];
