@@ -48,6 +48,8 @@ pub enum Reply {
 type Handler = Arc<dyn Fn(&Req) -> Reply + Send + Sync>;
 
 pub struct Server {
+    /// The address it listens on.
+    pub host: std::net::IpAddr,
     pub port: u16,
     pub requests: Arc<Mutex<Vec<Req>>>,
     pub connections: Arc<AtomicUsize>,
@@ -65,6 +67,15 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         Self::serve(listener, port, handler, None).await
+    }
+
+    /// The same camera on `host`, an address of this machine.
+    pub async fn start_on(host: std::net::IpAddr, handler: impl Fn(&Req) -> Reply + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut server = Self::serve(listener, port, handler, None).await;
+        server.host = host;
+        server
     }
 
     /// The same camera over TLS, with `acceptor`.
@@ -105,11 +116,14 @@ impl Server {
                 });
             }
         });
-        Self { port, requests, connections, task }
+        Self { host: std::net::Ipv4Addr::LOCALHOST.into(), port, requests, connections, task }
     }
 
     pub fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.port)
+        match self.host {
+            std::net::IpAddr::V4(ip) => format!("http://{ip}:{}{path}", self.port),
+            std::net::IpAddr::V6(ip) => format!("http://[{ip}]:{}{path}", self.port),
+        }
     }
 
     pub fn requests(&self) -> Vec<Req> {
@@ -187,6 +201,15 @@ pub fn picture(tag: u8, size: usize) -> Vec<u8> {
 }
 
 /// `HTTP/1.1 200` with a `Content-Length` body.
+/// An address of this machine other than loopback, the one a route to the
+/// outside would leave from (no packet is sent), if it has one.
+pub fn lan_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
 pub fn ok(content_type: &str, body: &[u8]) -> Vec<u8> {
     let mut out = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n", body.len())
         .into_bytes();

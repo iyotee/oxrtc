@@ -24,6 +24,9 @@ pub struct SourcesSection {
     /// `sources.max_listeners`: listening sockets held at once, every
     /// listening source together.
     pub max_listeners: Option<usize>,
+    /// `sources.hls_allow_private_targets`: an HLS playlist may name targets
+    /// in a more private network than its own.
+    pub hls_allow_private_targets: Option<bool>,
 }
 
 impl SourcesSection {
@@ -37,6 +40,12 @@ impl SourcesSection {
         self.max_listeners.unwrap_or(DEFAULT_MAX_LISTENERS)
     }
 
+    /// Whether an HLS playlist may name a target in a more private network
+    /// than its own (`false` by default: D238).
+    pub fn hls_allow_private_targets(&self) -> bool {
+        self.hls_allow_private_targets.unwrap_or(false)
+    }
+
     /// The registry the listening sources take their slots from.
     pub fn registry(&self) -> ListenerRegistry {
         ListenerRegistry::new(self.max_listeners())
@@ -44,13 +53,14 @@ impl SourcesSection {
 }
 
 /// Every key of `sources:`, in the order the documents list them.
-pub const SOURCES_KEYS: [&str; 2] = ["udp_read_buffer_kib", "max_listeners"];
+pub const SOURCES_KEYS: [&str; 3] = ["udp_read_buffer_kib", "max_listeners", "hls_allow_private_targets"];
 
 /// Reads `sources.<key>` into `sources`; whether it is one of its keys.
 pub(super) fn key(sources: &mut SourcesSection, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
     match key {
         "udp_read_buffer_kib" => sources.udp_read_buffer_kib = buffer(value, path)?,
         "max_listeners" => sources.max_listeners = bounded(value, path, MAX_LISTENERS)?,
+        "hls_allow_private_targets" => sources.hls_allow_private_targets = super::always_keys::flag(value, path)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -83,6 +93,7 @@ mod tests {
         let section = SourcesSection::default();
         assert_eq!(section.udp_read_buffer_kib(), DEFAULT_UDP_READ_BUFFER_KIB);
         assert_eq!(section.max_listeners(), DEFAULT_MAX_LISTENERS);
+        assert!(!section.hls_allow_private_targets());
         assert_eq!(section.registry().max(), DEFAULT_MAX_LISTENERS);
     }
 
@@ -92,6 +103,8 @@ mod tests {
         assert!(said.is_empty(), "{said:?}");
         assert_eq!(config.sources.udp_read_buffer_kib(), 16_384);
         assert_eq!(config.sources.registry().max(), 3);
+        let (config, _) = parse("sources:\n  hls_allow_private_targets: true\n").unwrap();
+        assert!(config.sources.hls_allow_private_targets());
         let (config, _) = parse("sources:\n  udp_read_buffer_kib: 0\n").unwrap();
         assert_eq!(config.sources.udp_read_buffer_kib(), 0);
     }

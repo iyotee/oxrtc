@@ -1518,7 +1518,7 @@
         },
         "allow_ingest": {
           "default": false,
-          "description": "(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request",
+          "description": "(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push feeds the stream until its body ends, as one more source after the stream's own: a camera that answers keeps its readers (as go2rtc's), so a stream meant for pushes is declared with no source. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request",
           "type": "boolean"
         },
         "allow_kick": {
@@ -1609,7 +1609,7 @@
         },
         "ingest_max_mbit": {
           "default": 100,
-          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest",
+          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut; a sender that was quiet may write one second's worth at once, no more. go2rtc and MediaMTX bound no ingest",
           "maximum": 10000,
           "minimum": 1,
           "type": "integer"
@@ -3590,6 +3590,11 @@
     "sources": {
       "additionalProperties": false,
       "properties": {
+        "hls_allow_private_targets": {
+          "default": false,
+          "description": "an HLS playlist may name a target in a more private network than itself",
+          "type": "boolean"
+        },
         "max_listeners": {
           "default": 64,
           "description": "listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does",
