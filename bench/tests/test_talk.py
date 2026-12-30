@@ -226,6 +226,13 @@ class Figures(unittest.TestCase):
         self.assertFalse(without["absolute"])  # without the page's own hearing, the figure is the relative one
         self.assertEqual(without["latency_ms"], [])
         self.assertEqual(without["mean_ms"], sum(without["relative_ms"]) / 4)
+        # The camera heard nothing of the first two bursts (the connection was not up yet): each burst it did hear is still
+        # measured from the one it is, not from the first one the page played.
+        from_the_first = [began_ms - 1000 + j * 1000 for j in range(6)]
+        late = talk_mic.latency_figures(got, chosen_format(got), 1000.0, began_ms - 2000, 200, 800, Path("."), from_the_first)
+        for key in ("latency_ms", "relative_ms"):
+            self.assertEqual(len(late[key]), 4, late)
+            self.assertTrue(all(-100 < v < 700 for v in late[key]), late)
 
 
 class Phases(unittest.TestCase):

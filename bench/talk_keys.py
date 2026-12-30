@@ -44,7 +44,7 @@ DEFAULTS = {
     "talk_hostile": {"talkers": 8, "requests": 1000, "window_s": 30, "flood": {"seconds": 10, "speed": 20},
                      "stuck": {"seconds": 15}, "speaker": "pcma", "file_seconds": 30},
 }
-MIC_DEFAULTS = {"modes": ["pcma"], "seconds": 20, "freq": 1000, "burst_ms": 200, "gap_ms": 800}
+MIC_DEFAULTS = {"modes": ["pcma"], "seconds": 20, "freq": 1000, "burst_ms": 200, "gap_ms": 1800}
 
 
 def kind(data: dict) -> str | None:

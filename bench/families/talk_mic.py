@@ -3,13 +3,14 @@
 Headless Edge opens a fake microphone that plays a WAV of tone bursts (clients/mic_bench.mjs), sends it over WebRTC to the
 contender (go2rtc's WebSocket dialect, which both servers speak) and the speaker camera fixture records what arrives. One run
 of the browser a speaker format: a camera that takes A-law (both servers pass the sound through), and one that takes only
-L16 or only AAC (go2rtc converts nothing: "codecs not matched", a failed row; oxrtc adapts in process: its row stands alone, a
-feature win and not a tie). Measured: mic to camera latency by the onset of each burst (relative between contenders with the
+L16 or only AAC (go2rtc converts nothing: "codecs not matched", a failed row; oxrtc adapts L16 in process: its row stands
+alone, a feature win and not a tie; AAC waits for the FFmpeg pipe encoder, F12A4/F12C4, and is refused by both until then). Measured: mic to camera latency by the onset of each burst (relative between contenders with the
 same browser: the fake device's own start-up is in both), fidelity (the tone's SNR), loss, the pace, the server tree's CPU.
 """
 
 from __future__ import annotations
 
+import bisect
 import time
 
 import audio
@@ -25,6 +26,9 @@ MANAGES_SERVER = True
 SCRIPT = CLIENTS / "mic_bench.mjs"
 RATE = 48000
 LEAD_S = 1.0
+#: How far ahead of the page's own hearing a packet may arrive: the page's audio graph hears a sound later than WebRTC takes it,
+#: so a figure can be a few tens of ms below zero. A latency of a whole period minus this or more would read one period low.
+EARLY_MS = 200.0
 #: What the page needs beyond the file's length: the page, the offer, ICE, the answer.
 SETUP_S = 6.0
 
@@ -56,14 +60,20 @@ def latency_figures(talk, fmt, freq: float, gum_wall_ms: float, burst_ms: float,
     if not fmt.is_pcm:
         out["why"] = "the arrival of an onset is read from G.711 and L16 packets only"
         return out
+    start_ms = gum_wall_ms + LEAD_S * 1000  # when the file's first burst plays
     for onset in onsets:
-        k = round((onset - onsets[0]) / period)
         arrival = sa.onset_arrival_wall_ns(talk, fmt, onset)
         if arrival is None:
             continue
-        out["relative_ms"].append(round(arrival / 1e6 - (gum_wall_ms + (LEAD_S + k * period) * 1000), 1))
-        if page_onsets and k < len(page_onsets):
-            out["latency_ms"].append(round(arrival / 1e6 - page_onsets[k], 1))
+        ms = arrival / 1e6
+        # the burst this packet carries is the latest one that had begun by then, not the n-th one heard: the camera misses the
+        # bursts played while the connection was still being made
+        if ms + EARLY_MS >= start_ms:
+            k = int((ms + EARLY_MS - start_ms) // (period * 1000))
+            out["relative_ms"].append(round(ms - (start_ms + k * period * 1000), 1))
+        i = bisect.bisect_right(page_onsets or [], ms + EARLY_MS)
+        if i:
+            out["latency_ms"].append(round(ms - page_onsets[i - 1], 1))
     shown = out["latency_ms"] or out["relative_ms"]
     out["absolute"] = bool(out["latency_ms"])
     out["mean_ms"] = tc.mean(shown)

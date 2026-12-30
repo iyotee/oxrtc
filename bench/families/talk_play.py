@@ -95,7 +95,10 @@ def play_once(run, server, speaker, stream: str, spelling: str, kind: str, value
         thread.start()
         sounded = tc.wait_for_sound(speaker, t0, tc.START_TIMEOUT_S)
         if sounded:
-            tc.wait_for_quiet(speaker, t0, 2.0, seconds + tc.START_TIMEOUT_S + SLACK_S)
+            if kind == "live":  # a live sound does not end: each contender is stopped after the same length of it
+                time.sleep(seconds)
+            else:
+                tc.wait_for_quiet(speaker, t0, 2.0, seconds + tc.START_TIMEOUT_S + SLACK_S)
         thread.join(5)
         stopped = server.talk_stop(stream)
         time.sleep(0.5)

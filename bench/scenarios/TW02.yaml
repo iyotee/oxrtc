@@ -4,13 +4,16 @@ measures: [mic_latency, talk_fidelity, talk_loss, cpu, feature_win]
 status: ready
 notes: >
   F12D3. Headless Edge opens a fake microphone that plays a WAV of tone bursts (clients/mic_bench.mjs: 200 ms of 1 kHz every
-  second after a lead of one second), sends it over WebRTC to the contender through go2rtc's WebSocket dialect (the page both
+  two seconds after a lead of one second), sends it over WebRTC to the contender through go2rtc's WebSocket dialect (the page both
   servers serve: an audio line that only sends) and the speaker camera fixture (cams/speaker.py) records what reaches its
   speaker. One browser run and one contender start for each speaker format. A-law: both servers pass the sound through, the
-  rows are compared. L16 and AAC: go2rtc converts nothing and answers "codecs not matched" (measured: the camera hears nothing);
-  oxrtc adapts in process, so its row is its own - listed as a feature win, never as a tie. Measured: the latency from the
+  rows are compared. L16 and AAC: go2rtc converts nothing and answers "codecs not matched" (measured: the camera hears nothing).
+  L16: oxrtc adapts in process, so its row is its own - listed as a feature win, never as a tie. AAC: oxrtc needs the FFmpeg
+  pipe encoder (F12A4/F12C4) and until it lands refuses too ("no codec in common"): that mode's row is then a failure of both. Measured: the latency from the
   page speaking a burst (the fake device starts its file when the page opens it) to the packet that holds its onset arriving at
-  the camera, relative between contenders because the same browser is in both; the tone's signal to noise ratio; loss and
+  the camera, relative between contenders because the same browser is in both; the tone's signal to noise ratio (a figure
+  can be a few tens of ms below zero: the page's audio graph hears its own microphone later than WebRTC takes it, so only the
+  difference between contenders means something; the period is two seconds so that a slow server is not read one burst early); loss and
   reordering; the pace; the server tree's CPU. Smoke run only here (--duration 20), never reported; the absolute figure of the
   page's own clock is clients/mic_probe.mjs of F12B4 (not landed when this was written). MediaMTX has no microphone line.
 duration_s: 150
@@ -28,4 +31,4 @@ mic:
   seconds: 30
   freq: 1000
   burst_ms: 200
-  gap_ms: 800
+  gap_ms: 1800
