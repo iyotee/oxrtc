@@ -22,6 +22,7 @@ sys.path.insert(0, str(BENCH))
 sys.path.insert(0, str(BENCH / "clients"))
 
 import pull_run  # noqa: E402
+from clients.browser import analyze_viewer  # noqa: E402
 from udp_impair import Impairment, Relay  # noqa: E402
 
 LOCAL = "127.0.0.1"
@@ -74,6 +75,21 @@ class Run(unittest.TestCase):
         self.assertEqual(record["status"], "ok", record.get("error"))
         self.assertEqual(record["impair"]["sessions"][0]["target"], f"127.0.0.x:{server.getsockname()[1]}")
         self.assertNotIn("127.0.0.1", json.dumps(record))
+
+
+class Freezes(unittest.TestCase):
+    """What loss costs the viewer counts the wait it was still in when the run ended."""
+
+    def test_a_picture_that_never_comes_back_is_the_longest_wait(self):
+        frames = [[1000 + 40 * n, -1, 0, 0] for n in range(50)]  # two seconds of pictures, then none
+        figures = analyze_viewer({"frames": frames}, None, 40.0, end_ms=62_960)
+        self.assertEqual(figures["longest_gap_ms"], 60_000)
+        self.assertEqual(figures["freezes_1s"], 1)
+
+    def test_without_the_runs_end_only_the_waits_between_pictures_count(self):
+        frames = [[1000, -1, 0, 0], [1040, -1, 0, 0]]
+        self.assertEqual(analyze_viewer({"frames": frames}, None, 40.0)["longest_gap_ms"], 40)
+        self.assertEqual(analyze_viewer({"frames": frames}, None, 40.0, end_ms=1050)["longest_gap_ms"], 40)
 
 
 class Stopping(unittest.TestCase):

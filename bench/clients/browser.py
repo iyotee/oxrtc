@@ -233,8 +233,10 @@ def video_kbps(stats: list[dict], skip_s: float = 2.0) -> float | None:
     return 8 * (steady[-1]["bytesReceived"] - steady[0]["bytesReceived"]) / (steady[-1]["wall"] - steady[0]["wall"])
 
 
-def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: float = 2.0) -> dict:
-    """Figures of one viewer; latency only when the emitter's clock is known."""
+def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: float = 2.0,
+                   end_ms: float | None = None) -> dict:
+    """Figures of one viewer; latency only when the emitter's clock is known. `end_ms` is when the run's readings
+    were taken: the wait a viewer was still in then counts among its waits (a picture that never came back)."""
     frames = viewer.get("frames") or []
     # A reconnection (R01, R02) is recovery, not a first frame: its attempts,
     # refused while the source is down, are counted apart.
@@ -260,6 +262,8 @@ def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: floa
         out["presented_fps"] = (len(frames) - 1) / span if span > 0 else None
         # What loss costs the viewer (WR04): the longest wait between two presented pictures, and the waits over 1 s.
         waits = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
+        if end_ms is not None and end_ms > frames[-1][0]:
+            waits.append(end_ms - frames[-1][0])
         out["longest_gap_ms"] = max(waits) if waits else None
         out["freezes_1s"] = sum(1 for w in waits if w > 1000)
         codes = [f[1] for f in frames]
