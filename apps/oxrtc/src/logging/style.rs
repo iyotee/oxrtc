@@ -18,6 +18,8 @@ use oxrtc_logsink::time::TimeStyle;
 pub struct Terminal {
     /// Standard output is a terminal.
     pub is_terminal: bool,
+    /// Standard error is a terminal.
+    pub stderr_terminal: bool,
     /// `NO_COLOR` is set (no-color.org: any non-empty value).
     pub no_color: bool,
     /// Windows: its console takes ANSI only in a terminal that says so
@@ -31,14 +33,23 @@ impl Terminal {
         let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
         Self {
             is_terminal: std::io::stdout().is_terminal(),
+            stderr_terminal: std::io::stderr().is_terminal(),
             no_color: set("NO_COLOR"),
             ansi: !cfg!(windows) || set("WT_SESSION") || set("TERM"),
         }
     }
 
-    /// Whether the empty `log.format` paints.
+    /// Whether the empty `log.format` paints at all: a person reads standard
+    /// output or standard error. Which sinks get the colours is
+    /// [`Terminal::paints`]'s question.
     pub fn colors(self) -> bool {
-        self.is_terminal && !self.no_color && self.ansi
+        self.paints(self.is_terminal) || self.paints(self.stderr_terminal)
+    }
+
+    /// Whether a stream that is (`tty`) or is not a terminal takes the colour
+    /// of the empty `log.format`; a file never does.
+    pub fn paints(self, tty: bool) -> bool {
+        tty && !self.no_color && self.ansi
     }
 }
 
@@ -57,19 +68,30 @@ const TIMES: [TimeStyle; 6] = [
 const FORMATS: [Format; 4] = [Format::Text, Format::Color, Format::Json, Format::Jsonl];
 
 impl Style {
-    /// Puts `layout` and `time` in force.
-    pub fn set(&self, layout: Format, time: TimeStyle) {
+    /// Puts `layout` and `time` in force; `auto` says that `log.format` named
+    /// no layout, so colour goes to terminals only.
+    pub fn set(&self, layout: Format, time: TimeStyle, auto: bool) {
         let f = FORMATS.iter().position(|f| *f == layout).unwrap_or(0);
         let t = TIMES.iter().position(|t| *t == time).unwrap_or(0);
-        self.0.store(u32::try_from(f * 16 + t).unwrap_or(0), Ordering::Relaxed);
+        let auto = if auto { AUTO } else { 0 };
+        self.0.store(u32::try_from(f * 16 + t).unwrap_or(0) | auto, Ordering::Relaxed);
     }
 
     /// The layout and the time in force.
     pub fn get(&self) -> (Format, TimeStyle) {
-        let packed = usize::try_from(self.0.load(Ordering::Relaxed)).unwrap_or(0);
+        let packed = usize::try_from(self.0.load(Ordering::Relaxed) & !AUTO).unwrap_or(0);
         (FORMATS.get(packed / 16).copied().unwrap_or_default(), TIMES.get(packed % 16).copied().unwrap_or_default())
     }
+
+    /// Whether the colour in force, if any, was chosen for a terminal and not
+    /// asked for by name.
+    pub fn auto_colour(&self) -> bool {
+        self.0.load(Ordering::Relaxed) & AUTO != 0 && self.get().0 == Format::Color
+    }
 }
+
+/// The bit of [`Style`] that says `log.format` named no layout.
+const AUTO: u32 = 1 << 8;
 
 /// What `section` asks for, and what it says that is not a format or a
 /// time (said in the log by the caller, and refused by a reload: a start
@@ -102,7 +124,7 @@ mod tests {
         LogSection { format: format.to_owned(), time: time.map(str::to_owned), ..LogSection::default() }
     }
 
-    const TERMINAL: Terminal = Terminal { is_terminal: true, no_color: false, ansi: true };
+    const TERMINAL: Terminal = Terminal { is_terminal: true, stderr_terminal: false, no_color: false, ansi: true };
 
     #[test]
     fn the_empty_format_paints_only_where_a_person_reads() {
@@ -145,7 +167,7 @@ mod tests {
         assert_eq!(style.get(), (Format::Text, TimeStyle::Default));
         for layout in FORMATS {
             for time in TIMES {
-                style.set(layout, time);
+                style.set(layout, time, false);
                 assert_eq!(style.get(), (layout, time));
             }
         }
