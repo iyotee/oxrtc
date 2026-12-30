@@ -13213,3 +13213,58 @@ passing after the `common.js` changes.
 and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed against these routes); the real engine
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
+
+## D239 - Media fragments of an HLS source: how a sample becomes a frame (HSFM2, 2026-12-30)
+
+`FragmentReader` (`crates/hls-media`) reads the `moof`/`mdat` pairs of a segment, an LL-HLS part or parts
+concatenated, against the init segment that precedes them. The choices, and what they rest on:
+
+1. **Times are exact and on the core's clock.** A sample's decode time is `tfdt` (v0 or v1) plus the durations
+   before it, or the track's last end when a `traf` has no `tfdt`; its presentation time adds the composition
+   offset. Both are converted from the track's timescale to the core's clock (90 kHz for a picture, the sample
+   rate for a sound) with a 128-bit `value * to / from` rounded down: it cannot overflow and equals MediaMTX's
+   `multiplyAndDivide` (`internal/protocols/hls/to_stream.go:29`, `secs*m + dec*m/d`, the same floor for a
+   positive time). The decode time is kept as well (`ReadFrame::dts`, and `ticks` in the track's own unit): the
+   core's `Frame` has no `dts` yet, so the frame carries `pts` only, as the RTP path does, and HSFM3's media clock
+   reads `ticks`. A version 0 `trun` composition offset is read as signed like version 1 (FFmpeg does; no real
+   offset is over 2^31 ticks).
+2. **A keyframe is what the sample flags say, then what the NAL types say.** The non-sync bit and
+   `sample_depends_on` 1 or 2 decide a picture; an `avc3`/`hev1` track, an entry with no parameter sets, and a
+   sample whose flags say nothing (depends-on 0, sync bit clear: a track whose defaults were never written) are
+   decided by the NAL types (IDR for H.264, types 16 to 21 for H.265). A sound is a sync sample unless it says
+   it is not.
+3. **Every `tfhd`/`trun` shape of the specification is read**: `base-data-offset`, `default-base-is-moof` and
+   the rule before it (the `moof` for the first `traf`, the end of the previous `traf`'s data for the others);
+   a `trun` data offset negative (an `mdat` before its `moof`), absent (the data follows the previous run) or
+   explicit; every per-sample field present or defaulted from `tfhd` then `trex`; `first_sample_flags`; 64-bit
+   box sizes and size 0. `emsg` is counted and skipped, `styp`, `sidx`, `prft`, `free` and unknown boxes are
+   skipped. go2rtc cannot read fMP4 from HLS at all (its reader hands every segment to the MPEG-TS probe,
+   `pkg/hls/producer.go`); MediaMTX's client (gohlslib) is not in the reference clones, so what it accepts is
+   HSPR1's measurement.
+4. **NAL length prefixes of 1 to 4 bytes are rewritten to the core's 4** (zero-length units dropped); a sample
+   already in 4-byte prefixes is not copied. An in-band SPS/PPS/VPS that differs from the track's is a
+   `Tracks` event before its frame, with the whole track list; a set the core refuses is counted and not
+   applied, the old ones stay.
+5. **A damaged segment gives what is before the damage.** A segment cut by a stall (a box declaring more than
+   arrived, a `mdat` clipped to its bytes) gives every whole sample before the cut and a last `Truncated`; a
+   sample that lies (outside the `mdat`, over 16 MiB, empty, NAL lengths that do not add up) is `Skipped` with
+   the rule it broke and the next one is read; a `traf` of an unknown or uncarried track is skipped once. What
+   is emitted never exceeds the data of the `mdat` boxes, so a `trun` that points many samples at the same
+   bytes is refused after the first. Limits, each with a test: 4096 samples a `moof`, 65536 `moof` a segment,
+   16 MiB a sample, 64 MiB a segment.
+6. **The samples of an encrypted track are not frames.** They come as `Encrypted` runs with the raw `senc`,
+   `saiz` and `saio` for HSFM6, which decrypts or refuses by name; nothing encrypted is ever published.
+7. **Decode order across tracks inside one `moof`**: the samples of its `traf` boxes are merged by decode time
+   in nanoseconds, stable inside a track, so an audio sample is not published a fragment after the picture it
+   plays with.
+
+Proof on the real path (`crates/hls-media/tests/ffmpeg_fragments.rs`): FFmpeg 8.0.1's HLS fMP4 segments of 1 s
+and 6 s with B-frames and open GOP, H.265 as `hvc1` with Opus, and fragmented files cut every 200 ms (as LL-HLS
+parts are) with `hev1` and with H.264: every packet's size, Adler-32 of its payload (FFmpeg's own `framecrc`),
+decode time (equal up to the one constant the edit list adds), presentation time (converted exactly) and
+keyframe flag equal what FFmpeg demuxes from the same bytes; oxrtc's own writer's fragments read back with the
+frames they were made from (the writer lays samples end to end, so a picture lands within one step of its source
+time and the error never grows). Fuzz target `cmaf_segment` with its proptest twins (random bytes, five valid
+segments cut and mutated, a cut at every byte), 30000 cases of each run clean. Not proven yet: MediaMTX's
+LL-HLS parts and go2rtc's `&mp4` segments (HSPR1's origin harness; HSFM7's corpus), the frame's `dts` as a
+field of the core (TSDMX4).
