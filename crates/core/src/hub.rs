@@ -39,6 +39,11 @@ pub struct Hub {
     /// What is asked before a source starts and said after it stopped, once
     /// the application set it ([`crate::gate`]); never set, there is none.
     gate: std::sync::OnceLock<Arc<dyn crate::gate::SourceGate>>,
+    /// Who is told of a stream's demand, once the application set it
+    /// ([`crate::demand_events`]); never set, nobody is.
+    demand_observer: std::sync::OnceLock<Arc<dyn crate::demand_events::DemandObserver>>,
+    /// The demand clock of each stream the observer follows.
+    demands: std::sync::Mutex<std::collections::HashMap<String, Arc<crate::demand_events::StreamDemand>>>,
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
@@ -76,6 +81,8 @@ impl Hub {
             h264_transcode: std::sync::OnceLock::new(),
             gap: Arc::default(),
             gate: std::sync::OnceLock::new(),
+            demand_observer: std::sync::OnceLock::new(),
+            demands: std::sync::Mutex::default(),
             talk: crate::talk_seat::TalkHub::default(),
             pushers: crate::push_registry::Pushers::default(),
             appeared: tokio::sync::watch::Sender::new(0),
@@ -95,6 +102,48 @@ impl Hub {
         self.gate.set(gate).is_ok()
     }
 
+    /// Sets who is told when a stream's demand goes from 0 to 1 and when it
+    /// ended, once: a later call is ignored and returns `false`. Set it before
+    /// the streams are made: a source built earlier is not followed
+    /// ([`crate::demand_events`]).
+    pub fn set_demand_observer(&self, observer: Arc<dyn crate::demand_events::DemandObserver>) -> bool {
+        self.demand_observer.set(observer).is_ok()
+    }
+
+    /// The demand clock of `stream`, made on first use, when there is an
+    /// observer.
+    fn demand_clock(&self, stream: &str) -> Option<Arc<crate::demand_events::StreamDemand>> {
+        let observer = self.demand_observer.get()?;
+        let mut clocks = self.demands.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Some(
+            clocks
+                .entry(stream.to_owned())
+                .or_insert_with(|| crate::demand_events::StreamDemand::new(stream, observer.clone()))
+                .clone(),
+        )
+    }
+
+    /// The stream is gone: its demand, if announced, ends and its clock is
+    /// forgotten.
+    fn forget_demand(&self, stream: &str) {
+        let clock = self.demands.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(stream);
+        if let Some(clock) = clock {
+            clock.close();
+        }
+    }
+
+    /// A reader of `stream` gave up waiting for its tracks: when the stream is
+    /// gated its demand ends at once ([`crate::demand_events`]).
+    pub(crate) fn demand_timed_out(&self, stream: &str) {
+        if self.gate_policy(stream).is_none() {
+            return;
+        }
+        let clock = self.demands.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(stream).cloned();
+        if let Some(clock) = clock {
+            clock.timed_out();
+        }
+    }
+
     /// What the gate changes for `stream`, when it has one and the stream is
     /// gated.
     pub(crate) fn gate_policy(&self, stream: &str) -> Option<crate::gate::GatePolicy> {
@@ -110,6 +159,9 @@ impl Hub {
             slot.bind_gate(link);
         }
         slot.bind_gap(crate::slot::GapLink::new(self.gap.clone(), stream));
+        if let Some(clock) = self.demand_clock(stream) {
+            slot.bind_demand_events(clock);
+        }
         slot
     }
 
@@ -421,6 +473,7 @@ impl Hub {
             Some(stream) => {
                 stream.close();
                 self.gap.forget(name);
+                self.forget_demand(name);
                 true
             }
             None => false,
@@ -438,6 +491,7 @@ impl Hub {
         streams.remove(stream.name());
         drop(streams);
         stream.close();
+        self.forget_demand(stream.name());
         true
     }
 

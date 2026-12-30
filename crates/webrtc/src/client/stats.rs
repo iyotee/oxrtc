@@ -65,6 +65,12 @@ impl Reception {
         shared.rtt_ms.store(self.lines.values().map(|l| l.rtt_ms).max().unwrap_or(0), Ordering::Relaxed);
     }
 
+    /// What str0m's last event said of `mid`: the retransmission requests sent, the round trip and the
+    /// jitter, both in milliseconds (the line's own numbers, of which `ingress` keeps the worst).
+    pub(crate) fn counts(&self, mid: Mid) -> Option<(u64, u64, u64)> {
+        self.lines.get(&mid).map(|line| (line.nacks, line.rtt_ms, line.jitter_ms))
+    }
+
     /// The bitrate over the window that ends at `now`, in bits per second,
     /// from the bytes the session counted; the window restarts when read.
     pub(crate) fn bitrate(&mut self, now: Instant, bytes: u64, shared: &Shared) {
