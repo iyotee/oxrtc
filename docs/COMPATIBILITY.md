@@ -2578,3 +2578,12 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The RTMP listener today (`rtmp.listen`, F10 SRV3)
+
+FFmpeg 8.0.1 handshakes, its `connect` is answered `NetConnection.Connect.Success`, and its
+`publish` or `play` is answered `NetStream.Publish.Failed` or `NetStream.Play.Failed` with "not
+served by this version", which FFmpeg prints before it exits. No client publishes or plays yet:
+SRV4 and SRV5 add that, and this section then lists each client. go2rtc 1.9.15 and MediaMTX 1.21.3
+serve both.
+

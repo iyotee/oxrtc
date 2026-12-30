@@ -1,7 +1,8 @@
 //! RTMP: the wire, as state machines on bytes.
 //!
-//! No socket and no clock here: a caller feeds the bytes it read and writes the
-//! bytes it is handed, and puts its own deadlines around both. This crate holds
+//! No socket and no clock in the protocol modules: a caller feeds the bytes it
+//! read and writes the bytes it is handed, and puts its own deadlines around
+//! both; [`server`] is that caller for the listener. This crate holds
 //! what an RTMP server and an RTMP client share (D86):
 //!
 //! - [`handshake`]: the three-packet handshake of both ends, the plain form and
@@ -14,6 +15,8 @@
 //!   the commands of a client, and how its address reaches a stream (SRV2);
 //! - [`challenge`]: the client's answer to an Adobe or Limelight
 //!   authentication challenge (CLI2, D92);
+//! - [`server`]: the listener, its limits and the connections it holds (SRV3,
+//!   D243);
 //! - [`url`]: the client's address book - `rtmp(s|x)://` parsed into what a
 //!   `connect`/`play`/`publish` needs (CLI2, D92);
 //! - [`client_tls`]: the client's TLS policy - what `rtmps`/`rtmpx` verify,
@@ -29,6 +32,7 @@ pub mod handshake;
 pub mod message;
 pub mod names;
 pub mod reply;
+pub mod server;
 pub mod session;
 pub mod url;
 
@@ -39,6 +43,7 @@ pub use flow::Flow;
 pub use handshake::{ClientHandshake, Form, HandshakeError, Scheme, ServerHandshake};
 pub use message::{Control, LimitType, Message, UserControl};
 pub use names::Target;
+pub use server::{ConnInfo, ConnRegistry, ConnState, Counter, RtmpServer, RtmpServerConfig, RtmpStats};
 pub use session::{Action, CloseReason, Event, Refusal, ServerSession, SessionConfig};
 pub use url::{DEFAULT_FLASH_VER, RtmpScheme, RtmpUrl};
 

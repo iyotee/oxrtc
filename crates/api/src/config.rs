@@ -46,6 +46,7 @@ mod profiling;
 mod provenance;
 mod publish;
 mod record;
+mod rtmp;
 mod rtsp_client;
 mod rtsp_publish;
 pub mod schema;
@@ -115,6 +116,7 @@ pub use profiling::{
 };
 pub use provenance::Provenance;
 pub use publish::PublishSection;
+pub use rtmp::{MAX_MESSAGE_MIB, RtmpSection};
 pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
     MAX_UDP_REORDER_MS, RTSP_CLIENT_TRANSPORTS, RtspClientSection,
@@ -200,6 +202,8 @@ pub struct Config {
     pub rtsp: RtspSection,
     /// `webrtc:`.
     pub webrtc: WebRtcSection,
+    /// `rtmp:` (go2rtc's, extended; SRV3, D243): the RTMP listener, off until an address is given.
+    pub rtmp: RtmpSection,
     /// `streams:`, in file order: name and sources.
     pub streams: Vec<(String, Vec<String>)>,
     /// `preload:` (go2rtc's), in file order: the stream and the query that
@@ -785,6 +789,7 @@ impl fmt::Debug for Config {
             .field("record", &self.record)
             .field("talk", &self.talk)
             .field("onvif", &self.onvif)
+            .field("rtmp", &self.rtmp)
             .field("always_available", &self.always_available)
             .field("hooks", &self.hooks)
             .field("hass", &self.hass)

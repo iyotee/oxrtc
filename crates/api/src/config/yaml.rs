@@ -195,7 +195,7 @@ fn stall_hold(value: &Value) -> Result<Option<u64>, ConfigError> {
 
 /// A consumer queue's key (`queue_max_mib`, `queue_max_seconds`), or
 /// `Ok(false)` for a key that is not one.
-fn queue_key(queue: &mut QueueLimits, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
+pub(super) fn queue_key(queue: &mut QueueLimits, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
     match key {
         "queue_max_mib" => queue.max_mib = bounded(value, path, MAX_MIB)?,
         "queue_max_seconds" => queue.max_seconds = bounded(value, path, MAX_SECONDS)?,
@@ -601,6 +601,20 @@ impl Walker {
         Ok(hls)
     }
 
+    fn rtmp(&mut self, value: &Value) -> Result<super::RtmpSection, ConfigError> {
+        let mut rtmp = super::RtmpSection::default();
+        // `rtmp: false` is how a MediaMTX file says it wants no RTMP.
+        if *value == Value::Bool(false) {
+            return Ok(rtmp);
+        }
+        for (key, value) in self.entries(mapping(value, "rtmp")?, "rtmp") {
+            if !super::rtmp::key(&mut rtmp, key, value, &format!("rtmp.{key}"))? {
+                self.warn_unknown("rtmp.", key);
+            }
+        }
+        Ok(rtmp)
+    }
+
     fn onvif(&mut self, value: &Value) -> Result<super::OnvifSection, ConfigError> {
         let mut onvif = super::OnvifSection::default();
         for (key, value) in self.entries(mapping(value, "onvif")?, "onvif") {
@@ -721,6 +735,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "api" => config.api = walker.api(value)?,
             "rtsp" => config.rtsp = walker.rtsp(value)?,
             "webrtc" => config.webrtc = walker.webrtc(value)?,
+            "rtmp" => config.rtmp = walker.rtmp(value)?,
             "streams" => config.streams = walker.streams(value)?,
             "preload" => config.preload = super::preload::parse(value)?,
             "publish" => config.publish = walker.publish(value)?,

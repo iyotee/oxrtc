@@ -40,6 +40,8 @@ pub(crate) struct AppFacts {
     pub(crate) config_path: Option<std::path::PathBuf>,
     /// The RTSP server's address, as `rtsp.listen` gave it.
     pub(crate) rtsp_listen: Option<String>,
+    /// The RTMP listener's, as `rtmp.listen` gave it; `None` when there is none.
+    pub(crate) rtmp_listen: Option<String>,
 }
 
 /// When this process first built an API: what `GET /api`'s `uptime_seconds`
@@ -88,6 +90,9 @@ pub(crate) async fn info(
     }
     if let Some(listen) = &state.facts.rtsp_listen {
         out.insert("rtsp".into(), serde_json::json!({ "listen": listen }));
+    }
+    if let Some(listen) = &state.facts.rtmp_listen {
+        out.insert("rtmp".into(), serde_json::json!({ "listen": listen }));
     }
     if let Some(memory) = state.hub.output_memory().map(|b| b.snapshot()) {
         out.insert(

@@ -516,6 +516,12 @@ impl ApiState {
         self
     }
 
+    /// The RTMP listener's address, as `GET /api` gives it (`rtmp.listen`).
+    pub fn with_rtmp_listen(mut self, listen: impl Into<String>) -> Self {
+        Arc::make_mut(&mut self.facts).rtmp_listen = Some(listen.into());
+        self
+    }
+
     /// The RTSP server's address, as `GET /api` gives it (`rtsp.listen`).
     pub fn with_rtsp_listen(mut self, listen: impl Into<String>) -> Self {
         Arc::make_mut(&mut self.facts).rtsp_listen = Some(listen.into());
