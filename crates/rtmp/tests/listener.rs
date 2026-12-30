@@ -310,8 +310,8 @@ async fn a_peer_that_does_not_read_is_closed_at_the_write_timeout() {
     flood.abort();
 }
 
-/// Runs FFmpeg with `args` against the listener and returns what it said.
-async fn refused_ffmpeg(listener: &Listener, ffmpeg: &std::path::Path, args: &[&str]) -> (String, bool) {
+/// Runs FFmpeg with `args` and returns what it said as it gave up.
+async fn refused_ffmpeg(ffmpeg: &std::path::Path, args: &[&str]) -> String {
     let child = tokio::process::Command::new(ffmpeg)
         .args(["-nostdin", "-v", "error"])
         .args(args)
@@ -320,21 +320,42 @@ async fn refused_ffmpeg(listener: &Listener, ffmpeg: &std::path::Path, args: &[&
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let output = child.wait_with_output();
-    tokio::pin!(output);
-    let mut seen = false;
-    let output = loop {
-        tokio::select! {
-            biased;
-            output = &mut output => break output.unwrap(),
-            () = tokio::task::yield_now() => {
-                seen |= listener.registry.list().iter().any(|c| c.user_agent.contains("Lavf") || c.user_agent.contains("FMLE"));
+    let output = tokio::time::timeout(TIMEOUT, child.wait_with_output()).await.expect("FFmpeg did not end").unwrap();
+    assert!(!output.status.success());
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// A relay in front of the listener that reads the registry at the moment the
+/// client asks for its message stream: its `connect` has been answered, and
+/// the listener cannot have ended the connection yet.
+async fn watching_relay(to: SocketAddr, registry: oxrtc_rtmp::ConnRegistry) -> (SocketAddr, Seen) {
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = relay.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let (client, _) = relay.accept().await.unwrap();
+        let server = TcpStream::connect(to).await.unwrap();
+        let (mut from_client, mut to_client) = client.into_split();
+        let (mut from_server, mut to_server) = server.into_split();
+        let back = tokio::spawn(async move { tokio::io::copy(&mut from_server, &mut to_client).await });
+        let (mut sent, mut seen) = (Vec::new(), Vec::new());
+        let mut buffer = [0u8; 4096];
+        while let Ok(n @ 1..) = from_client.read(&mut buffer).await {
+            sent.extend_from_slice(&buffer[..n]);
+            if seen.is_empty() && sent.windows(12).any(|w| w == b"createStream") {
+                seen = registry.list();
+            }
+            if to_server.write_all(&buffer[..n]).await.is_err() {
+                break;
             }
         }
-    };
-    assert!(!output.status.success());
-    (String::from_utf8_lossy(&output.stderr).into_owned(), seen)
+        let _ = back.await;
+        seen
+    });
+    (addr, task)
 }
+
+/// What the relay saw in the registry.
+type Seen = tokio::task::JoinHandle<Vec<oxrtc_rtmp::ConnInfo>>;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ffmpeg_connects_is_counted_and_is_told_what_is_not_served() {
@@ -343,12 +364,16 @@ async fn ffmpeg_connects_is_counted_and_is_told_what_is_not_served() {
     let dir = tempfile::tempdir().unwrap();
     let flv = dir.path().join("clip.flv");
     clip(&ffmpeg, &flv).await;
-    let url = format!("rtmp://{}/live/cam", listener.addr);
+    let (relay, seen) = watching_relay(listener.addr, listener.registry.clone()).await;
+    let through = format!("rtmp://{relay}/live/cam");
     let input = flv.to_str().unwrap();
-    let (said, seen) = refused_ffmpeg(&listener, &ffmpeg, &["-re", "-i", input, "-c", "copy", "-f", "flv", &url]).await;
+    let said = refused_ffmpeg(&ffmpeg, &["-re", "-i", input, "-c", "copy", "-f", "flv", &through]).await;
     assert!(said.contains("publishing over RTMP is not served"), "{said}");
-    assert!(seen, "FFmpeg was never in the registry");
-    let (said, _) = refused_ffmpeg(&listener, &ffmpeg, &["-i", &url, "-f", "null", "-"]).await;
+    let seen = seen.await.unwrap();
+    assert_eq!(seen.len(), 1, "FFmpeg was not in the registry");
+    assert!(seen[0].user_agent.contains("FMLE") && seen[0].inbound_bytes > 3000, "{seen:?}");
+    let url = format!("rtmp://{}/live/cam", listener.addr);
+    let said = refused_ffmpeg(&ffmpeg, &["-i", &url, "-f", "null", "-"]).await;
     assert!(said.contains("playing over RTMP is not served"), "{said}");
     eventually("both gone", || listener.registry.is_empty()).await;
     assert_eq!(listener.stats.get(Counter::Connected), 2);
