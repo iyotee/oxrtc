@@ -240,11 +240,16 @@ the `Catalog` trait is what the store (F19S3) implements: `knows`, `list`,
 over a catalog, `playback_server.rs` the same two routes on `playback.listen`.
 
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
-reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
+reads the core's streams as any consumer does, writes with `oxrtc-mp4` or
+`oxrtc-mpegts`, and
 has no socket and no protocol knowledge ("Recording" below). Since F19W2 it
 names and writes files through `oxrtc-recstore` (`file.rs`: `FileSinks`, one
 `FileSink` per recorder; `splice.rs`: the `udta/mtxi` box put into `moov`;
 `events.rs`: `RecordEvent` on a broadcast bounded to 256, the oldest dropped).
+`muxer.rs` is the one place that knows the container (F19W3, D249): `Muxer` is
+`oxrtc-mp4`'s writer (one per segment) or `oxrtc-mpegts`'s `StreamMux` (one per
+run, its packets gathered into parts), so the segmenter, the recorder and the
+file sink are the same for both.
 `apps/oxrtc/src/record.rs` builds the manager when `record.enabled` and
 `App::shutdown` closes the open segments (durations written) before the hub
 stops.

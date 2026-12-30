@@ -162,3 +162,27 @@ async fn the_file_rotates_at_its_size_and_keeps_the_number_of_files_asked() {
     }
     assert!(sizes[0].unwrap() <= 1024 * 1024, "{sizes:?}");
 }
+
+/// What `logrotate` does on Linux: rename the file, then `SIGUSR1`.
+#[cfg(unix)]
+#[tokio::test]
+async fn sigusr1_reopens_a_renamed_file_and_loses_no_line() {
+    let run =
+        start("log-sink-usr1", |dir| format!("  level: debug\n  output: 'file:{}'\n", yaml_path(&dir.join("o.log"))));
+    wait_healthy(run.ports.api()).await;
+    let (path, moved) = (run.dir.join("o.log"), run.dir.join("o.log.old"));
+    wait_for(&path, "[api]").await;
+    std::fs::rename(&path, &moved).unwrap();
+    // The open file is the renamed one until the signal.
+    Request::new("GET", "/api/before-the-signal").send(run.ports.api()).await;
+    wait_for(&moved, "before-the-signal").await;
+    let pid = run.oxrtc.child.id().unwrap().to_string();
+    assert!(std::process::Command::new("kill").args(["-USR1", &pid]).status().unwrap().success());
+    wait_for(&path, "reopening the log files").await;
+    Request::new("GET", "/api/after-the-signal").send(run.ports.api()).await;
+    wait_for(&path, "after-the-signal").await;
+    let (old, new) = (read(&moved), read(&path));
+    let _ = run.stop().await;
+    assert!(!old.contains("after-the-signal"), "{old}");
+    assert!(!new.contains("before-the-signal"), "{new}");
+}

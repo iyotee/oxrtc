@@ -149,17 +149,17 @@ impl GapRun for Composed {
 
 /// Gives the hub its maker and the section's answers; with the section off, the
 /// answers go away (a reload that removed it ends the slates at the next
-/// cutover, no viewer dropped).
+/// cutover, no viewer dropped). The maker is there either way: the operator's
+/// maintenance slate (`POST /api/slate`) needs no section.
 ///
-/// Returns whether a stream can have a slate at all.
+/// Returns whether the section gives any stream a slate.
 pub fn install(hub: &Hub, loaded: &Arc<LoadedAlways>) -> bool {
-    let on = loaded.section().is_on();
-    if !on {
+    // Set once: a second `install` (a restart on the same hub) keeps the first.
+    hub.set_gap_maker(Arc::new(ComposedMaker));
+    if !loaded.section().is_on() {
         hub.set_gap_resolver(None);
         return false;
     }
-    // Set once: a second `install` (a restart on the same hub) keeps the first.
-    hub.set_gap_maker(Arc::new(ComposedMaker));
     let loaded = loaded.clone();
     hub.set_gap_resolver(Some(Arc::new(move |name| loaded.gap_config(name))));
     true

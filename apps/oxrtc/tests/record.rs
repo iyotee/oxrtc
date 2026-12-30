@@ -5,7 +5,8 @@
 //! MediaMTX 1.21.3's playback server, given the same directory, lists our
 //! segments as one span and plays them.
 //! Skipped (and passed) when FFmpeg or go2rtc is absent, and the MediaMTX half
-//! when `OXRTC_MEDIAMTX` is.
+//! when `OXRTC_MEDIAMTX` is. The same with `format: mpegts` (F19W3) and Opus:
+//! each `.ts` file decodes alone, and put end to end they are one stream.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -37,8 +38,12 @@ fn configuration(camera: &FakeCamera, root: &Path) -> String {
 }
 
 fn segments_of(root: &Path) -> Vec<PathBuf> {
+    files_of(root, "mp4")
+}
+
+fn files_of(root: &Path, extension: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(root.join("cam"))
-        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "mp4")).collect())
+        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == extension)).collect())
         .unwrap_or_default();
     found.sort();
     found
@@ -57,7 +62,9 @@ async fn packets(tools: &Tools, file: &Path) -> Vec<(u32, f64)> {
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
-            let (stream, time) = line.split_once(',')?;
+            // A transport stream's packets carry side data, listed after.
+            let mut fields = line.split(',');
+            let (stream, time) = (fields.next()?, fields.next()?);
             Some((stream.trim().parse().ok()?, time.trim().parse().ok()?))
         })
         .collect()
@@ -234,6 +241,84 @@ async fn mediamtx_plays(tools: &Tools, root: &Path, total_ms: u64) {
     assert!(seen.len() > 500, "{} packets in what MediaMTX plays", seen.len());
     let _ = server.kill().await;
     remove_dir(&dir).await;
+}
+
+/// Each stream's codec, as ffprobe names it.
+async fn codecs(tools: &Tools, file: &Path) -> String {
+    let out = Command::new(&tools.ffprobe)
+        .args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"])
+        .arg(file)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .unwrap();
+    let mut names: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().split_whitespace().collect();
+    names.sort_unstable();
+    names.dedup();
+    names.join("+")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mpegts_segments_decode_alone_and_are_one_stream_end_to_end() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let camera = FakeCamera::start_with_opus(&tools).await;
+    let root = temp_dir("record-ts");
+    let text = configuration(&camera, &root).replace("segment_seconds: 10", "segment_seconds: 10\n  format: mpegts");
+    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    let mut events = app.record_events().expect("record is enabled").subscribe();
+    let mut complete = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while complete.len() < 2 {
+        let event = tokio::time::timeout_at(deadline, events.recv()).await.expect("two segments within 60 s").unwrap();
+        if let RecordEvent::SegmentComplete { path, duration, bytes, .. } = event {
+            eprintln!("complete: {} {duration:?} {bytes}", path.display());
+            complete.push((path, duration, bytes));
+        }
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(app.shutdown().await);
+
+    let files = files_of(&root, "ts");
+    assert!(files.len() >= 3, "{files:?}");
+    for (path, _, bytes) in &complete {
+        assert!(files.contains(path), "{} is not on the disk", path.display());
+        assert_eq!(*bytes, std::fs::metadata(path).unwrap().len());
+    }
+    let mut pictures = 0;
+    for file in &files {
+        let bytes = std::fs::read(file).unwrap();
+        assert_eq!(bytes.len() % 188, 0, "{}: whole packets", file.display());
+        assert_eq!(bytes[..3], [0x47, 0x40, 0x00], "{} starts with the tables", file.display());
+        assert_eq!(codecs(&tools, file).await, "h264+opus");
+        assert!(decodes(&tools, file).await, "FFmpeg could not decode {} alone", file.display());
+        pictures += packets(&tools, file).await.iter().filter(|p| p.0 == 0).count();
+    }
+
+    // Put end to end (FFmpeg's concat protocol), one stream: every picture,
+    // each 40 ms after the one before, across the cuts.
+    let names: Vec<String> = files.iter().map(|f| f.display().to_string().replace('\\', "/")).collect();
+    let joined = PathBuf::from(format!("concat:{}", names.join("|")));
+    assert!(decodes(&tools, &joined).await, "FFmpeg could not decode the files put end to end");
+    let all = packets(&tools, &joined).await;
+    let video: Vec<f64> = all.iter().filter(|p| p.0 == 0).map(|p| p.1).collect();
+    assert_eq!(video.len(), pictures);
+    let steps: Vec<f64> = video.windows(2).map(|w| w[1] - w[0]).collect();
+    let (least, most) = steps.iter().fold((f64::INFINITY, 0f64), |(a, b), &s| (a.min(s), b.max(s)));
+    assert!(least > 0.02 && most < 0.06, "pictures from {least} to {most} s apart");
+    // The completed segments' durations are what their pictures span.
+    let told: f64 = complete.iter().map(|c| c.1.as_secs_f64()).sum();
+    let first_two: usize = {
+        let mut n = 0;
+        for (path, ..) in &complete {
+            n += packets(&tools, path).await.iter().filter(|p| p.0 == 0).count();
+        }
+        n
+    };
+    let spanned = first_two as f64 * 0.04;
+    assert!((told - spanned).abs() < 0.2, "told {told} s, the pictures span {spanned} s");
+    eprintln!("{} .ts segments, {pictures} pictures, {told:.3} s told for {spanned:.3} s", files.len());
+    camera.stop().await;
+    remove_dir(&root).await;
 }
 
 /// The server is killed (no shutdown, no handler: the process just ends) at

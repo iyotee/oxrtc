@@ -38,7 +38,8 @@ pub fn probe(path: &Path) -> io::Result<()> {
             Some(parent) if missing(parent) && parent.parent().is_some_and(missing) => Err(e),
             _ => Ok(()),
         },
-        Err(e) => Err(e),
+        // Windows' `NUL` cannot be measured and can be opened.
+        Err(_) => OpenOptions::new().append(true).open(path).map(drop),
     }
     .map_err(|e| with_path(path, &e))
 }
@@ -74,6 +75,12 @@ fn open_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// Whether an open file is a plain one, and its size. Windows' `NUL` has no
+/// metadata to give (`os error 1`): a device, like one that says it is.
+fn measure(file: &File) -> (bool, u64) {
+    file.metadata().map_or((false, 0), |m| (m.is_file(), m.len()))
+}
+
 fn with_path(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("cannot open the log file {}: {error}", path.display()))
 }
@@ -88,10 +95,9 @@ impl FileSink {
             std::fs::create_dir(parent).map_err(|e| with_path(path, &e))?;
         }
         let file = open_file(path).map_err(|e| with_path(path, &e))?;
-        let metadata = file.metadata().map_err(|e| with_path(path, &e))?;
-        let written = metadata.len();
+        let (plain, written) = measure(&file);
         Ok(Self {
-            plain: metadata.is_file(),
+            plain,
             path: path.to_owned(),
             limit,
             keep: keep.min(MAX_KEEP),
@@ -186,9 +192,7 @@ impl Sink for FileSink {
     /// cannot be opened the old handle stays, so no line is lost.
     fn reopen(&mut self) -> io::Result<()> {
         let file = open_file(&self.path).map_err(|e| with_path(&self.path, &e))?;
-        let metadata = file.metadata()?;
-        self.written = metadata.len();
-        self.plain = metadata.is_file();
+        (self.plain, self.written) = measure(&file);
         self.retry_at = 0;
         self.file = file;
         Ok(())

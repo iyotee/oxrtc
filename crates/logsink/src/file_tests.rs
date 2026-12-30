@@ -203,3 +203,15 @@ fn a_probe_says_what_an_open_would_refuse_and_creates_nothing() {
     assert!(!root.join("o.log").exists() && !root.join("made").exists(), "nothing created");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// `log.file: NUL` is Windows' `/dev/null`: what an open takes, a probe takes.
+#[cfg(windows)]
+#[test]
+fn a_windows_device_is_probed_as_it_is_opened() {
+    for name in ["NUL", "nul"] {
+        let opened = FileSink::open(Path::new(name), 1, 1).map(|mut sink| sink.write_line(b"x\n").is_ok());
+        let probed = probe(Path::new(name));
+        assert_eq!(opened.is_ok(), probed.is_ok(), "{name}: open {opened:?}, probe {probed:?}");
+        assert!(opened.unwrap(), "{name}");
+    }
+}

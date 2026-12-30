@@ -8,8 +8,9 @@
 //!   and restarts it.
 //! - A segment is closed at the first keyframe once it holds
 //!   `segment_seconds` (any frame of a recording with no picture).
-//! - Each segment's times start at zero, as MediaMTX writes them, so that its
-//!   playback reads them.
+//! - Each fragmented MP4 segment's times start at zero, as MediaMTX writes
+//!   them, so that its playback reads them. MPEG-TS segments keep the times of
+//!   their run going ([`crate::muxer`]).
 //! - A new track list, lost frames, silence and a stop end the run: the next
 //!   segment has a new run id and number 0, so that nothing is joined across
 //!   a gap.
@@ -18,9 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use oxrtc_core::{Frame, MediaKind, TrackInfo};
-use oxrtc_mp4::{Fragment, Fragmenting, Mp4Error, Options, Writer};
 
 use crate::interleave::{Interleave, Ready};
+use crate::muxer::{Muxer, Refused};
 use crate::section::RecordSettings;
 use crate::sink::{EndReason, Part, SegmentEnd, SegmentStart};
 
@@ -49,9 +50,12 @@ pub(crate) enum Taken {
 /// The segment being written.
 #[derive(Debug)]
 struct Open {
-    writer: Writer,
-    /// Its first sample's time in its track's clock, and that clock.
+    muxer: Muxer,
+    /// The time its frames count from, in a track's clock, and that clock: its
+    /// first sample's (the run's first, for a writer that runs on).
     zero: (i64, u32),
+    /// Its first sample's time on the hub's timeline.
+    began: Duration,
     end: Duration,
     parts: u32,
     bytes: u64,
@@ -60,9 +64,7 @@ struct Open {
 /// One recorder's cutting.
 #[derive(Debug)]
 pub(crate) struct Segmenter {
-    part: Duration,
-    max_part: usize,
-    segment: Duration,
+    settings: RecordSettings,
     /// The wall time of the hub's epoch.
     epoch_wall: SystemTime,
     /// The tracks written.
@@ -75,7 +77,7 @@ pub(crate) struct Segmenter {
     skipped: Vec<&'static str>,
     /// A writer for `chosen` that has taken nothing: each segment's is made
     /// from it.
-    blank: Option<Writer>,
+    blank: Option<Muxer>,
     order: Interleave<Arc<Frame>>,
     open: Option<Open>,
     /// The picture was refused: nothing of it until its next keyframe.
@@ -89,9 +91,7 @@ pub(crate) struct Segmenter {
 impl Segmenter {
     pub(crate) fn new(settings: &RecordSettings, epoch_wall: SystemTime) -> Self {
         Self {
-            part: settings.part,
-            max_part: settings.max_part_bytes,
-            segment: settings.segment,
+            settings: settings.clone(),
             epoch_wall,
             chosen: Vec::new(),
             map: Vec::new(),
@@ -114,7 +114,7 @@ impl Segmenter {
         let mut skipped = Vec::new();
         for (track, slot) in tracks.iter().zip(map.iter_mut()) {
             let taken = chosen.iter().any(|held: &TrackInfo| held.kind == track.kind);
-            if !taken && oxrtc_mp4::supported(track) {
+            if !taken && Muxer::supports(self.settings.format, track) {
                 *slot = Some(chosen.len());
                 chosen.push(track.clone());
             } else {
@@ -137,15 +137,14 @@ impl Segmenter {
         if self.chosen.is_empty() {
             return Taken::Unsupported;
         }
-        let options = Options { fragmenting: Fragmenting::Duration(self.part), ..Options::default() };
-        match Writer::new(&self.chosen, options) {
-            Ok(writer) => {
-                self.blank = Some(writer.with_max_fragment_bytes(self.max_part));
+        match Muxer::new(&self.chosen, &self.settings) {
+            Ok(muxer) => {
+                self.blank = Some(muxer);
                 Taken::Ready
             }
-            Err(Mp4Error::MissingConfig(_)) => Taken::MissingConfig,
-            Err(error) => {
-                tracing::debug!("record: the tracks cannot be written: {error}");
+            Err(Refused::MissingConfig) => Taken::MissingConfig,
+            Err(Refused::Unsupported(why)) => {
+                tracing::debug!("record: the tracks cannot be written: {why}");
                 Taken::Unsupported
             }
         }
@@ -172,15 +171,15 @@ impl Segmenter {
 
     /// Whether samples wait for their part to be closed.
     pub(crate) fn pending(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.writer.pending_samples() > 0)
+        self.open.as_ref().is_some_and(|open| open.muxer.pending())
     }
 
     /// Closes the part being filled: a source that slowed down must not keep
     /// what it sent in memory, where a crash would lose it.
     pub(crate) fn flush_part(&mut self, out: &mut Vec<Action>) {
         let Some(open) = self.open.as_mut() else { return };
-        match open.writer.flush() {
-            Ok(Some(fragment)) => out.push(part(open, fragment)),
+        match open.muxer.flush() {
+            Ok(Some(closed)) => out.push(part(open, closed)),
             Ok(None) => {}
             Err(error) => tracing::debug!("record: a part was not written: {error}"),
         }
@@ -192,7 +191,7 @@ impl Segmenter {
         while let Some(ready) = self.order.drain() {
             self.write(ready, out);
         }
-        self.close(reason, out);
+        self.close(reason, None, out);
         self.next_run();
     }
 
@@ -225,27 +224,21 @@ impl Segmenter {
             }
             self.broken = false;
         }
-        let cut = key
-            && self
-                .open
-                .as_ref()
-                .is_some_and(|open| at.saturating_sub(time_of(open.zero.0, open.zero.1)) >= self.segment);
-        if cut {
-            self.close(EndReason::Rotation, out);
-        }
+        let cut = key && self.open.as_ref().is_some_and(|open| at.saturating_sub(open.began) >= self.settings.segment);
+        let carried = if cut { self.close(EndReason::Rotation, Some(at), out) } else { None };
         if self.open.is_none() {
             if !key {
                 return;
             }
-            self.start(frame.pts, clock, at, out);
+            self.start(frame.pts, clock, at, carried, out);
         }
         let Some(open) = self.open.as_mut() else { return };
         // The sound that left the source a hair before the first keyframe of
         // a run is not part of it.
         let Some(pts) = from_zero(frame.pts, clock, open.zero) else { return };
         let moved = Frame { pts, ..(*frame).clone() };
-        match open.writer.push(track, &moved) {
-            Ok(Some(fragment)) => out.push(part(open, fragment)),
+        match open.muxer.push(track, &moved, at.saturating_sub(open.began)) {
+            Ok(Some(closed)) => out.push(part(open, closed)),
             Ok(None) => {}
             Err(error) => {
                 self.refused += 1;
@@ -256,39 +249,59 @@ impl Segmenter {
         }
     }
 
-    fn start(&mut self, pts: i64, clock: u32, at: Duration, out: &mut Vec<Action>) {
-        let Some(writer) = self.blank.clone() else { return };
+    fn start(
+        &mut self,
+        pts: i64,
+        clock: u32,
+        at: Duration,
+        carried: Option<(Muxer, (i64, u32))>,
+        out: &mut Vec<Action>,
+    ) {
+        let (muxer, zero) = if let Some((mut muxer, zero)) = carried {
+            muxer.next_segment();
+            (muxer, zero)
+        } else {
+            let Some(muxer) = self.blank.clone() else { return };
+            (muxer, (pts, clock))
+        };
         out.push(Action::Open(Box::new(SegmentStart {
             run: self.run,
             number: self.number,
             start: at,
             wall: self.epoch_wall.checked_add(at).unwrap_or(self.epoch_wall),
-            init: writer.init_segment().clone(),
+            init: muxer.init_segment(),
             tracks: self.chosen.clone(),
-            codecs: writer.codecs().to_vec(),
+            codecs: muxer.codecs(),
         })));
         self.number += 1;
-        self.open = Some(Open { writer, zero: (pts, clock), end: Duration::ZERO, parts: 0, bytes: 0 });
+        self.open = Some(Open { muxer, zero, began: at, end: Duration::ZERO, parts: 0, bytes: 0 });
     }
 
-    fn close(&mut self, reason: EndReason, out: &mut Vec<Action>) {
+    /// Closes the open segment. `next` is the time of the keyframe the next
+    /// one starts with, when this one is cut for it. The writer the next
+    /// segment goes on with, if it does.
+    fn close(
+        &mut self,
+        reason: EndReason,
+        next: Option<Duration>,
+        out: &mut Vec<Action>,
+    ) -> Option<(Muxer, (i64, u32))> {
         self.flush_part(out);
-        if let Some(open) = self.open.take() {
-            out.push(Action::Close(SegmentEnd { duration: open.end, parts: open.parts, bytes: open.bytes, reason }));
-        }
+        let open = self.open.take()?;
+        let runs_on = open.muxer.runs_on();
+        // A transport stream has no sample durations: cut at a keyframe, the
+        // segment lasts until it.
+        let duration = next.filter(|_| runs_on).map_or(open.end, |next| next.saturating_sub(open.began));
+        out.push(Action::Close(SegmentEnd { duration, parts: open.parts, bytes: open.bytes, reason }));
+        runs_on.then_some((open.muxer, open.zero))
     }
 }
 
-fn part(open: &mut Open, fragment: Fragment) -> Action {
-    open.end = open.end.max(fragment.end);
+fn part(open: &mut Open, part: Part) -> Action {
+    open.end = open.end.max(part.end);
     open.parts = open.parts.saturating_add(1);
-    open.bytes = open.bytes.saturating_add(fragment.bytes.len() as u64);
-    Action::Part(Part {
-        bytes: fragment.bytes,
-        sequence: fragment.sequence,
-        independent: fragment.independent,
-        end: fragment.end,
-    })
+    open.bytes = open.bytes.saturating_add(part.bytes.len() as u64);
+    Action::Part(part)
 }
 
 fn new_run() -> [u8; 16] {
@@ -313,3 +326,7 @@ fn from_zero(pts: i64, clock: u32, zero: (i64, u32)) -> Option<i64> {
 #[cfg(test)]
 #[path = "segmenter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "segmenter_ts_tests.rs"]
+mod ts_tests;

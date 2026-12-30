@@ -20,6 +20,7 @@ mod interleave;
 pub mod manager;
 #[cfg(any(test, feature = "testing"))]
 pub mod memory;
+mod muxer;
 mod recorder;
 pub mod section;
 mod segmenter;

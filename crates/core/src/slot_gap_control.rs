@@ -256,6 +256,9 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
     loop {
         let now = Instant::now();
         facts.observe(&slot, now);
+        if !facts.forced {
+            slot.channel.release_withheld();
+        }
         let setup = link.setup();
         let mut wake: Option<Instant> = None;
         if let Some(running) = active.as_mut() {

@@ -913,15 +913,20 @@ recorded unless `record.enabled` is `true`, and then only the streams
 and a stream made only from other streams of this server is left out of `*`
 (it would be recorded twice). A recorder that falls behind loses frames,
 counted, and resumes at a keyframe; it never costs memory without bound.
-The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
-a segment is one file, named by `record.path` at the wall time of its first
+The server records fragmented MP4 (`record.format: fmp4`, F19W2, D206) or
+MPEG-TS (`record.format: mpegts`, F19W3, D249) as files: a segment is one file, named by `record.path` at the wall time of its first
 sample, made when its first part is written and never overwriting a file of the
 same name (the name moves on by a microsecond, or a second where the template
-has no `%f`); its header carries the run and the segment's number as MediaMTX's
-does and the duration once the segment is complete. A bad `record.path`
+has no `%f`); a fragmented MP4 header carries the run and the segment's number
+as MediaMTX's does and the duration once the segment is complete. An MPEG-TS
+segment (`.ts`) starts with the program tables and a keyframe, so it plays alone
+(FFmpeg, VLC, a browser through hls.js), and the segments of one run are one
+stream (times and continuity counters go on), so they can be put end to end
+(`ffmpeg -i "concat:a.ts|b.ts"`). It takes H.264, H.265, AAC and Opus; another
+track (G.711, Motion JPEG) is left out, named once in the log, and a stream with
+none of these is not recorded (state `unsupported`). A bad `record.path`
 (no `%path`, no time, a root that is not a directory) stops the server at start,
-naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
-a recorder with that format reports the failure and retries. The `record.*`
+naming the key. The `record.*`
 keys are read at start: a change in the file is reported as pending a restart.
 
 | Key | Type | Default | Range | What it does |
@@ -1068,8 +1073,8 @@ and `image` with both, as in MediaMTX). An error names the key and never the val
 | `always_available.clock` | true/false | `true` | | a second line with the time the source has been away, updated each second |
 | `always_available.background` | colour | `#202020` | `#rrggbb`, quoted | the picture's background |
 | `always_available.foreground` | colour | `#e0e0e0` | `#rrggbb`, quoted | the text's colour |
-| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key |
-| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file` |
+| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key. **Not played yet (F24 G6): a stream that asks for it has no slate, said once in the log** |
+| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file`. **Not shown yet (F24 G7): a stream that asks for it has no slate, said once in the log** |
 
 MediaMTX's four path keys map one to one: `alwaysAvailable: yes` is an entry of `streams`,
 `alwaysAvailableTracks` is `tracks` (its own spellings are read as they are), `alwaysAvailableFile` is

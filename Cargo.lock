@@ -2300,6 +2300,7 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-mpegts",
  "oxrtc-recstore",
  "proptest",
  "regex",
