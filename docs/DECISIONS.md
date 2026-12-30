@@ -13220,6 +13220,71 @@ and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed agai
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
 
+## D233 - What publishers write in an ANNOUNCE is put right before it is read, a static payload type needs no rtpmap, and Motion JPEG is published (F13P3, 2026-12-30)
+
+F13P3. D182 let any authenticated client publish; this is what real clients send. A corpus of eleven recorded SDPs
+(`crates/rtsp-server/tests/data/sdp_announce/<publisher>.sdp`, each named after what wrote it: FFmpeg 8.0.1's own
+`-sdp_file` output for H.264 with AAC, H.265 with Opus, Motion JPEG with A-law, L16 with mu-law, G.722, VP9 with MP3;
+GStreamer's `rtspclientsink` shape with `a=control:stream=N`, `a=ts-refclk` and `a=mediaclk`; a camera's with absolute
+`trackID` controls, `a=range`, a direction and `b=AS`; one with every quirk at once; ONVIF metadata and telephone-event;
+a secure profile and a media with no control) was announced into go2rtc 1.9.15 (stream `cam:` declared) and MediaMTX
+1.21.3 (any path) by a raw client over TCP (ANNOUNCE, one SETUP per media on the control it wrote, RECORD):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| FFmpeg's, GStreamer's, G.722, VP9 + MP3, metadata, secure profile | `ANNOUNCE` `200` | `ANNOUNCE` `200` (the secure-profile file's second media, with no control, is a `400` at its `SETUP`) | read; what is not carried is set up and dropped |
+| a direction attribute (`a=sendrecv`, `a=recvonly`) in a camera's SDP | `200` | `400` at `ANNOUNCE` | read, ignored |
+| a `b=AS:` that is text | the connection is closed | `400` | dropped |
+| repeated `s=`, `c=IN IP4` with no address, a line that is no `x=value`, no `o=`, no `t=`, `k=` | `200` (all together, with the `b=` line removed) | `400` (each, removed alone: still `400`) | put right: first `s=` kept, bad `c=` dropped, stray line dropped, `o=` and `t=` added |
+| absolute `a=control:rtsp://host/.../trackID=1` | `200` | `200` once the direction is removed | matched by its path, then by its last segment |
+| `a=control:*`, or none | `200`, SETUP on the base URL | `400` at the SETUP of a media with none | names no track: the media are set up in order |
+
+**Decision.**
+
+1. *One repair pass before the strict parser* (`oxrtc_depacketize::sdp_repair`, shared with the camera client of
+   F13C5, neither of the RTSP crates depending on the other). It writes the description again with `v o s [c] t` and the
+   `a=` lines and medias, keeping the first of each single line, defaulting `o=`, `s=`, `t=`, dropping what nothing
+   reads (`i= u= e= p= b= z= k= r=`) and any line that is no `x=value`, cutting a media line too short to be one with
+   its attributes, making a port that is no number 0, treating bare LF and CR as line ends. It never invents a media or
+   an attribute. Bounds: 8192 bytes a line, 256 attributes a scope, 32 medias; over them the line or media is dropped.
+   A body with no `m=` line is a `400` ("no media"). The fuzz harness `sdp_announce` holds that the pass is stable
+   (repairing a repaired text changes nothing) and that a body it leaves with a media is never refused by the parser
+   behind it, and every corpus file is a seed of it (a test holds the two folders equal).
+2. *A static payload type is named without `a=rtpmap`:* 0 PCMU, 8 PCMA, 9 G.722 (clock 8000), 10 and 11 L16, 14 MPA, 26
+   JPEG, 32 MPV (FFmpeg and GStreamer write none for them; D182's reading knew only 0 and 8). Several formats on one
+   `m=` line give the first one this server carries (`101 8 0`: telephone-event is skipped, A-law is taken);
+   `MP4A-LATM` is AAC; a plain RTP profile is required (`RTP/AVP`, `RTP/AVPF`): a secure one is a media not carried.
+3. *The control is read as a client uses it:* absent, empty or `*` names no track; a SETUP URL is matched on its whole
+   control (absolute controls by their path), then on the last segment, then the first media not set up yet.
+4. *Motion JPEG is published* (RFC 2435, type 26, with or without an rtpmap): the depacketizer is the one of the RTSP
+   cameras that send it, the family is `publishable`, `docs/CODECS.md` says `done`. Not done by a publisher: G.722, MP3,
+   VP8, VP9, AV1 and the others of the F30 lanes (`accepts_publish` answers for each, and the FFmpeg matrix test
+   follows the answer, so a codec that becomes carried is proven by the test that already exists).
+5. *FFmpeg 8's Motion JPEG sends one quantization table* (`Length` 64: the encoder uses one table for both planes) where
+   retina's depacketizer wants two and answered `Qtable too small` to every picture (measured on the binary before the
+   change: the publication was accepted and no reader got a picture), so the first real FFmpeg publisher of Motion
+   JPEG produced nothing. `oxrtc_depacketize` writes the second table out (a copy of the first) in a first packet that
+   carries one (`jpeg_tables.rs`, unit-tested on 8-bit and restart-marker headers and on what must be left alone);
+   the matrix test then reads the stream back (`ffprobe` names `mjpeg`). FFmpeg itself needs `-huffman default` for
+   RTP/JPEG (its muxer refuses the encoder's optimized tables: "RFC 2435 requires standard Huffman tables"). The same
+   FFmpeg publishing `mjpeg` 320x240 over TCP into the references and read back by FFmpeg: go2rtc 1.9.15 relays the
+   packets unread and `ffprobe -count_frames` over 2 s counts 50 pictures; MediaMTX 1.21.3 logs `processing errors,
+   last was: received wrong fragment` for every picture and answers `404` to the reader (no picture is ever
+   available). A count of pictures through oxrtc was not taken (not done: the matrix proves the codec reads back).
+6. *A repaired announce is said once* (info: what was changed, by kind), a media not carried is named once, and an
+   announce with nothing carried is the `415` naming them (D182, unchanged).
+
+**Proof (real).** `apps/oxrtc/tests/publish_matrix.rs`: FFmpeg 8.0.1 publishes H.264, H.265, Motion JPEG, VP8, AAC,
+Opus, A-law, mu-law, G.722, L16 and MP3, each into the binary's own server, read back by FFmpeg (`ffprobe` names the
+codec) when `accepts_publish` says the server carries it and refused with a `415` that FFmpeg reports when it does not;
+a publication of H.264 with MP3 keeps the H.264. The corpus test reads each file for its codecs and controls and builds
+each depacketizer. The probe behind the table was a throwaway raw client (ANNOUNCE, SETUP per media, RECORD, over TCP); the table is its output.
+
+**Why the same or better.** Same as go2rtc, which reads what it needs by hand and accepts every quirk but a `b=` that is text;
+better than MediaMTX, which refuses a camera's direction attribute and every quirk, so that a publisher that works
+against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
+secure profile named and dropped).
+
 ## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
 
 F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,
