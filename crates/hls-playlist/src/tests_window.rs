@@ -287,3 +287,11 @@ fn a_hostile_sequence_or_length_is_refused() {
     huge.skip = Some(crate::Skip { segments: u64::MAX, recently_removed: Vec::new() });
     assert!(matches!(w.update(&huge), Err(WindowError::TooLarge { .. })));
 }
+
+#[test]
+fn a_delta_update_of_a_restarted_origin_is_not_taken_for_a_stale_copy() {
+    let mut w = Window::new();
+    feed(&mut w, &live(20, 4));
+    assert_eq!(w.update(&media(&delta(1, 6, 5))), Err(WindowError::CannotCover { first_msn: 1, missing: 5 }));
+    assert_eq!(feed(&mut w, &live(1, 2)), ["reset", "seg 1", "seg 2"]);
+}

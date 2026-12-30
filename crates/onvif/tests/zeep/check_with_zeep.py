@@ -20,10 +20,18 @@ from zeep import Client
 from zeep.settings import Settings
 
 WSDL_DIR = os.path.join(os.path.dirname(onvif.__file__), "wsdl")
+EVENTS = "{http://www.onvif.org/ver10/events/wsdl}"
 SERVICES = {
     "device": (os.path.join(WSDL_DIR, "devicemgmt.wsdl"), "{http://www.onvif.org/ver10/device/wsdl}DeviceBinding"),
     "media": (os.path.join(WSDL_DIR, "media.wsdl"), "{http://www.onvif.org/ver10/media/wsdl}MediaBinding"),
     "media2": (sys.argv[2], "{http://www.onvif.org/ver20/media/wsdl}Media2Binding"),
+    "ptz": (os.path.join(WSDL_DIR, "ptz.wsdl"), "{http://www.onvif.org/ver20/ptz/wsdl}PTZBinding"),
+    "imaging": (os.path.join(WSDL_DIR, "imaging.wsdl"), "{http://www.onvif.org/ver20/imaging/wsdl}ImagingBinding"),
+    "events": (os.path.join(WSDL_DIR, "events.wsdl"), EVENTS + "EventBinding"),
+    "pullpoint": (os.path.join(WSDL_DIR, "events.wsdl"), EVENTS + "PullPointSubscriptionBinding"),
+    "subscription": (os.path.join(WSDL_DIR, "events.wsdl"), EVENTS + "SubscriptionManagerBinding"),
+    "producer": (os.path.join(WSDL_DIR, "events.wsdl"), EVENTS + "NotificationProducerBinding"),
+    "consumer": (os.path.join(WSDL_DIR, "events.wsdl"), EVENTS + "NotificationConsumerBinding"),
 }
 
 
@@ -40,6 +48,9 @@ def main(directory):
         service, op_name = stem.split("__", 1)
         operation = bindings[service].get(op_name)
         message = operation.input if kind == "req" else operation.output
+        if message is None:  # a one-way operation (Notify) has no answer
+            print("skip ", base)
+            continue
         try:
             envelope = etree.parse(path).getroot()
             message.deserialize(envelope)

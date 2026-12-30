@@ -84,7 +84,35 @@ pub fn full_profile(token: &str) -> Profile {
             bitrate: Some(64),
             sample_rate: Some(8),
         }),
-        ptz: Some(PtzConfig { token: "ptz".into(), name: "PTZ".into(), node_token: "node".into() }),
+        ptz: Some(PtzConfig {
+            token: "ptz".into(),
+            name: "PTZ".into(),
+            node_token: "node".into(),
+            ..PtzConfig::default()
+        }),
         metadata: Some(MetadataConfig { token: "md".into(), name: "MD".into() }),
     }
 }
+
+/// Where the built messages are kept.
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/oxrtc_built");
+
+fn check_fixture(service: &str, name: &str, kind: &str, text: &str) {
+    let path = format!("{DIR}/{service}__{name}.{kind}.xml");
+    if std::env::var_os("OXRTC_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(DIR).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let kept =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (run with OXRTC_WRITE_FIXTURES=1)"));
+    assert_eq!(kept.replace("\r\n", "\n"), text, "{path} is not what the builder writes now");
+}
+
+/// Builds `req` and `resp` and compares each with its kept file.
+pub fn case<O: Operation>(service: &str, req: &O::Request, resp: &O::Response) {
+    check_fixture(service, O::NAME, "req", &request_envelope::<O>(Version::V12, req));
+    check_fixture(service, O::NAME, "resp", &response_envelope::<O>(Version::V12, resp));
+}
+
+/// Representative Imaging, PTZ and Events values (F18 OVA5).
+pub mod control;

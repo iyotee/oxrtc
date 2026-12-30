@@ -13906,6 +13906,45 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
 
+## D252 - A WebRTC publisher is let in as the API let it in, into a declared stream (F11 WHIPQ3, 2026-12-30)
+
+- **What was missing**: the binary still answered every publisher `not supported`
+  (`NoPublishers`): the API's routes (WHIPR2, WHIPR3) and the engine (WHIPE2)
+  had landed apart and neither wired the other.
+- **Decision**: `apps/oxrtc` hands a publisher's offer to
+  `WebRtcServer::accept_publisher` through the registry RTSP and HTTP ingest
+  already use, as protocol `whip`. The registry asks for no second credential:
+  the API has checked its own, and the `Publish` permission on the name, before
+  the offer reaches it. Only a stream the file declares is taken.
+- **The references**: go2rtc 1.9.15 takes a publisher only into a stream that
+  exists, behind the API's credential (`webrtc/offer: stream not found`, D173).
+  MediaMTX 1.21.3 judges a publisher per path and makes the path if its file
+  allows it. oxrtc follows go2rtc's rule for the name, and its own permissions
+  (`auth`, per path) judge who publishes, as MediaMTX's do.
+- **Bounds**: `webrtc.max_publishers` and `_per_ip` count first; the registry's
+  `rtsp.max_publishers` and `_per_ip` count every protocol together, and
+  `rtsp.override_publisher` says whether a newcomer replaces the publisher.
+
+## D257 - ONVIF PTZ, imaging and events messages: one codec, what a client reads as "supported", and what a topic means (F18 OVA5, 2026-12-30)
+
+Measured on the reference binaries: go2rtc 1.9.15's `/onvif/` answers `GetNodes`, `GetImagingSettings` and
+`CreatePullPointSubscription` with HTTP 400 "unsupported operation", and its `GetCapabilities` advertises no PTZ, imaging
+or events; MediaMTX 1.21.3 has no ONVIF code. oxrtc types all three services in both roles (client and device).
+
+- **PTZ defaults travel with the profile.** Home Assistant offers a continuous, relative or absolute move only when the
+  profile's `PTZConfiguration` carries the matching `Default...Space` element, so `config::PtzConfig` holds the six
+  spaces and the default timeout, and `ptz_nodes::PtzConfiguration` adds the default speed and the limits.
+- **Topics.** `topics::kind_of` knows the `tns1:` topics of the ONVIF specifications and the vendor shapes that
+  `onvif_parsers` 2.5.0 (Home Assistant's) handles. A topic in neither list is `Other` with its raw path: it is kept,
+  never dropped and never guessed. The ONVIF topic namespace is written `tns1:` whatever prefix the camera chose;
+  `soap::Envelope` keeps the namespace declarations of the envelope on the body for that.
+- **Times.** `duration` is the one `xs:duration` reader (the client crate's moved into it), capped at 30 days. A
+  termination time is a duration or an instant, both read: onvif-zeep-async switches to instants for a camera whose
+  relative times are broken.
+- **Lenient reading, strict writing.** A camera's missing times, `wsnt:Message` wrapper or vector halves are accepted;
+  what is written validates against the WSDLs in onvif-zeep-async's strict mode. Every list is bounded (256 presets,
+  1024 messages a pull, 64 items a message, 512 topics, 64 nodes or configurations).
+
 ## D254 - The Home Assistant app image is made by the release, and its repository by a script (F33 PB1, 2026-12-30)
 
 `release.yml` builds **one** image, `ghcr.io/iyotee/oxrtc-app:<version>`, for

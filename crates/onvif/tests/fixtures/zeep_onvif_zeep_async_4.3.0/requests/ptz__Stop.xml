@@ -1,0 +1,9 @@
+<soap-env:Envelope xmlns:soap-env="http://www.w3.org/2003/05/soap-envelope">
+  <soap-env:Body>
+    <ns0:Stop xmlns:ns0="http://www.onvif.org/ver20/ptz/wsdl">
+      <ns0:ProfileToken>p1</ns0:ProfileToken>
+      <ns0:PanTilt>true</ns0:PanTilt>
+      <ns0:Zoom>false</ns0:Zoom>
+    </ns0:Stop>
+  </soap-env:Body>
+</soap-env:Envelope>
