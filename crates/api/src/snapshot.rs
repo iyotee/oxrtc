@@ -222,7 +222,7 @@ fn answer(jpeg: Bytes) -> axum::response::Response {
 pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     // go2rtc's `GetOrPatch`: `src` may be a source (the WebRTC Camera card's poster).
-    let stream = query.stream_or_patch(&state, request.headers())?;
+    let stream = query.stream_or_patch(&state, &request)?;
     let (asked, ignored) = asked(&query);
     let snapshotter =
         state.snapshotter.clone().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "snapshots are not enabled"))?;

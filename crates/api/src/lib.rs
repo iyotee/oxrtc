@@ -78,6 +78,7 @@ mod paths_resolve;
 mod paths_resolve_routes;
 mod paths_routes;
 mod paths_store;
+mod lookup;
 mod paths_table;
 mod paths_tracks;
 mod playback;
@@ -153,6 +154,7 @@ pub use onvif::{MAX_ONVIF_BODY, OnvifContext, OnvifDevice, OnvifRequest, OnvifRe
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use outputs::{Output, serves};
 pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
+pub use paths_table::core_table;
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use playback_server::playback_router;
 pub use preload::PRELOAD_WAIT;

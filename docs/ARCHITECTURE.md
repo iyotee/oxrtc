@@ -1648,7 +1648,7 @@ bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz targe
 `PathsSection` to the core's `PathTable` (the typed fields from the keys they name, every other key a slot of its family, a text that may hold a credential a `Secret`),
 with a cache that compiles the patterns once per version of the section; `paths_resolve.rs` asks that table what the hub will ask it and the hub's own `check` for
 the sources, and answers the entry, the captures, the expanded sources (redacted), the settings, the keys not applied yet and the first reason a name is refused;
-`paths_resolve_routes.rs` is `GET /api/paths/resolve` (the credential, 64 questions a minute per address, 1,024 bytes). PF2's part 2 and PC3 adopt the conversion.
+`paths_resolve_routes.rs` is `GET /api/paths/resolve` (the credential, 64 questions a minute per address, 1,024 bytes). The binary fills the hub's table with the same conversion (`core_table`, PC3).
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
@@ -2319,13 +2319,23 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `kinesis.rs`, `signal/kinesis.rs` | Amazon Kinesis Video Streams' WebRTC as a viewer (F29 WS3, D222): `KinesisViewer` (`webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=`; the client id is the fragment's, else the signed URL's `X-Amz-ClientId`, and a source with neither is refused at build naming `#client_id`; the socket stays 5 s after the connection) and the `{action, recipientClientId, messagePayload}` / `{messageType, messagePayload}` envelope with its base64 JSON payloads (a frame or payload cut short is skipped, a failed `STATUS_RESPONSE` is kept to say why no answer came, any other message type is ignored) |
 | `http.rs`, `creality.rs`, `creality_wire.rs`, `milestone.rs`, `milestone_api.rs`, `milestone_session.rs`, `milestone_wire.rs` | The two HTTP vendor dialects of go2rtc (F29 WH3, D214): `http::Http` (the bounded client and the headers a session carries, taken out of `whep.rs` and shared by the three), `Creality` with `creality_wire` (the base64 JSON envelope and the sanitizer of the printer's answer, with its counter), `Milestone` (the exchange: login, session, answer given to the server's offer), `milestone_api` (the bearer and the one new login on a `401`), `milestone_session` (the `DELETE`, the token renewal and the candidate exchange that outlive the exchange) and `milestone_wire` (the documents, read and written without I/O). Fuzzed by `creality_envelope` and `milestone_json` (`fuzzing_vendor.rs`) |
 
-## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
+## Paths: names, patterns, templates, the table and the hub's resolution (`crates/core/src/paths/`, N-PATHS-REGEX PC1 to PC3, D136, D137, D138, D194, D245)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
 alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
-the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
-pure part, with no network and no protocol; PC2 adds the table of entries and what a new table asks of the streams; the hub's
-resolution (PC3) and the settings in force on a stream (PC4) are the next steps, and the file that fills the table is PF2.
+the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. No network and no
+protocol here: PC1 is the names and patterns, PC2 the table of entries and what a new table asks of the streams, PC3 the
+hub's resolution; the settings in force on a stream (PC4) are the next step, and the file fills the table
+(`apps/oxrtc/src/paths.rs` through `oxrtc_api::core_table`, set at start with `Hub::set_paths`).
+
+`Hub::resolve(name, Resolve{action, peer, query})` is what an egress calls **after** it authenticated its client:
+the stream under `name` if there is one, else (for `Action::Read`) a new one from the entry the table finds, when that
+entry has sources. Today RTSP `DESCRIBE` and the API's media routes call it (`crates/api/src/lookup.rs`: frame.jpeg,
+MJPEG, the progressive and segment outputs, HLS, WebRTC, the WebSocket); every other route keeps `Hub::get`, which
+never makes a stream. A made stream is *dynamic* (`Hub::origin`): counted against `api.max_dynamic_streams` and the
+entry's `maxDynamic`, made at most 20 a second (40 at once) per client address, and removed by the sweeper once nothing
+uses it for `sourceOnDemandCloseAfter` (at least 5 s). `PUT /api/streams` or the file writing that name makes it the
+operator's, never swept. `Hub::set_paths` closes the dynamic streams whose entry is gone or whose sources changed.
 
 | File | What it holds |
 |---|---|
@@ -2339,6 +2349,9 @@ resolution (PC3) and the settings in force on a stream (PC4) are the next steps,
 | `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
 | `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
 | `route.rs` | `rtsp_target(path, query)` -> `RtspTarget` (N-PATHS-REGEX PE2, D205): what an RTSP request URI asks for, read by one function for the reader, the publisher and the credential check: the path percent-decoded once (a bad escape or non-UTF-8 bytes is no target), slashes at its edges dropped, the query kept as written; `stream_name()` checks the result as a stream name; `without_control()` is the path minus a trailing `trackID=N` or `streamid=N`, which a caller asks for only after the whole path found no stream |
+| `resolve.rs` | `Hub::set_paths`, `resolve`, `origin`, `dynamic_len`; `Action`, `Resolve`, `ResolveError`, `Origin`; `expand_sources` (the one place a source is built for a name, the dry run's too; a capture in the host only towards `captureHosts`). Lock order: the dynamic streams before the hub's registry |
+| `gc.rs` | the sweeper, one task per hub, a 1 s tick, O(dynamic streams): a stream goes when it has no consumer, no source read through an alias and no publisher for its grace |
+| `../rate.rs` | `TokenBucket` (the hooks' too) and `PerAddressRate`, one bucket per client address in a table of a bounded size |
 | `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template`, `path_table` and `rtsp_target` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
