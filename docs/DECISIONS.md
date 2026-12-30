@@ -13934,6 +13934,8 @@ offer, G.711 sound):
 |---|---|---|---|
 | Motion JPEG, WebRTC | 201, `m=video` `a=inactive`: sound only | 201, `skipping track 1 (M-JPEG)`, no picture | H.264 decoded, 1280x720 |
 | H.265, WebRTC | 201, `m=video` `a=inactive`: sound only | 400 `codecs not supported by client` | H.264 decoded |
+| MPEG-4 Part 2 and MPEG-2, WebRTC | 201, no picture in 8 s | 201, no picture in 8 s | H.264 decoded, 1280x720 |
+| MPEG-4 Part 2 and MPEG-2, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
 | Motion JPEG, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
 
 Choices:

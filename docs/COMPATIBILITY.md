@@ -837,6 +837,12 @@ go2rtc's user agent), and a stream with no sound declines the source (a
 - The offer's codecs choose the source: a browser offering H.265 gets the
   camera's own stream; one offering only H.264 gets the transcode. Audio: Opus
   (PCMA/PCMU when offered and the source has them).
+- A Motion JPEG, MPEG-4 Part 2 or MPEG-2 camera to a browser (WebRTC, MSE,
+  `stream.mp4`, `stream.ts`, HLS) gets the same transcode (D253). go2rtc
+  1.9.15 answers such a WebRTC offer with the video line `a=inactive` and
+  refuses `stream.mp4` with a 5XX; MediaMTX 1.21.3 logs `skipping track 1
+  (M-JPEG)` and sends no picture. `ffmpeg.video_fallback: false` restores
+  their answer, and `stream.mjpeg` still serves a Motion JPEG camera as it is.
 - An H.265 camera to a browser that offers no H.265 (Edge 158 on this PC,
   Firefox, Chrome without a GPU decoder; Home Assistant's own player in them)
   gets the camera's H.264 transcode made on demand when the stream has no
