@@ -90,6 +90,11 @@ class Keys(unittest.TestCase):
         self.assertIn("no faults", self.refused(always={"camera": "never"}))  # data() has a fault
         self.assertIn("always.camera", self.refused(always={"camera": "late"}))
 
+    def test_only_a_camera_that_publishes_over_rtsp_is_also_always_available(self):
+        one = {"count": 1, "profile": {"audio": "pcma"}}
+        scenario.validate(data(cameras=one, ingest=[{"protocol": "rtsp", "cameras": "all"}]))
+        self.assertIn("RTSP", self.refused(cameras=one, ingest=[{"protocol": "rtmp", "cameras": "all"}]))
+
     def test_a_file_excludes_tracks_as_mediamtx_does(self):
         message = self.refused(always={"file": "grey", "tracks": [{"codec": "H264"}]},
                                cameras={"count": 1, "profile": {"audio": "aac"}})
@@ -110,9 +115,13 @@ class Keys(unittest.TestCase):
             ready = scenario.load(sid)
             self.assertEqual(ready["status"], "ready", sid)
             self.assertIn("always", ready, sid)
-        for sid in ("AA04", "AA05"):
-            self.assertEqual(scenario.load(sid)["status"], "not-implemented", sid)
-            self.assertTrue(scenario.load(sid)["reason"], sid)
+        flap, life = scenario.load("AA04"), scenario.load("AA05")
+        for sid, loaded, cycles in (("AA04", flap, 9), ("AA05", life, 6)):
+            self.assertEqual(loaded["status"], "ready", sid)
+            self.assertEqual([(f["at_s"], f["down_s"]) for f in loaded["faults"]],
+                             [(10 + 20 * i, 10) for i in range(cycles)], sid)  # up 10 s, down 10 s
+            self.assertFalse(loaded["webrtc"][0]["reconnect"], sid)
+        self.assertEqual([g["protocol"] for g in life["ingest"]], ["rtsp"])
         first = scenario.load("AA01")
         self.assertEqual(first["faults"], [{"at_s": 15, "cameras": "all", "down_s": 10},
                                            {"at_s": 50, "cameras": "all", "down_s": 60}])
@@ -210,6 +219,36 @@ def prepared(scn: dict, cls):
     server = cls(Path("unused"), CAMERAS)
     server.always = always_run.prepare(scn, server, 2, scenario.profile(scn))
     return server
+
+
+class Publishers(unittest.TestCase):
+    """AA05: the camera publishes into the server under test, which keeps the stream while it is away."""
+
+    def configured(self, cls):
+        server = prepared(data(ingest=[{"protocol": "rtsp", "cameras": "all"}]), cls)
+        server.ingest = {server.stream(1): "rtsp", server.stream(2): "rtsp"}
+        return server, server.config({"copy"})
+
+    def test_mediamtx_has_a_path_with_no_source_and_always_available(self):
+        _server, config = self.configured(mediamtx.Mediamtx)
+        for name in ("camera_1", "camera_2"):
+            path = config["paths"][name]
+            self.assertTrue(path["alwaysAvailable"], name)
+            self.assertNotIn("source", path)
+            self.assertEqual(path["alwaysAvailableTracks"][0], {"codec": "H264"})
+        self.assertNotIn("camera_1_sub", config["paths"])
+
+    def test_oxrtc_takes_the_publisher_into_an_empty_stream_and_keeps_it_available(self):
+        server, config = self.configured(oxrtc.Oxrtc)
+        self.assertIsNone(config["streams"]["camera_1"])
+        self.assertEqual(config["rtsp"]["publish"], "streams")
+        self.assertIn("camera_1", config["always_available"]["streams"])
+        self.assertEqual(server.ingest_url("rtsp", "camera_1"), server.rtsp_url("camera_1"))
+
+    def test_the_publisher_pushes_over_rtsp_on_tcp(self):
+        from cams import ingest
+
+        self.assertEqual(ingest.OUTPUTS["rtsp"][-2:], ["-rtsp_transport", "tcp"])
 
 
 class Contenders(unittest.TestCase):

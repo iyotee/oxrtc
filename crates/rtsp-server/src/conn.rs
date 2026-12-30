@@ -211,7 +211,12 @@ impl Conn {
             };
             let goodbye = match &self.state {
                 State::Reader(reader) => reader.udp_goodbye(),
-                _ => None,
+                State::Recorder(recorder) => recorder.udp_goodbye(),
+                State::Idle => None,
+            };
+            let (reorder_at, silent_at) = match &self.state {
+                State::Recorder(recorder) => (recorder.reorder_deadline(), recorder.silent_at()),
+                _ => (None, None),
             };
             let evicted = match &self.state {
                 State::Reader(reader) => Some(reader.eviction()),
@@ -239,6 +244,12 @@ impl Conn {
                     return "request too slow";
                 }
                 () = sleep_until(deadline) => return "no PLAY or RECORD in time",
+                () = sleep_until(silent_at) => return "publisher silent over UDP",
+                () = sleep_until(reorder_at) => {
+                    if let State::Recorder(recorder) = &mut self.state {
+                        recorder.flush_due();
+                    }
+                }
                 read = read.read(window), if room > 0 => match read {
                     Ok(0) | Err(_) => return "peer closed",
                     Ok(n) => {
@@ -260,6 +271,11 @@ impl Conn {
                         }
                     }
                     Next::Talk(reason) => return reason,
+                    Next::Datagram(datagram) => {
+                        if let State::Recorder(recorder) = &mut self.state {
+                            recorder.on_datagram(datagram);
+                        }
+                    }
                 },
             }
         }
@@ -271,7 +287,8 @@ impl Conn {
     fn heard(&self, last_activity: Instant) -> Instant {
         match &self.state {
             State::Reader(reader) => reader.last_udp_report().map_or(last_activity, |at| at.max(last_activity)),
-            _ => last_activity,
+            State::Recorder(recorder) => recorder.last_udp_heard().map_or(last_activity, |at| at.max(last_activity)),
+            State::Idle => last_activity,
         }
     }
 
@@ -409,7 +426,7 @@ impl Conn {
             }
             Method::Setup => match &mut self.state {
                 State::Reader(reader) => reader.setup(request, &session, &self.shared, self.peer.addr.ip()),
-                State::Recorder(recorder) => recorder.setup(request, &session, &self.shared.config.transports),
+                State::Recorder(recorder) => recorder.setup(request, &session, &self.shared, self.peer.addr.ip()),
                 State::Idle => reply(request, StatusCode::MethodNotValidInThisState).build(Vec::new()),
             },
             Method::Play => match &mut self.state {
@@ -435,6 +452,7 @@ impl Conn {
 async fn next_event(state: &mut State, room: bool) -> Next {
     match state {
         State::Reader(reader) => reader.next(room).await,
-        _ => std::future::pending().await,
+        State::Recorder(recorder) => Next::Datagram(recorder.next_datagram().await),
+        State::Idle => std::future::pending().await,
     }
 }

@@ -141,6 +141,8 @@ class Oxrtc(Go2rtc):
         for key in ("rtsp_to_web_max", "rtsp_to_web_idle_s"):
             if self.options.get(key):
                 config["api"][key] = int(self.options[key])  # HA02K: the shim's registry cap and idle removal
+        if "rtsp" in self.ingest.values():
+            config["rtsp"]["publish"] = "streams"  # AA05: a camera that publishes into a stream with no source
         if self.options.get("rtsp_publish"):
             config["rtsp"]["publish"] = self.options["rtsp_publish"]  # the record probe publishes over RTSP
         if self.options.get("rtsp_connections"):

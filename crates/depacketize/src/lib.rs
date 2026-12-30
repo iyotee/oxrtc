@@ -14,8 +14,12 @@
 
 pub mod jitter;
 pub mod own;
+pub mod reception;
+pub mod reorder;
 
 pub use jitter::Jitter;
+pub use reception::Reception;
+pub use reorder::{Reorder, ReorderStats};
 
 use std::num::{NonZeroU16, NonZeroU32};
 

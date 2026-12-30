@@ -3026,7 +3026,13 @@ Where the servers listen beyond a plain port, and who a peer really is.
   chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
   never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
   is a session's half of it and `egress.rs` the packetizers and drop
-  policy both transports share.
+  policy both transports share. A publisher over UDP (F13S3, D240) uses the
+  same sockets and table: `udp/inbound.rs` takes its datagrams (source and
+  SSRC checked, counted for the receiver report, queued bounded), `udp/receive.rs`
+  sends it a report every 5 s, `recorder_udp.rs` is its session's half (the
+  registrations, the queue, one `oxrtc_depacketize::Reorder` per track) and
+  `recorder_dating.rs` places each track's first frame from the sender
+  reports of the publisher, UDP or TCP.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

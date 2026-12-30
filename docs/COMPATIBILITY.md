@@ -542,7 +542,10 @@ is the one `POST /api/webrtc?dst=` gives today).
   previous publisher nothing; `?timeout=N` (1 to 600 s) is go2rtc's read timeout. Statuses: `401` (Digest and
   Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
   may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
-  `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
+  `rtsp.override_publisher: false`), `503` (a bound). UDP publication (D240): `RTP/AVP;unicast;client_port=a-b;mode=record` is
+  answered `RTP/AVP;unicast;client_port=a-b;server_port=c-d;mode=record` (go2rtc `461`; MediaMTX `200` without `mode=`),
+  needs `udp` in `rtsp.transports` and `rtsp.udp_listen` bound, takes datagrams only from the connection's address and
+  the announced port, reports to the publisher every 5 s (MediaMTX 10 s) and ends it after 10 s without a datagram.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
