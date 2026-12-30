@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::fuzzing::{builds, name_bytes, pattern_bytes, table_bytes, target_bytes, template_bytes};
+use super::fuzzing::{builds, name_bytes, pattern_bytes, route_tail_bytes, table_bytes, target_bytes, template_bytes};
 
 fn seeds(target: &str) -> Vec<Vec<u8>> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target);
@@ -24,6 +24,7 @@ fn the_committed_seeds_pass() {
         ("path_template", template_bytes),
         ("path_table", table_bytes),
         ("rtsp_target", target_bytes),
+        ("route_tail", route_tail_bytes),
     ] {
         let found = seeds(target);
         assert!(found.len() >= 4, "{target}: seeds missing");
@@ -88,6 +89,15 @@ proptest! {
     ) {
         let data = format!("{path}\0{query}").into_bytes();
         prop_assert_eq!(target_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn a_web_path_of_names_and_actions_keeps_the_tail_rules(
+        path in "(/|[a-c]{1,2}|\\.|\\.\\.|whip|whep|publish|index\\.m3u8|%2f){0,12}",
+    ) {
+        prop_assert_eq!(route_tail_bytes(path.as_bytes()), Ok(()));
+        let rooted = format!("/{path}");
+        prop_assert_eq!(route_tail_bytes(rooted.as_bytes()), Ok(()));
     }
 
     #[test]

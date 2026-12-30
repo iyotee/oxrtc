@@ -72,6 +72,7 @@ pub mod push;
 mod push_registry;
 mod push_task;
 pub mod queue;
+pub mod rate;
 pub mod raw_video;
 pub mod refusals;
 mod reselect;

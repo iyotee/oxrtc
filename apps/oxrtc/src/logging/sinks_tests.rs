@@ -1,6 +1,9 @@
 use std::io::Write;
 use std::path::Path;
 
+use oxrtc_logsink::format::Format;
+use oxrtc_logsink::time::TimeStyle;
+
 use super::*;
 
 fn section(output: Option<&str>, destinations: Option<&[&str]>) -> LogSection {
@@ -84,8 +87,48 @@ impl Write for Memory {
 fn set() -> (Arc<SinkSet>, Arc<Mutex<Vec<u8>>>, Arc<Style>) {
     let out = Arc::new(Mutex::new(Vec::new()));
     let style = Arc::new(Style::default());
-    let set = SinkSet::new(Box::new(Plain(Memory(out.clone()))), &style).unwrap();
-    (set, out, style)
+    (set_on(&out, Terminal::default(), &style), out, style)
+}
+
+/// A set whose standard output is `out`, opened anew each time it is asked.
+fn set_on(out: &Arc<Mutex<Vec<u8>>>, terminal: Terminal, style: &Arc<Style>) -> Arc<SinkSet> {
+    let out = out.clone();
+    let standard = move || Ok(Box::new(Plain(Memory(out.clone()))) as Box<dyn Sink>);
+    SinkSet::new(Box::new(standard), terminal, style).unwrap()
+}
+
+#[test]
+fn standard_output_left_and_brought_back_is_the_same_place() {
+    // The Windows service's `stdout` is its file: a reload that leaves it and
+    // returns must not write to a console that does not exist.
+    let (set, out, style) = set();
+    set.commit(set.plan(&[], &style).unwrap());
+    emit(&set, "nowhere");
+    set.commit(set.plan(&[Destination::Stdout], &style).unwrap());
+    emit(&set, "back");
+    set.shutdown();
+    assert_eq!(String::from_utf8(out.lock().unwrap().clone()).unwrap(), "back\n");
+}
+
+#[test]
+fn the_colour_of_the_empty_format_reaches_terminals_only() {
+    let terminal = Terminal { is_terminal: true, stderr_terminal: false, no_color: false, ansi: true };
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let style = Arc::new(Style::default());
+    let set = set_on(&out, terminal, &style);
+    let path = directory("colour").join("o.log");
+    let both = [Destination::Stdout, Destination::File { path: path.clone(), max_bytes: 0, keep: 1 }];
+    set.commit(set.plan(&both, &style).unwrap());
+    let painted = "\u{1b}[90m10:00\u{1b}[0m hello";
+    // Chosen for the terminal: the file takes the line without its colours.
+    style.set(Format::Color, TimeStyle::Default, true);
+    emit(&set, painted);
+    // Asked for by name: go2rtc paints whatever the output is.
+    style.set(Format::Color, TimeStyle::Default, false);
+    emit(&set, painted);
+    set.shutdown();
+    assert_eq!(read(&path), format!("10:00 hello\n{painted}\n"));
+    assert_eq!(String::from_utf8(out.lock().unwrap().clone()).unwrap(), format!("{painted}\n{painted}\n"));
 }
 
 fn emit(set: &Arc<SinkSet>, line: &str) {

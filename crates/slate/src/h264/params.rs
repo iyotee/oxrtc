@@ -21,12 +21,11 @@ use super::sps::SpsInfo;
 /// `log2_max_frame_num`: frame numbers wrap at 256.
 pub const LOG2_MAX_FRAME_NUM: u32 = 8;
 
-/// The slice quantiser: at QP 28 an Intra16x16 luma DC level of `n` changes
-/// every sample by exactly `n`.
-pub const SLICE_QP: i32 = 28;
+/// The slice quantiser: at QP 16 the DC levels of a macroblock of flat
+/// quadrants reconstruct its samples exactly (`dc.rs`).
+pub const SLICE_QP: i32 = 16;
 
-/// `chroma_qp_index_offset`: QP'c = 22, where a chroma DC level of `n` changes
-/// every sample by exactly `n`.
+/// `chroma_qp_index_offset`: QP'c = 10, where the chroma DC levels do the same.
 pub const CHROMA_QP_OFFSET: i32 = -6;
 
 /// `(level_idc, MaxFS)` from Table A-1, in increasing order (level 1b is

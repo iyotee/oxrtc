@@ -6,7 +6,7 @@
 /// Where a not-read key lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotReadScope {
-    /// A whole top-level section (`rtmp:`).
+    /// A whole top-level section (`srtp:`).
     Section,
     /// One key of a section (`api.static_dir`).
     Key,
@@ -51,7 +51,6 @@ pub const NOT_READ: &[NotRead] = &[
     section("homekit", ROADMAP),
     section("ngrok", ROADMAP),
     section("pinggy", ROADMAP),
-    section("rtmp", ROADMAP),
     section("srtp", ROADMAP),
     section("webtorrent", ROADMAP),
     section("wyoming", ROADMAP),
