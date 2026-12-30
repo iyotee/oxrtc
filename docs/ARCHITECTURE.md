@@ -1058,8 +1058,15 @@ reads an `application/trickle-ice-sdpfrag` body (`parse_fragment`: its
 `a=ice-ufrag`, at most 16 `a=candidate` lines) and hands the candidates to the
 session's `Rtc` under its lock (`add_remote_candidate`, panics contained as for
 datagrams), then asks the TURN relays for permissions for their addresses, as
-for an offer's. A user name fragment other than the offer's is an ICE restart:
-`501`. A session takes 64 trickled candidates in all. `DELETE`
+for an offer's. A user name fragment other than the one the session knows is an
+ICE restart (`restart.rs`, D256): the offer str0m answered, kept by the session
+(`Session::with_offer`), is answered again with the new credentials
+(`accept_offer`: ICE starts over, DTLS and SRTP go on), the session takes its
+new local user name fragment (`Registry::rename`) and the `PATCH` answers `200`
+with the server's fragment. A session takes 64 trickled candidates since its last
+restart and 64 restarts in all. A publisher's session does not end when ICE says
+disconnected: it waits for the restart until `session_idle_timeout`; its data
+channel's line is refused in the answer (`ingest/rewrite.rs`). `DELETE`
 (`WebRtcServer::close`) cancels the session's token and waits (2 s at most) for
 its `ended` token, which `session::run` fires through `Shared::retire` as soon as
 it has dropped its subscription: by then the consumer has left the stream's
@@ -1960,16 +1967,23 @@ before it (`Dating::Stream`). `wav_source.rs` wraps `oxrtc_audio::wav::Reader`
 headerless G.711 and L16 by hint; both cut 20 ms frames through one `Chunker` dated
 by sample count. All three are paced: a file served over TCP plays at its own speed.
 
+**Motion JPEG with no HTTP head (RAWF4, D259).** `mjpeg.rs` reads pictures one
+after the other through `oxrtc_core::jpeg::Splitter`, and multipart parts
+through `multipart.rs` (moved here from `oxrtc-http-client`, which now depends
+on this crate for it). The pictures go out as they came, each a keyframe, dated
+by `#fps=` (then paced) or by the pace they arrive at.
+
 | File | What |
 |---|---|
 | `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
+| `mjpeg.rs`, `multipart.rs` | the Motion JPEG readers (RAWF4) and the multipart parser, which `oxrtc-http-client` reads its webcams with too; each with its `_tests.rs` |
 | `adts.rs`, `wav_source.rs`, `pcm.rs` | the ADTS, WAV and raw PCM readers (RAWF3); each with its `_tests.rs`; `pcm.rs` also holds the 20 ms `Chunker` the WAV reader shares |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
-| `fuzzing.rs`, `fuzzing_annexb.rs` | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs` and `annexb_stream.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_annexb_tests.rs`) |
+| `fuzzing.rs`, `fuzzing_annexb.rs`, `fuzzing_mjpeg.rs` (and `_adts`, `_pcm`) | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs`, `annexb_stream.rs`, `mjpeg_raw.rs` (and the sound ones) and their proptest twins (`fuzzing*_tests.rs`) |
 
 ## MPEG transport stream (`crates/mpegts`)
 

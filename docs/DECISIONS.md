@@ -778,8 +778,7 @@ connected). oxrtc can, and RFC 9725 says how.
   otherwise) takes the `a=candidate` lines of the body: `204`; at most 16 lines
   in one request and 64 trickled candidates per session (`400` beyond); a
   candidate str0m cannot read (an mDNS name) is left out as in an offer; an
-  `a=ice-ufrag` other than the offer's is an ICE restart, `501` (RFC 9725 allows
-  a server that does trickle but not restarts to answer so). `a=end-of-candidates`
+  `a=ice-ufrag` other than the offer's is an ICE restart (`501` until D256). `a=end-of-candidates`
   and every other line are accepted and ignored. For a full-ICE session the
   candidates are checked by str0m's agent; for an ICE-lite one they change
   nothing the checks of the peer do not already (the server learns the peer's
@@ -802,7 +801,7 @@ connected). oxrtc can, and RFC 9725 says how.
   and `DELETE` are API requests under the API's own connection limits. A `DELETE`
   does not wait on anything but its session (2 s at most).
 
-Not done: ICE restart (`PATCH` with new credentials, an answer fragment), the
+Not done: the ICE restart is D256's since F11 WHIPE4; still not done, the
 `If-Match` precondition of RFC 9725, `OPTIONS` on the resource, and a way to list
 a resource's candidates; a session ended by the server (idle timeout, a source
 that closed) leaves a resource that answers `404`, which a client must read as
@@ -14112,3 +14111,72 @@ another, as MediaMTX does for every request.
 
 **Not decided here.** The listeners do not ask an `Authorizer` built from the file
 yet (F20A5, H1, P1); `oxrtc auth check` does, and posts the question as they will.
+
+## D259 - Motion JPEG with no HTTP head: the pictures as they came, one splitter and one multipart parser (F14 RAWF4, 2026-12-30)
+
+`crates/rawfmt` now reads `ffmpeg -f mjpeg` (pictures one after the other) and
+`-f mpjpeg` (multipart parts straight on a socket or a pipe, no HTTP head),
+so `udp://...#format=mjpeg` and `POST /api/stream?dst=` take both.
+
+- **One cutter for each framing, neither new.** A sequence is cut by
+  `oxrtc_core::jpeg::Splitter` (it walks the segments, so an Exif thumbnail's
+  end of image ends nothing), parts by the multipart parser of the HTTP
+  webcams, moved to `crates/rawfmt/src/multipart.rs` and used from there by
+  `oxrtc-http-client`. The 8 MiB bound of a picture, written twice before
+  (`http-client`, `ffmpeg`), is `oxrtc_core::jpeg::MAX_PICTURE_BYTES`.
+- **The bytes are published as they came**: no tables are written in, nothing
+  is encoded again. A part must hold a whole picture: it starts at a start of
+  image and ends at its last end of image (padding after it goes, a part cut
+  short is dropped and counted). The last part of a stream that says no length
+  is read at the stream's end.
+- **Dating**: `#fps=` (exact steps, the pump then paces, so a served file plays
+  at its own speed), else the pace of arrival, smoothed as the H.264 byte
+  stream's (D178).
+- **The first picture must start within a picture's bound (8 MiB), not 64 KiB**
+  as the plan said: a stream joined inside a picture holds its rest first (a
+  1080p picture passes 64 KiB), the splitter holds nothing of what it skips, so
+  the bound costs no memory, and a stream that is not pictures is still refused
+  with the reason (and by the stall timeout). Without a `#format=` hint the
+  sniffer's window (4,096 bytes of junk) applies, as before.
+- **Measured** (go2rtc 1.9.15, `tcp://` source read back over
+  `/api/stream.mjpeg`; 100 pictures of FFmpeg 8.0.1 `testsrc2` 640x360 sent at
+  25 a second): go2rtc splits a sequence and reads multipart byte for byte
+  (first picture after 54 and 62 ms); with one picture cut short it loses that
+  one and the next (it splits at `FF D9 FF D8`, so the two come out as one that
+  is neither); with 1 KiB or 8 KiB of junk in front, or joined inside a
+  picture, it refuses the stream (`magic: unsupported header: 5a5a5a5a`, the
+  first bytes of the stream in the error). oxrtc on the same shapes
+  (`tests/jpeg.rs`, `mjpeg_tests.rs`): byte for byte, exactly the cut picture
+  lost, both junk cases and the joined stream read with `#format=mjpeg` (1 KiB
+  without a hint), no byte of the stream in any error. MediaMTX 1.21.3 has no
+  raw TCP source and no HTTP ingest.
+
+## D256 - An ICE restart by PATCH, and a publisher that is silent is waited for (2026-12-30)
+
+Replaces the `501` of D23 (F11 WHIPE4).
+
+**Measured**: go2rtc 1.9.15 has no `PATCH` (`405`). MediaMTX 1.21.3 takes a
+fragment whose `a=ice-ufrag` differs from the offer's as a restart: it answers
+the offer again with the peer's new credentials and replies `200`
+`application/trickle-ice-sdpfrag`, `ETag: "<its new ufrag>"`, whatever
+`If-Match` says.
+
+**Decided**: the same, for viewers and publishers, on `/api/webrtc/<id>` and on
+MediaMTX's paths. str0m restarts ICE when it is offered new credentials, so the
+session keeps the offer it answered and answers it again; DTLS and SRTP go on.
+Better than MediaMTX: the credentials are checked (RFC 8839 `ice-char`s and
+lengths) before they are written into an SDP, restarts are bounded (64 a
+session), and the trickle bound starts again with each. `If-Match` is not read
+(a client that restarts sends `*`).
+
+A publisher's session no longer ends when str0m reports ICE disconnected: a
+camera whose network moved restarts, one that died is silent and ends at
+`webrtc.session_idle_timeout`. Takeover and `DELETE` end it at once, as before.
+Viewers' sessions end as before.
+
+A publisher's data channel line is answered refused (port 0, out of the bundle);
+MediaMTX (pion) accepts it, nothing in oxrtc reads one. A data channel that is
+the offer's first line is left accepted: the candidates are written under it.
+
+Changes if: a client needs the `If-Match` precondition, or one restarts more
+than 64 times in a session's life.

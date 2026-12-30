@@ -124,7 +124,8 @@ impl WebRtcServer {
         }
         // Lines that send nothing this server receives are answered refused, and the
         // ones that send are read as sending only: the answer receives (`rewrite.rs`).
-        let offer = SdpOffer::from_sdp_string(&readable(&rewrite::for_str0m(offer_sdp, &read.refused)))
+        let answered_offer = rewrite::for_str0m(offer_sdp, &read.refused);
+        let offer = SdpOffer::from_sdp_string(&readable(&answered_offer))
             .map_err(|_| PublishOfferError::BadOffer("the SDP cannot be parsed".into()))?;
         let peer_ips = offer_addresses(offer_sdp);
         shared.ice.settle(ICE_SETTLE.min(shared.config.answer_timeout)).await;
@@ -147,6 +148,7 @@ impl WebRtcServer {
         let session = Arc::new(
             Session::new(id, rtc, shared.cancel.child_token(), local.host.clone(), local.tcp.clone())
                 .with_resource(resource.clone(), offer_ufrag(offer_sdp))
+                .with_offer(&answered_offer)
                 .publishing(publication.clone()),
         );
         shared.register_publisher(session.clone());
@@ -175,7 +177,8 @@ impl WebRtcServer {
             place,
         };
         tokio::spawn(session::run(run));
-        let sdp = rewrite::cap_video(&answer.to_sdp_string(), shared.config.publish.max_mbps);
+        let answer = rewrite::refuse_data(&answer.to_sdp_string());
+        let sdp = rewrite::cap_video(&answer, shared.config.publish.max_mbps);
         Ok(Answered { sdp, resource, mic: None })
     }
 
