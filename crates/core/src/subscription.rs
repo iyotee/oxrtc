@@ -23,7 +23,7 @@ use crate::want::Want;
 /// What a subscription delivers.
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// The tracks of the subscription: video first, then audio. Always the
+    /// The tracks of the subscription: video first, then audio, then data. Always the
     /// first event; sent again whenever a source reconnects with different
     /// tracks. Frame track indexes refer to the latest list.
     Tracks(Arc<[TrackInfo]>),
@@ -214,6 +214,7 @@ impl Subscription {
             // The deadline passed and nothing was resolved: no track list
             // will be sent (a later one would only follow a first).
             if self.deadline.is_none() && self.tracks.is_none() {
+                self.stream.demand_timed_out();
                 return Err(SubEnd::NoTracks);
             }
             if self.routes.is_empty() && self.reselection.is_none() {
@@ -299,8 +300,7 @@ impl Subscription {
                 match kind {
                     MediaKind::Video => lost.video = wish.clone(),
                     MediaKind::Audio => lost.audio = wish.clone(),
-                    // No consumer asks for data yet (CDC4), so no route carries it.
-                    MediaKind::Data => {}
+                    MediaKind::Data => lost.data = wish.clone(),
                 }
             }
             false

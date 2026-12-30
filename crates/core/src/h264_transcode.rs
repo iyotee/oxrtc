@@ -86,7 +86,7 @@ pub(crate) async fn h265_picture(
     stream: &Arc<Stream>,
     tag: ConsumerTag,
 ) -> Option<(Subscription, TrackInfo, Option<HevcCamera>)> {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::Skip, ..Want::default() };
     let (subscription, tracks) = with_tracks(stream, &want, tag).await.ok()?;
     let track = h265_track(&tracks)?.clone();
     let camera = camera_of(&track);

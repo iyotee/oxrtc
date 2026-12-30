@@ -24,8 +24,6 @@ use crate::client::timing::Report;
 struct Line {
     mid: Mid,
     stats: TrackStats,
-    /// Its RTP clock, to turn str0m's jitter (in ticks) into time.
-    clock_rate: u64,
 }
 
 pub(crate) struct State {
@@ -100,11 +98,12 @@ pub(crate) fn drive(
                 Event::MediaData(data) => media(&data, state, feed, now)?,
                 Event::MediaIngressStats(stats) => {
                     state.reception.ingress(&stats, &feed.publication.shared);
-                    if let Some(line) = state.lines.iter_mut().find(|l| l.mid == stats.mid) {
-                        let track = &mut line.stats;
-                        track.nack = stats.nacks;
-                        track.rtt_ms = stats.rtt.map_or(0, |rtt| u64::try_from(rtt.as_millis()).unwrap_or(u64::MAX));
-                        track.jitter_ms = u64::from(stats.jitter).saturating_mul(1000) / line.clock_rate.max(1);
+                    if let (Some(line), Some((nack, rtt_ms, jitter_ms))) =
+                        (state.lines.iter_mut().find(|l| l.mid == stats.mid), state.reception.counts(stats.mid))
+                    {
+                        line.stats.nack = nack;
+                        line.stats.rtt_ms = rtt_ms;
+                        line.stats.jitter_ms = jitter_ms;
                     }
                     let bytes = feed.publication.shared.bytes.load(Ordering::Relaxed);
                     state.reception.bitrate(now, bytes, &feed.publication.shared);
@@ -145,7 +144,6 @@ fn media(data: &MediaData, state: &mut State, feed: &mut Feed<'_>, now: Instant)
                         rtt_ms: 0,
                         nack: 0,
                     },
-                    clock_rate: u64::from(spec.clock_rate.get()),
                 });
                 state.lines.len() - 1
             })
@@ -161,6 +159,7 @@ fn media(data: &MediaData, state: &mut State, feed: &mut Feed<'_>, now: Instant)
         // needs its next keyframe, which the publisher's gate asks for.
         Verdict::Dropped => {
             if spec.codec.is_video() {
+                feed.publisher.lost(data.mid);
                 state.keyframes.want(data.mid, now);
             }
             return Ok(());

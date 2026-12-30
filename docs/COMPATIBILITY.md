@@ -510,6 +510,13 @@ is the one `POST /api/webrtc?dst=` gives today).
   to the very picture of the source; a picture with Huffman tables of its own
   is coded again with the standard ones, losslessly; a picture RFC 2435 cannot
   describe is not sent (R42). go2rtc describes it with payload type 96.
+- `data` or `data=klv` in the query asks for the stream's data tracks (KLV
+  and other metadata) besides what the rest of the query wants (oxrtc only,
+  D234; go2rtc has no data tracks and ignores the key): `?data` is everything
+  and the data, `?video&data=klv` the picture and the KLV. A reader that does
+  not name `data` gets none. No source produces a data track yet and no egress
+  sends its units (KLV in and out is a later step), so today the key changes
+  nothing a reader receives.
 - `queue=live` or `queue=recorder` in that query names the reader's class
   (oxrtc only, D18; go2rtc ignores keys it does not know). Without it an RTSP
   reader is a recorder (10 s or 32 MiB, `rtsp.queue_*`); a reader that shows

@@ -182,7 +182,7 @@ impl Subscription {
         for route in &mut self.routes {
             route.map = vec![None; route.tracks.as_ref().map_or(0, |t| t.len())];
         }
-        for kind in MediaKind::ALL {
+        for kind in MediaKind::WITH_DATA {
             for route in &mut self.routes {
                 let Some(&(_, source_track)) = route.chosen.iter().find(|(k, _)| *k == kind) else { continue };
                 let Some(info) = route.tracks.as_ref().and_then(|t| t.get(source_track)) else { continue };

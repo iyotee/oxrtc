@@ -233,7 +233,7 @@ type Picked = (Codec, CodecParams, Arc<Frame>);
 /// `start`: at once from the GOP cache when the source runs, or the first
 /// one published after the subscription.
 async fn keyframe(stream: &Arc<Stream>, start: Start) -> Result<Picked, StillError> {
-    let want = Want { video: MediaWant::Any, audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::Any, audio: MediaWant::Skip, ..Want::default() };
     let mut subscription = stream.subscribe(&want, ConsumerTag::new("still").with_start(start)).await?;
     let mut tracks = None;
     loop {

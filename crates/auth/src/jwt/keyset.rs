@@ -26,7 +26,9 @@
 //!   replaces the keys and forgets that memory (a revoked key must not keep
 //!   vouching);
 //! - **file**: a `jwks_file` is looked at every 5 s by its length and
-//!   modification time and read again only when they change.
+//!   modification time and read again only when they change; a token the keys
+//!   do not know reads it again whatever those say (a rewrite of the same
+//!   length within a coarse timestamp looks unchanged).
 //!
 //! Time is a parameter (`now`), as for [`super::Verifier`]; the network is the
 //! [`HttpTransport`] the caller gives.
@@ -98,7 +100,7 @@ impl KeySet {
             }
             Source::File(_) => {}
         }
-        if config.pin.is_some() && !config.secret_allowed() {
+        if config.pin.is_some() && !config.is_https() {
             return Err(KeySetConfigError::PinWithoutTls);
         }
         let ordered = config.refresh_min <= config.refresh && config.refresh <= config.max_stale;
@@ -130,7 +132,7 @@ impl KeySet {
         let _gate = self.gate.lock().await;
         let recent = self.lock().last_attempt.is_some_and(|at| now.duration_since(at).is_ok_and(|d| d < FORCED_MIN));
         if !recent {
-            self.attempt(now).await;
+            self.attempt(now, true).await;
         }
         let state = self.lock();
         match (&state.last_error, state.loaded) {
@@ -206,7 +208,7 @@ impl KeySet {
                     (state.loaded, state.retry_at.filter(|at| *at > now))
                 };
                 if !loaded && wait.is_none() {
-                    self.attempt(now).await;
+                    self.attempt(now, false).await;
                 }
                 let state = self.lock();
                 if state.loaded {
@@ -222,7 +224,7 @@ impl KeySet {
                         state.next_refresh.is_some_and(|due| now >= due) && state.retry_at.is_none_or(|at| now >= at)
                     };
                     if due {
-                        self.attempt(now).await;
+                        self.attempt(now, false).await;
                     }
                 }
                 let state = self.lock();
@@ -254,7 +256,7 @@ impl KeySet {
             return true;
         }
         let before = self.lock().digest;
-        self.attempt(now).await;
+        self.attempt(now, true).await;
         let state = self.lock();
         state.last_error.is_none() && state.digest != before
     }
@@ -274,15 +276,18 @@ impl KeySet {
         }
     }
 
-    /// One fetch and its bookkeeping. The caller holds the gate.
-    async fn attempt(&self, now: SystemTime) {
+    /// One fetch and its bookkeeping. The caller holds the gate. `recheck`
+    /// (a token the keys do not know, a forced refresh) reads a file again
+    /// whatever its length and time say: a rewrite of the same length within
+    /// the file system's timestamp resolution looks unchanged to them.
+    async fn attempt(&self, now: SystemTime, recheck: bool) {
         let (etag, stamp, held) = {
             let mut state = self.lock();
             state.attempts += 1;
             state.last_attempt = Some(now);
             (state.etag.clone(), state.stamp, state.loaded)
         };
-        let outcome = match self.fetch(etag.filter(|_| held), stamp.filter(|_| held)).await {
+        let outcome = match self.fetch(etag.filter(|_| held), stamp.filter(|_| held && !recheck)).await {
             Ok(Fetched::NotModified) => Ok(None),
             Ok(Fetched::Document(body, etag, stamp)) => self.apply(&body, etag, stamp).map(Some),
             Err(detail) => Err(detail),

@@ -6,7 +6,8 @@ scenario.FAMILY_KINDS) drives whatever its kind needs - hls.js and dash.js, go2r
 (a camera server, one FFmpeg publisher a camera, the emitter's clock read off it), so a frame code read in
 a player is a latency against the same clock as the WebRTC rows.
 
-A driver is a module with `drive(run, server, record)`; one that starts and stops servers itself (O01 and
+A driver is a module with `drive(run, server, record)`; one that brings its own cameras (`OWN_CAMERAS = True`: the talk
+scenarios' speaker camera fixture) gets no camera server and no publisher and has no emitter clock; one that starts and stops servers itself (O01 and
 O02: the start is the figure) sets `MANAGES_SERVER = True` and gets `server = None`. What it records goes in
 `record["family"]`, which bench/family_rows.py turns into the tables' rows.
 """
@@ -98,16 +99,17 @@ class FamilyRun(Run):
         record["background"] = background_load()
         server = None
         try:
-            self.cam_server = CameraServer(self.dir / "cams", self.count)
-            self.cam_server.start()
-            for i, profile in enumerate(self.profiles, start=1):
-                self.publishers[i] = Publisher(i, media.build(profile), profile, self.cam_server, self.dir / "cams").start()
-            for pub in self.publishers.values():
-                pub.wait_ready()
-            self.calibration = self._family_calibrate()
-            record["calibration"] = self.calibration
-            self.cameras = [Camera(i, *(self.cam_server.url(n) for n in stream_names(i)))
-                            for i in range(1, self.count + 1)]
+            if not getattr(self.driver, "OWN_CAMERAS", False):
+                self.cam_server = CameraServer(self.dir / "cams", self.count)
+                self.cam_server.start()
+                for i, profile in enumerate(self.profiles, start=1):
+                    self.publishers[i] = Publisher(i, media.build(profile), profile, self.cam_server, self.dir / "cams").start()
+                for pub in self.publishers.values():
+                    pub.wait_ready()
+                self.calibration = self._family_calibrate()
+                record["calibration"] = self.calibration
+                self.cameras = [Camera(i, *(self.cam_server.url(n) for n in stream_names(i)))
+                                for i in range(1, self.count + 1)]
             if not getattr(self.driver, "MANAGES_SERVER", False):
                 server = self.make_server()
                 server.start({"copy"})

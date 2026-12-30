@@ -1,0 +1,20 @@
+id: WR04H
+title: Pulled camera through 5 percent loss - 5 percent of the datagrams lost between the contender and the camera server
+measures: [delivery, recovery, latency]
+status: ready
+notes: >
+  A camera pulled over WebRTC (WHEP) from a go2rtc camera server, the media crossing clients/udp_impair.py's relay
+  (WQ3): 5 percent of the datagrams lost at random in each direction, so the media, the NACKs and keyframe requests
+  that repair it and the handshake are all hit. Seeded: every contender meets the same loss process (which
+  datagrams fall depends on what each one sends). The relay counts every dropped datagram (record "impair"); the viewer is behind the contender, on the
+  clean path. What is read: the pictures presented, the waits over 1 s between two pictures, the longest wait (the
+  worst recovery), the source pictures that never arrived, and the glass-to-glass latency. WR04 is the same at 1 percent.
+duration_s: 90
+camera_source: whep
+upstream: go2rtc
+impair: {loss: 0.05, burst: 1, seed: 1, directions: both}
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

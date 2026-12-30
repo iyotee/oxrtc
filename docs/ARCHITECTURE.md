@@ -158,6 +158,14 @@ read from the file's root). `oxrtc auth check` (`apps/oxrtc/src/cli_auth_check.r
 runs one request through the engine built from a file. Fuzz targets: `auth_cidr`,
 `auth_pattern`, `auth_config`.
 
+The listener kit (F20P3, `crates/auth/src/testkit.rs`, feature `testkit`,
+never in a build of the server) is what a protocol's tests are held to: a
+fixture `auth:` section, ten ways of asking (seven principals and three ways of
+being nobody), a decision table written by hand over ten targets, the `Probe`
+trait (one attempt on the protocol's own wire) and `run`, which lists every
+attempt that does not give the table's outcome. The `jwt` and `http` principals
+are in the table and are skipped until the method chain checks them.
+
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
 JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is the signature check by aws-lc-rs,
@@ -180,8 +188,7 @@ and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ, Events
-and WS-Discovery messages in the steps that follow), with no dependency on the core, like `crates/mp4`. It is the one
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages are OVA5's; the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
 own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
@@ -490,6 +497,17 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   `Want::preferred`, in the one order every egress shares
   (`oxrtc_core::PREFERENCE`: H.265, H.264, VP9, AV1, VP8, MPEG-4, MPEG-1/2; Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24, L16, L8, G.726; a reader still gets only what its `Want` lists). Offers come from the running connection's
   tracks, else from the driver's `declared()` output, else the slot is probed.
+  A `Want` has a third wish, `data` (`MediaKind::Data`: KLV, metadata), which is
+  `Skip` in `Want::all()` and in every query that does not name `data`
+  (`?data`, `?data=klv`), so an egress that does not ask for it never sees a
+  data track. Selection, the subscription's track list (video, audio, data) and
+  its reselection after a source swap carry the third kind; a slot offers `Yes`
+  for it only when its running or declared tracks hold one. In the channel a data
+  unit is a keyframe of its own, never part of the cached group of pictures nor of
+  the group's byte count, and larger than `Limits::max_data_unit` (64 KiB) it is
+  refused, counted (`Counters::data_refused`, and in `rejected`); in a consumer's
+  queue it counts its bytes and its age like any frame, and is not held back
+  by the picture's wait for a keyframe (D234).
   A slot that only declares, with another candidate after it, is started and
   passed over at its first failed attempt, as go2rtc falls through its sources
   (openIVR's de-duplicated sound transcode exits for audio it cannot
@@ -692,6 +710,18 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   gives the stream's start timeout (what its readers wait for tracks) and
   `close_after` (the idle grace of its sources). No I/O here: the web-hook engine
   of `oxrtc-hooks` implements it.
+- **A stream's demand told to the application** (`demand_events.rs`, D232, F23 HKC2):
+  `DemandObserver`, set once on the hub (`Hub::set_demand_observer`), hears
+  `demand(stream)` when the stream's consumers go from 0 to 1 (a reader or a
+  preload; the sources of a stream count into one clock, made by the hub) and
+  `undemand(stream, reason)` once they stayed at 0 for the stream's close-after
+  time (the gate's `close_after`, else the sources' idle grace): `idle`; at once
+  with `timeout` when a reader of a gated stream gave up waiting; `closed` when the
+  stream is removed. A reader back inside the time cancels the `undemand` and
+  announces nothing. The event is told before the gate is asked and the `undemand`
+  before the source stops, as MediaMTX orders `runOnDemand` and `runOnUnDemand`.
+  `oxrtc-hooks::demand::DemandEvents` turns both into `stream.demand` and
+  `stream.undemand` on the engine.
 - **JPEG pictures** (`jpeg.rs`, M5 F5, D46): what every Motion JPEG egress reads
   from a picture's markers (ITU-T T.81 annex B) - its size and whether it
   carries Huffman tables (`header`), the standard tables of annex K.3 written
@@ -2259,6 +2289,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
 | `frames.rs`, `params.rs` | from str0m's access units to the stream's frames: the track list is announced when every negotiated line has delivered (video: a keyframe with its parameter sets) or 2 s after the first has; one timeline; video starts at a keyframe and waits for the next after a break; what waits for the list is bounded (256 frames, 8 MiB) |
@@ -3163,7 +3194,7 @@ in front of a camera server and records what it did as one JSON golden per case 
 per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
 goes once PC1, PC2 and PF1 are on `main`.
 
-## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1, D142)
+## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
 
 `crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
 tracks and frames of the core out, no I/O and no task; the playlist engine (HSEN3, `crates/http-client`)
@@ -3179,13 +3210,28 @@ init segments to read back); the MPEG-TS and packed-audio arms plug in at HSFM4 
 | `protection.rs` | `sinf`: original format, scheme (`cenc`, `cens`, `cbc1`, `cbcs`), `tenc` defaults |
 | `unsupported.rs` | the one table of entries oxrtc recognises and does not carry, with the reason |
 | `track_info.rs` | `InitTrack::track_info()`: the core's `TrackInfo` (clock 90 kHz for pictures, the sample rate for sounds), validated by the core, or the `Unsupported` |
-| `build.rs`, `fuzzing.rs` | an init segment writer for tests and the `cmaf_init` fuzz harness (feature `fuzzing` and tests only) |
+| `segment.rs` | the top level of a media segment: each `moof` with where it starts, where the `mdat` data is (a box cut by a stall is clipped to what arrived and flagged), `emsg` counted, `styp`/`sidx`/`prft`/`free` and unknown boxes skipped, a size under its header ends the walk, at most `MAX_FRAGMENTS` (65536) `moof` |
+| `moof.rs` | one `moof`: `tfhd` (every default, `base-data-offset`, `default-base-is-moof`, the legacy rule), `tfdt` v0/v1 (absent: the track's last end), `trun` in every flag combination (data offset absent, negative or explicit; per-sample duration, size, flags and composition offset; first-sample flags) with the `trex` fallbacks, `senc`/`saiz`/`saio` kept raw; at most `MAX_FRAGMENT_SAMPLES` (4096) a `moof` |
+| `fragment.rs`, `fragment_state.rs` | `FragmentReader::new(&Init)` and `read(&Bytes)`: frames in decode order across the tracks of a `moof`, the per-track state a segment continues from (next decode time, parameter sets), `FragmentEvent::{Tracks, Frame, Encrypted, Skipped, Truncated}` and `ReadStats` |
+| `sample.rs`, `rescale.rs` | the rewrite of NAL length prefixes of 1 to 3 bytes to the core's 4 (a 4-byte sample is not copied), the keyframe rule, the in-band parameter set scan; the 128-bit exact time conversion |
+| `build.rs`, `build_frag.rs`, `fuzzing.rs`, `fuzzing_segment.rs` | writers of init segments and of fragments for tests, and the harnesses of the `cmaf_init` and `cmaf_segment` fuzz targets (feature `fuzzing` and tests only) |
 
 The contract HSFM2 and HSFM3 build on: an `Init` has 1 to 8 tracks; a track the core can carry gives its
 `TrackInfo` with the parameter sets of the entry (or none, for `avc3`/`hev1` or an entry without them,
 which the first keyframe completes: `Entry::in_band`); the NAL length size of each video track is kept
 (`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
 HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
+
+HSFM2 adds `FragmentReader`: built from an `Init`, it reads the segments (or parts, or the concatenation of
+parts) that follow it. Its contract for HSFM3: `Frame::track` indexes `tracks()` (the tracks the core carries,
+in init order); `pts` and `dts` are on the core's clock for the track (90 kHz, the sample rate), converted
+exactly (floor, 128 bits); `ReadFrame::ticks` is the decode time in the track's own timescale; a keyframe is
+decided by the sample flags (non-sync bit, `sample_depends_on` 1 or 2) and by the NAL types for `avc3`/`hev1` and
+where the flags say nothing; a changed in-band parameter set is a `Tracks` event before its frame (a set the
+core refuses is counted, not applied); the samples of an encrypted track come as `Encrypted` runs with their
+raw `senc`/`saiz`/`saio` for HSFM6; a segment cut by a stall gives the whole samples before the cut and a final
+`Truncated`; what is emitted never exceeds the data of the `mdat` boxes (a `trun` that points several samples at
+the same bytes is refused), a segment is 64 MiB, a sample 16 MiB.
 
 ## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
 

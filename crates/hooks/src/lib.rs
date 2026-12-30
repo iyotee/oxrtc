@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod demand;
 pub mod deliver;
 pub mod engine;
 pub mod event;

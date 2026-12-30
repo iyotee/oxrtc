@@ -1,0 +1,16 @@
+<?xml version="1.0" ?>
+<s:Envelope xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+	<s:Header>
+		<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Bye</a:Action>
+		<a:MessageID>urn:uuid:a9c3a0b3-c246-47a0-827e-460be000bafa</a:MessageID>
+		<a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>
+		<d:AppSequence InstanceId="1700000000" MessageNumber="1"/>
+	</s:Header>
+	<s:Body>
+		<d:Bye>
+			<a:EndpointReference>
+				<a:Address>urn:uuid:2419d68a-2dd2-21b2-a205-c056e3aabbcc</a:Address>
+			</a:EndpointReference>
+		</d:Bye>
+	</s:Body>
+</s:Envelope>

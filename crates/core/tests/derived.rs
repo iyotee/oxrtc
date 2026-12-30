@@ -13,7 +13,7 @@ use oxrtc_core::derived::MAX_DERIVED;
 use oxrtc_core::{Codec, ConsumerTag, Event, MediaWant, SubEnd, Want};
 
 fn jpeg() -> Want {
-    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip }
+    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip, ..Want::default() }
 }
 
 fn setup() -> (Arc<oxrtc_core::Hub>, Arc<oxrtc_core::Stream>, Arc<common::Fake>) {
