@@ -211,15 +211,22 @@ and `crates/audio` ("ONVIF" below, once the gap's other streams land; D97 is
 pending the owner's answer to whether a further helper crate should share
 code between protocols this way at all, question 1 of the plan).
 `crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
-contract of a recording, with no I/O of its own and no dependency on the
-core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
+contract of a recording and the store over it, with no network, no write and
+no dependency on the core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
 %S %f %z %s`, its rules and bounds), encodes and decodes a segment's path,
 and escapes a stream name only where the target platform's file system
 would read the part of the path it makes as something else (`.`, `..`, a
 trailing dot, a device name, two names one case apart); `Mtxi` reads and
 writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
 tree within bounds, never following a link below the root. F19 W2's `FileSink`
-is to write the segments this crate names ("Recording" is to follow).
+writes the segments this crate names. `Store` (F19S3, D248) is the reading side:
+the segments under the templates, their headers read through a `Probe` (the
+fMP4 one, `Mp4Probe`, is in `oxrtc-mp4`, which depends on this crate and not
+the other way) - at most 100 000 kept, by path, size and time, 8 files read at
+once -, what each stream weighs (kept up to date by `opened`, `closed` and
+`removed`, the recorder's calls), a rate-limited `warm_up`, and the spans of a
+list (`concatenate`, `clamp`: MediaMTX 1.21.3's own rules, measured). Its calls
+block: an asynchronous caller makes them from a blocking thread.
 
 `crates/playback` (`oxrtc-playback`, F19P1, P2) is the other end of the same
 tree: what a playback request asks and what answers it, with no HTTP type, no
