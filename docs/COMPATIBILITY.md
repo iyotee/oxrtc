@@ -150,6 +150,7 @@ keys it does not know, still reads a file that carries them. Today:
 | `hls.part_ms` | 100 | a part's target, MediaMTX's `hlsPartDuration` (200 ms; 100 ms plays hls.js 0.29 s behind the camera against its 0.5 s, D47), 20 to 1000 and at most `hls.segment_ms` |
 | `hls.segment_count` | 7 | segments a playlist lists at most, MediaMTX's `hlsSegmentCount` (7; it takes 3 at least, 7 in its Low-Latency variant), 3 to 30 |
 | `sources.udp_read_buffer_kib` | 4096 | (**oxrtc only**, a section go2rtc 1.9.15 does not have and reads unchanged) the receive buffer asked for each UDP listener, in KiB (0 to 262144; 0 leaves the system's, which is MediaMTX 1.21.3's `udpReadBufferSize` default); the size granted is read back and a smaller one is warned about |
+| `sources.hls_allow_private_targets` | false | (**oxrtc only**, D238) an HLS playlist may name a target in a more private network than itself; neither reference guards the URLs a playlist names |
 | `sources.max_listeners` | 64 | (**oxrtc only**) listening sockets held at once, every listening source together (1 to 1024); MediaMTX does not bound them |
 | `hls.idle_seconds` | 5 | a session no request has touched for this long ends with its subscription (go2rtc's `keepalive`, 5 s, a constant there; MediaMTX's `hlsMuxerCloseAfter` is 60 s), or for three of its longest segments when that is longer; a request waiting on it keeps it; 1 to 3600 |
 
@@ -546,6 +547,23 @@ is the one `POST /api/webrtc?dst=` gives today).
   answered `RTP/AVP;unicast;client_port=a-b;server_port=c-d;mode=record` (go2rtc `461`; MediaMTX `200` without `mode=`),
   needs `udp` in `rtsp.transports` and `rtsp.udp_listen` bound, takes datagrams only from the connection's address and
   the announced port, reports to the publisher every 5 s (MediaMTX 10 s) and ends it after 10 s without a datagram.
+- **What publishers write in an `ANNOUNCE`** (F13P3, D233). The SDP is put right before it is read
+  (`oxrtc_depacketize::sdp_repair`): a repeated `s=`, a `c=` that cannot be read, a missing `o=` or `t=`, a line
+  that is no `x=value`, a `b=` that is text, bare line feeds, a media port that is no number. The first of each
+  single line is kept and `i= u= e= p= b= z= k= r=` are dropped; a media line too short to be one goes with its
+  attributes; at most 8192 bytes a line, 256 attributes a scope and 32 medias are read. A static payload type with no
+  `a=rtpmap` is named by RFC 3551 (0 PCMU, 8 PCMA, 9 G.722, 10 and 11 L16, 14 MPA, 26 JPEG, 32 MPV), several formats
+  on one `m=` line (`101 8 0`) give the first this server carries, `mpeg4-generic` and `MP4A-LATM` are AAC, an
+  `a=control` that is absent, empty or `*` names no track (the media are set up in order), an absolute control
+  matches on its path (an encoder that wrote its own address behind another host) and then on its last segment.
+  `m=application` (ONVIF metadata, KLV), secure profiles (`RTP/SAVP`) and a codec nobody carries are set up and
+  their data dropped, one log line naming them. Motion JPEG (type 26) is published as it is sent. Measured on the
+  corpus `crates/rtsp-server/tests/data/sdp_announce/` against go2rtc 1.9.15 and MediaMTX 1.21.3 (D233): both
+  accept the clean files (FFmpeg's, GStreamer's, ONVIF metadata, a secure profile); MediaMTX answers `400` to an
+  announce with a direction attribute (`a=sendrecv`, `a=recvonly`: a camera's), and to every one of the quirks
+  above (each removed alone: still `400`); go2rtc closes the connection on a `b=AS:` that is text and on nothing else
+  (the same file without that line is accepted: it reads the lines it needs by hand), and accepts the direction
+  attributes; oxrtc reads all eleven.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
@@ -745,6 +763,8 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   both (a TCP port that cannot be bound is warned about, and only TCP is
   lost); and, from `webrtc.ice_servers`, a server-reflexive candidate per
   `stun:` server and a relayed one per `turn:` server.
+- A peer's candidates are read with their extensions in any order (RFC 8839), in an SDP as in a trickle: go2rtc
+  writes `ufrag` before `generation`, which oxrtc dropped from an SDP until 2026-12-30 (D243).
 - One `MediaStream` per session (W1, D30), as go2rtc and MediaMTX answer:
   every media line of the answer names the same stream in `a=msid:<stream>
   <track>` and in the `msid:` attribute of each `a=ssrc` (the picture's SSRC
@@ -2558,6 +2578,12 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 |---|---|---|
 | `ffmpeg -re ... -c copy -f mpegts http://host/api/stream.ts?dst=cam` | a producer of `cam` 1.44 s after FFmpeg starts; the push ends `200`, FFmpeg exits 0 | the stream feeds `ffprobe` (h264, aac) over `stream.ts` and RTSP; the push ends `200`, FFmpeg exits 0; needs `api.allow_ingest: true` and the API's credential |
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
+| `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
+| `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| a push into a stream whose camera answers | readers keep the camera's picture | the same |
+| a push into a stream whose camera is down | readers get the pushed picture | the same |
+| `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
 | a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
 | 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
 | two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |

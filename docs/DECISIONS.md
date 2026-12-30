@@ -12560,7 +12560,11 @@ the like), so there is no row to be measured against.
 1. **The same two routes, the same words where go2rtc has them**: `dst` names the stream and it must exist (`404 stream not found`, an empty `dst` too); the
    body is read at the pace the sender writes it, chunked or with a `Content-Length`; the response ends when the body does (`200`); `stream.ts` forces
    MPEG-TS (a stray body is not guessed), `stream` tells the format from the first 64 KiB and reads what the raw-format registry does (MPEG-TS on 188, 192 and 204
-   bytes, H.264 and H.265 Annex B, ADTS, WAV, Y4M, Motion JPEG).
+   bytes, H.264 and H.265 Annex B, ADTS, WAV). Review of 2026-12-30, measured on both binaries: go2rtc reads FLV and YUV4MPEG2 pushes too, which oxrtc tells and
+   refuses `415` until a reader of them exists (F10 FMT2, RAWF5); go2rtc takes neither a Motion JPEG nor a multipart push. And on a stream whose camera answers,
+   readers keep the camera with both servers: the push is one more source after it, serving when the camera does not.
+   And `dst` may be any declared stream (`front door`, `yard/sub`, an accented name), as go2rtc's: the publisher's plain-name rule holds for a name a client
+   chooses, not for one the file gave (it was refused `400` until this review, for RTSP `ANNOUNCE` and WHIP too, which share the registry).
 2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
    `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
    `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher
@@ -12572,7 +12576,8 @@ the like), so there is no row to be measured against.
    scoped credentials, `Publish` on `dst` (`authz/table.rs`); the registry itself asks for no second one on HTTP (`apps/oxrtc/src/ingest.rs` `Gate`: the API has
    authenticated the request before the registry sees it).
 4. **Bounded where go2rtc is not**: `api.max_ingests` (8) and `api.max_ingests_per_ip` (2) open at once, `503` past them; `api.ingest_max_mbit` (100) a
-   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due); 15 s without a
+   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due, and a silence banks
+   one second of credit at most); 15 s without a
    byte, or without a frame once the format is told, ends the push (`408`/`400`); the sender's address is the registry's per-address count too. No total size:
    a live feed is one request, which is why the routes sit under no deadline and no body limit (`routes.rs`, the `ingest` group).
 5. **A body that is not media is told so**: `400` with the reason for bytes no format claims (go2rtc `500`), `415` for a format the build recognises and does not
@@ -13237,6 +13242,116 @@ and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed agai
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
 
+## D238 - An HLS playlist may not send the source's client further inward than itself (HSEN2, 2026-12-30)
+
+**Measured on the reference binaries** (go2rtc 1.9.15, MediaMTX 1.21.3, 2026-12-30, on this PC): a playlist served
+by a stand-in origin on this PC's LAN address (a private address) naming `http://127.0.0.1:<port>/inward-segment-1.ts`
+and `file:///C:/Windows/win.ini`, with a second server on 127.0.0.1 counting what reaches it. go2rtc (`streams: x:
+http://<lan>:<port>/live.m3u8`, pulled by `GET /api/stream.mp4?src=x`) and MediaMTX (`source:
+http://<lan>:<port>/live.m3u8`, `sourceOnDemand: no`) each requested the loopback segment, once, within 9 s: neither
+looks at where a URL a playlist names points. MediaMTX also followed a `302` from the same origin to
+`http://127.0.0.1:<port>/redirected.m3u8` (one request at the loopback server); go2rtc's run of the redirect did not
+reach the origin before the window closed (not observed, not a claim). Neither run showed a request for the `file:` URL
+within the window: the first segment's failure came first. go2rtc's log then printed a Go panic stack for the garbage
+it had been given (observed, not analysed). The probe is `ssrf_probe.py` of the lane's scratch (stand-in origins,
+both binaries, one run per playlist).
+
+**The decision.** A target may not be in a more private class than the playlist that named it, the class being a
+property of the ADDRESS the connection goes to, not of the URL's text. `oxrtc_net::classify` orders `Public <
+Private < LinkLocal < Loopback`: private is RFC 1918, unique-local, shared 100.64/10 and every range no route reaches
+(multicast, documentation, benchmarking, reserved); link-local is 169.254/16, `fe80::/10` and the metadata services
+(169.254.169.254, `fd00:ec2::254`, Azure's 168.63.129.16, Alibaba's 100.100.100.200); loopback is 127/8, `0/8`, `::1` and
+`::`. An IPv4 address carried by an IPv6 one (mapped, NAT64, the compatible form, 6to4, Teredo with the more private of its
+two) takes the class of the IPv4 address. The URL parser reads the decimal, octal and hexadecimal spellings of an IPv4
+address as the address (checked by a table of 60 spellings through the real client), a name under `localhost` is
+loopback before any resolver is asked, and a name is resolved ONCE per connection: `oxrtc_net::resolve` gives the
+addresses, the policy keeps those inside the ceiling, `oxrtc_net::connect_addrs` connects to them and to nothing else
+(DNS rebinding finds no second lookup). A connection kept in the pool carries its address and is checked again for the
+playlist that asks for it. The ceiling of a request is the class of the reply of the playlist that named it
+(`Reply::peer_class`, `Request::reference`); the source's own URL is never refused (the operator wrote it) and what a
+redirect from it reaches is bounded by the class it answered from. This server's own API, RTSP and WebRTC ports are
+refused on loopback, on the non-loopback addresses they are bound to and, for a listener on `0.0.0.0` or `[::]`, on every
+address of this host (asked of the system, by binding to it), whatever the class, unless the playlist is itself on
+loopback. `sources.hls_allow_private_targets` (default `false`) and `#allow_private` on one source lift the
+class ceiling, never the own-listener rule. `httpx://` is go2rtc's `https://` with the certificate unchecked
+(`internal/http/http.go`): the scheme is accepted and read as `https` with `#insecure`. `#fingerprint` and `#insecure`
+were already in HSEN1's client (D67); TLS 1.2 is the floor of rustls, which has no earlier version.
+
+**Why this and not the others.** Refusing by the text of the URL (no `127.`) misses `2130706433`, `[::ffff:7f00:1]`, a
+name that resolves inward and a rebinding answer; refusing every private address breaks the LAN camera whose playlist
+names its own LAN. The relative rule keeps both. Connecting to the inspected addresses, not the name, is what makes the
+check bind the connection.
+
+**Not done here** (the engine, HSEN3, calls it): the scheme check and `redact_uri` of HSPL4 (not landed when this
+step was written: the client refuses a non-HTTP scheme in `get`, `Unsupported`); the engine passing `reference` from each
+playlist's reply to the URLs it names. The TLS controls are proven without the engine, on a self-signed MediaMTX
+1.21.3 serving HLS over TLS (`tests/hls_mediamtx_tls.rs`).
+
+## D233 - What publishers write in an ANNOUNCE is put right before it is read, a static payload type needs no rtpmap, and Motion JPEG is published (F13P3, 2026-12-30)
+
+F13P3. D182 let any authenticated client publish; this is what real clients send. A corpus of eleven recorded SDPs
+(`crates/rtsp-server/tests/data/sdp_announce/<publisher>.sdp`, each named after what wrote it: FFmpeg 8.0.1's own
+`-sdp_file` output for H.264 with AAC, H.265 with Opus, Motion JPEG with A-law, L16 with mu-law, G.722, VP9 with MP3;
+GStreamer's `rtspclientsink` shape with `a=control:stream=N`, `a=ts-refclk` and `a=mediaclk`; a camera's with absolute
+`trackID` controls, `a=range`, a direction and `b=AS`; one with every quirk at once; ONVIF metadata and telephone-event;
+a secure profile and a media with no control) was announced into go2rtc 1.9.15 (stream `cam:` declared) and MediaMTX
+1.21.3 (any path) by a raw client over TCP (ANNOUNCE, one SETUP per media on the control it wrote, RECORD):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| FFmpeg's, GStreamer's, G.722, VP9 + MP3, metadata, secure profile | `ANNOUNCE` `200` | `ANNOUNCE` `200` (the secure-profile file's second media, with no control, is a `400` at its `SETUP`) | read; what is not carried is set up and dropped |
+| a direction attribute (`a=sendrecv`, `a=recvonly`) in a camera's SDP | `200` | `400` at `ANNOUNCE` | read, ignored |
+| a `b=AS:` that is text | the connection is closed | `400` | dropped |
+| repeated `s=`, `c=IN IP4` with no address, a line that is no `x=value`, no `o=`, no `t=`, `k=` | `200` (all together, with the `b=` line removed) | `400` (each, removed alone: still `400`) | put right: first `s=` kept, bad `c=` dropped, stray line dropped, `o=` and `t=` added |
+| absolute `a=control:rtsp://host/.../trackID=1` | `200` | `200` once the direction is removed | matched by its path, then by its last segment |
+| `a=control:*`, or none | `200`, SETUP on the base URL | `400` at the SETUP of a media with none | names no track: the media are set up in order |
+
+**Decision.**
+
+1. *One repair pass before the strict parser* (`oxrtc_depacketize::sdp_repair`, shared with the camera client of
+   F13C5, neither of the RTSP crates depending on the other). It writes the description again with `v o s [c] t` and the
+   `a=` lines and medias, keeping the first of each single line, defaulting `o=`, `s=`, `t=`, dropping what nothing
+   reads (`i= u= e= p= b= z= k= r=`) and any line that is no `x=value`, cutting a media line too short to be one with
+   its attributes, making a port that is no number 0, treating bare LF and CR as line ends. It never invents a media or
+   an attribute. Bounds: 8192 bytes a line, 256 attributes a scope, 32 medias; over them the line or media is dropped.
+   A body with no `m=` line is a `400` ("no media"). The fuzz harness `sdp_announce` holds that the pass is stable
+   (repairing a repaired text changes nothing) and that a body it leaves with a media is never refused by the parser
+   behind it, and every corpus file is a seed of it (a test holds the two folders equal).
+2. *A static payload type is named without `a=rtpmap`:* 0 PCMU, 8 PCMA, 9 G.722 (clock 8000), 10 and 11 L16, 14 MPA, 26
+   JPEG, 32 MPV (FFmpeg and GStreamer write none for them; D182's reading knew only 0 and 8). Several formats on one
+   `m=` line give the first one this server carries (`101 8 0`: telephone-event is skipped, A-law is taken);
+   `MP4A-LATM` is AAC; a plain RTP profile is required (`RTP/AVP`, `RTP/AVPF`): a secure one is a media not carried.
+3. *The control is read as a client uses it:* absent, empty or `*` names no track; a SETUP URL is matched on its whole
+   control (absolute controls by their path), then on the last segment, then the first media not set up yet.
+4. *Motion JPEG is published* (RFC 2435, type 26, with or without an rtpmap): the depacketizer is the one of the RTSP
+   cameras that send it, the family is `publishable`, `docs/CODECS.md` says `done`. Not done by a publisher: G.722, MP3,
+   VP8, VP9, AV1 and the others of the F30 lanes (`accepts_publish` answers for each, and the FFmpeg matrix test
+   follows the answer, so a codec that becomes carried is proven by the test that already exists).
+5. *FFmpeg 8's Motion JPEG sends one quantization table* (`Length` 64: the encoder uses one table for both planes) where
+   retina's depacketizer wants two and answered `Qtable too small` to every picture (measured on the binary before the
+   change: the publication was accepted and no reader got a picture), so the first real FFmpeg publisher of Motion
+   JPEG produced nothing. `oxrtc_depacketize` writes the second table out (a copy of the first) in a first packet that
+   carries one (`jpeg_tables.rs`, unit-tested on 8-bit and restart-marker headers and on what must be left alone);
+   the matrix test then reads the stream back (`ffprobe` names `mjpeg`). FFmpeg itself needs `-huffman default` for
+   RTP/JPEG (its muxer refuses the encoder's optimized tables: "RFC 2435 requires standard Huffman tables"). The same
+   FFmpeg publishing `mjpeg` 320x240 over TCP into the references and read back by FFmpeg: go2rtc 1.9.15 relays the
+   packets unread and `ffprobe -count_frames` over 2 s counts 50 pictures; MediaMTX 1.21.3 logs `processing errors,
+   last was: received wrong fragment` for every picture and answers `404` to the reader (no picture is ever
+   available). A count of pictures through oxrtc was not taken (not done: the matrix proves the codec reads back).
+6. *A repaired announce is said once* (info: what was changed, by kind), a media not carried is named once, and an
+   announce with nothing carried is the `415` naming them (D182, unchanged).
+
+**Proof (real).** `apps/oxrtc/tests/publish_matrix.rs`: FFmpeg 8.0.1 publishes H.264, H.265, Motion JPEG, VP8, AAC,
+Opus, A-law, mu-law, G.722, L16 and MP3, each into the binary's own server, read back by FFmpeg (`ffprobe` names the
+codec) when `accepts_publish` says the server carries it and refused with a `415` that FFmpeg reports when it does not;
+a publication of H.264 with MP3 keeps the H.264. The corpus test reads each file for its codecs and controls and builds
+each depacketizer. The probe behind the table was a throwaway raw client (ANNOUNCE, SETUP per media, RECORD, over TCP); the table is its output.
+
+**Why the same or better.** Same as go2rtc, which reads what it needs by hand and accepts every quirk but a `b=` that is text;
+better than MediaMTX, which refuses a camera's direction attribute and every quirk, so that a publisher that works
+against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
+secure profile named and dropped).
+
 ## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
 
 F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,
@@ -13542,10 +13657,133 @@ RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the ser
 - **A dead TCP connection that carried the media ends the session at once** (the source reconnects).
 - Before the peer connection is up, ICE saying "no pair can work" no longer ends the session: a TCP connection
   that opens makes a new pair, and `webrtc.pull_handshake_timeout_ms` bounds the wait.
-- `stats().transport` says `udp` or `tcp`, from the pair media and feedback actually leave on.
+- `stats().transport` says `udp`, `tcp` or `relay`, from the pair media and feedback actually leave on.
+- `webrtc.pull_tcp_after_ms` (2000) is the wait before TCP.
+
+**Relays of a pulled session** (the client side had none until now). Every usable `turn:` or `turns:` server of
+`webrtc.ice_servers` or `#ice_servers=` gets one allocation per session (four at most, `client/relay.rs`), over
+UDP, TCP or TLS to the server, with the server side's TURN client (`turn/`), released when the session ends;
+every `stun:` server (four at most) is asked through the session's own socket. The offer waits for their first
+answer or failure, `webrtc.pull_stun_timeout_ms` at most, and nothing when none is configured. The peer's
+candidate addresses get a permission as they are admitted. `#ice=relay` gathers the relayed candidates only and
+never dials from an address of this side; without a usable TURN server it is refused at once. pion does the
+same for go2rtc's and MediaMTX's clients over UDP, TCP and TLS; oxrtc adds the bounds.
+A pulled session keeps the allocation to itself, where the server shares one between its viewers: a session
+lives for days and its credential may be its own (Kinesis, a vendor's).
 
 **Proof on the real path** (`crates/webrtc/tests/pull_tcp.rs`): MediaMTX 1.21.3 with no UDP address and go2rtc
 1.9.15 listening on `/tcp` with `networks: [tcp4]`, each with an FFmpeg 8.0.1 camera: 60 pictures decoded by
 FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
 receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
+candidate is never connected to. `tests/pull_relay.rs`: with `ice=relay` the offer lists the relayed candidate
+alone and the session is carried by the tests' TURN server over UDP, over TCP and over TLS (a certificate the
+test trusts through `WebRtcClient::trusting_turn_roots`). Not proven: a relay of another implementation (coturn).
+
+## D242 - One decision table every protocol reproduces, and every socket declared (F20P3, 2026-12-30)
+
+**Decision.** `crates/auth` carries, behind the feature `testkit`, the fixture
+users, a hand-written table (who, action, stream name, outcome), a `Probe` trait
+and `run`. `apps/oxrtc/tests/auth_matrix.rs` implements a probe per wire of the
+API (its routes, stills, HLS, WHEP and WHIP, MediaMTX's addresses, the
+WebSocket) and keeps one checked stub per listener that does not ask the
+contract yet. `apps/oxrtc/tests/listeners.rs` declares every socket.
+
+**Measured** (`scripts/auth_matrix_mtx.py`, MediaMTX 1.21.3, the same users from
+127.0.0.1, `golden_mediamtx_gives_the_tables_verdicts`): 120 attempts over RTSP
+DESCRIBE and ANNOUNCE, the HLS playlist, WHEP, WHIP, the path list and the
+recording list give the table's verdict on all 120. MediaMTX has no `streams` and
+no `talk` action (its `api` covers configuration), and no glob: `cam*` is
+`~^cam` there. go2rtc 1.9.15 has one pair of credentials and no permissions, so
+it has no column.
+
+**Two defects the table found**, both reachable only when the API's users are an
+authorizer's (`Auth::Users`, which the binary does not build yet): `POST
+/api/webrtc?dst=` was checked as `Read` of the empty name, so a user who may read
+everything passed and the publisher of that stream was refused; and `/api/ws?src=&dst=`
+was checked the same way while the socket took the publisher's role. Both now ask
+`Publish` on `dst`.
+
+**Why.** A permission model that each protocol re-implements drifts; a table
+written once by hand, and asked on each wire, shows the drift as a test failure.
+
 candidate is never connected to.
+
+## D245 - A stream made from a `paths:` pattern: who makes it, its bounds and its end (N-PATHS-REGEX PC3)
+
+**What the references do** (MediaMTX 1.21.3 measured, plan M1 and M6; go2rtc 1.9.15 has no pattern). MediaMTX makes a
+path for every name a pattern matches, after authentication. It has no cap and no rate limit, and a path with a static
+source is never forgotten: after its reader left and `sourceOnDemandCloseAfter` passed it was still listed by
+`/v3/paths/list`, and so was one whose source never worked, until a reload.
+
+**oxrtc.** `Hub::resolve` makes the stream only for a reader the egress already authenticated (`Action::Read`; a probe
+and a publisher make nothing: publisher paths are PC5). `Hub::get` stays exact. Bounds: `api.max_dynamic_streams` (256)
+and the entry's `maxDynamic`, inside `api.max_streams`; 20 creations a second, 40 at once, per client address (an IPv6
+/64 as one). Past a bound the answer is `503`, not `404`: the name is right and will work later. A sweeper removes a
+dynamic stream with no consumer, no source read through an alias and no publisher for `sourceOnDemandCloseAfter`, at
+least 5 s. A stream the file or the API writes is the operator's and is never swept. A new table closes the dynamic
+streams whose entry is gone or whose sources changed, and leaves the others running.
+
+**HTTP query.** `$MTX_QUERY` is the RTSP reader's query. The API's media routes pass an empty one: their query is
+oxrtc's own (`src`, the media wanted, possibly a credential), which must not reach a camera. PE3 may pass the rest of it.
+
+**Why equal or better.** The same names are served from the same file; memory and camera connections are bounded where
+MediaMTX's grow with every name a client invents.
+
+## D243 - A peer's candidate lines are rewritten before str0m reads them (F29 WQ3, 2026-12-30)
+
+str0m 0.25's SDP reader takes a candidate's extensions in one order only (`raddr`, `tcptype`, `generation`,
+`network-id`, `ufrag`, `network-cost`) and drops the whole line otherwise, without an error. go2rtc 1.9.15
+(pion) writes `typ host ufrag <u> generation 0`: oxrtc had never dialled a single candidate of a go2rtc answer.
+A pull from go2rtc connected because go2rtc's own checks reached oxrtc first; a camera that only answers checks,
+or one reached through a forwarded port, was never connected to (`ICE and DTLS did not connect`). Found with the
+impairment relay, whose camera server is only told the relay's address. go2rtc (pion) and MediaMTX (pion) read
+the extensions in any order, as RFC 8839 allows.
+
+Chosen: every SDP of a peer (pulled answer and offer, WHEP and WHIP offers) goes through
+`candidates::readable` first, which writes each candidate line as str0m reads it and keeps what ICE uses
+(address, `raddr`, `rport`, `tcptype`, `ufrag`). Admission (D188) runs before it, unchanged. Rejected: patching
+or forking str0m (a dependency to carry for one grammar line), and adding the candidates a second time with
+`add_remote_candidate` (two readings of the same line). Trickled lines were never affected: str0m reads those
+with another, order-free parser. A test fails if str0m comes to read the line itself, so the rewrite is removed
+then. Proof: `crates/webrtc/tests/pull_candidates.rs` (an ICE-lite camera, three orders; it timed out before),
+and on the real path a pull from go2rtc 1.9.15 through the relay: no packet crossed before, 637 RTP packets and
+a decoded picture after.
+
+## D246 - What the FLV reader reads, what it refuses by name, and how frames are dated (2026-12-30)
+
+`oxrtc_flv::{Demuxer, TagDemuxer}` (F10, FMT2) is the one place that knows FLV:
+the RTMP server and client and the HTTP routes all end in it.
+
+**Read.** H.264 (id 7), H.265 as enhanced `hvc1` and as the legacy id 12 that
+FFmpeg's reader and Chinese CDNs use, AAC, G.711 (8 kHz mono whatever the rate
+bits say), 16-bit linear PCM in both byte orders (carried as `L16`), and MP3
+(ids 2 and 14, the track described by the frame's own header). go2rtc 1.9.15
+takes H.264, H.265 and AAC (`pkg/flv/producer.go`); MediaMTX 1.21.3 takes MP3
+and G.711 over RTMP and has no HTTP-FLV. Everything else is refused by name
+(`unsupported FLV video codec: VP6`), once per kind; the other track goes on,
+and a stream with nothing but refused codecs is an error that names one.
+
+**Probe.** The tracks are announced once each kind is there, refused, or ruled
+out by the metadata (a set header flag overrules the metadata; a clear one says
+nothing, since Reolink sends none), or after 5 s, go2rtc's wait. go2rtc stops
+there for good: a track that shows up later is added here (`TracksChanged`).
+The quirks of `producer.go` `probe` (Reolink's late audio header, OpenIPC with
+neither flags nor metadata, Dahua without `videocodecid`) each have a test.
+
+**Dating.** A tag's 32-bit millisecond time is the decode time; `pts = dts +
+composition time`, on 90 kHz for video and MP3 and on the sample rate for other
+audio. `Frame` has a pts only: decode order is the order of publication, and a
+writer that needs decode times derives them as fragmented MP4 does (D38). Only a
+tag with a frame moves the clock (a sequence header is often written with time 0
+in mid-stream). The clock wraps at 2^32 ms; a step back of more than 3 s is the
+publisher restarting, and the line goes on from the furthest point reached.
+
+**Sequence headers.** Repeated ones say nothing; a different one announces
+`TracksChanged`, and video then waits for a keyframe. A codec that changes ends
+the stream (`CodecChanged`): the source reconnects.
+
+Proven against ffprobe packet by packet (data, size, pts, key flag) on the
+files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
+only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
+id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
+`/api/stream.flv` of go2rtc 1.9.15.

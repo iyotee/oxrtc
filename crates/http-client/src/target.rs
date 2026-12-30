@@ -50,6 +50,9 @@ pub(crate) struct Target {
     /// `#header=`: sent with every request to the source's own origin (D67).
     /// The values are marked sensitive: no log or debug form shows them.
     pub(crate) headers: Vec<(HeaderName, HeaderValue)>,
+    /// `#allow_private`: this source's playlist may name private addresses
+    /// (D238).
+    pub(crate) allow_private: bool,
 }
 
 impl fmt::Debug for Target {
@@ -87,7 +90,16 @@ fn interval(spec: &SourceSpec) -> Result<Duration, SpecError> {
 /// Reads `spec` (scheme `http` or `https`).
 pub(crate) fn parse(spec: &SourceSpec, default_stall: Duration) -> Result<Target, SpecError> {
     // The url crate's messages never quote the input, so they cannot leak a password.
-    let mut url = Url::parse(spec.base()).map_err(|e| invalid(format!("not a URL: {e}")))?;
+    // go2rtc's `httpx://` is `https://` with the certificate unchecked
+    // (internal/http/http.go); the url crate reads the host of a scheme it
+    // does not know as an opaque string, so the scheme is changed before.
+    let (base, alias) = match (spec.base().get(..8), spec.base().get(8..)) {
+        (Some(scheme), Some(rest)) if scheme.eq_ignore_ascii_case("httpx://") => {
+            (Cow::Owned(format!("https://{rest}")), true)
+        }
+        _ => (Cow::Borrowed(spec.base()), false),
+    };
+    let mut url = Url::parse(&base).map_err(|e| invalid(format!("not a URL: {e}")))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(invalid(format!("scheme {:?} is not HTTP", url.scheme())));
     }
@@ -108,7 +120,7 @@ pub(crate) fn parse(spec: &SourceSpec, default_stall: Duration) -> Result<Target
         Some(Credentials { username, password })
     };
     // Bare `#insecure`, as go2rtc's flags are written; `=0` and `=false` turn it off.
-    let insecure = spec.flag("insecure");
+    let insecure = spec.flag("insecure") || alias;
     let pin = spec.fingerprint()?;
     if pin.is_some() {
         if url.scheme() != "https" {
@@ -127,6 +139,7 @@ pub(crate) fn parse(spec: &SourceSpec, default_stall: Duration) -> Result<Target
         insecure,
         pin,
         headers,
+        allow_private: spec.flag("allow_private"),
     })
 }
 
@@ -198,6 +211,21 @@ mod tests {
         ] {
             assert_eq!(target(&format!("https://cam/x{raw}")).unwrap().insecure, insecure, "{raw}");
         }
+    }
+
+    #[test]
+    fn httpx_is_https_with_the_certificate_unchecked_and_allow_private_is_a_flag() {
+        for scheme in ["httpx", "HTTPX"] {
+            let t = target(&format!("{scheme}://user:pw@cam:8443/x.m3u8?a=b")).unwrap();
+            assert_eq!((t.url.as_str(), t.insecure), ("https://cam:8443/x.m3u8?a=b", true), "{scheme}");
+            assert_eq!(t.creds.map(|c| c.username), Some("user".into()));
+        }
+        // The host is read as an address, which a scheme the url crate does not know would not.
+        assert_eq!(target("httpx://2130706433/").unwrap().url.host_str(), Some("127.0.0.1"));
+        assert!(!target("https://cam/x").unwrap().allow_private);
+        assert!(target("https://cam/x#allow_private").unwrap().allow_private);
+        assert!(!target("https://cam/x#allow_private=0").unwrap().allow_private);
+        assert!(matches!(target("httpx://cam/x#fingerprint=sha256:00"), Err(SpecError::Invalid(_))));
     }
 
     const DIGEST: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";

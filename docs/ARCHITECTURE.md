@@ -141,6 +141,20 @@ synchronous publish-or-read question of the ingest admission, still exists
 beside it and is replaced by an adapter over this trait when the listeners are
 wired (F20A5, F20P1).
 
+A worked example, the API (`crates/api/src/authz/gate.rs`): it asks
+`routes::resolve` what the request needs (an action, a stream name, a protocol),
+reads `Authorization` or the session cookie into `Credentials`, asks the
+authorizer (`identify`, or `authorize` for a request with none), checks every
+need against the grant and turns a `Denied` into `401` after its `pause`, `429`
+or `503`. RTSP follows the same shape in F20P1 (the request's URL names the
+stream, DESCRIBE, SETUP and PLAY are `Read`, ANNOUNCE and RECORD `Publish`, the
+challenge is `Authorizer::challenge(Protocol::Rtsp)`).
+
+A new listener does three things in the commit that adds it: its row in
+`LISTENERS` (`apps/oxrtc/tests/listeners.rs`), its probe in
+`apps/oxrtc/tests/auth_matrix.rs` (a `testkit::Probe` on its own wire, replacing
+its stub), and, for a route of the API, its row in `authz/table.rs`.
+
 `crates/auth` implements the contract for the internal method: `pattern.rs`
 (`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
 regular expressions in all), `permission.rs` (`{action, path, except,
@@ -181,10 +195,10 @@ the RTSP server both ("RTSP tunnels" below). The client reads through it
 (`rtsp-client/src/tunnel.rs`, F13T2); the server does not yet (F13T3). Its two
 `pump` modules (feature `io`) are the only part that meets a connection.
 
-`crates/flv` (`oxrtc-flv`, F10, FMT1) is an eighth: FLV, the format RTMP
-messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
-RTMP crate and the API are to use it, so that one place knows the format ("FLV
-and RTMP" below).
+`crates/flv` (`oxrtc-flv`, F10, FMT1 and FMT2) is an eighth: FLV, the format
+RTMP messages and HTTP-FLV bodies both carry, with no I/O, on the core and on
+`crates/codec` (the MP3 frame header). The RTMP crate and the API use it, so
+that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
@@ -197,15 +211,22 @@ and `crates/audio` ("ONVIF" below, once the gap's other streams land; D97 is
 pending the owner's answer to whether a further helper crate should share
 code between protocols this way at all, question 1 of the plan).
 `crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
-contract of a recording, with no I/O of its own and no dependency on the
-core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
+contract of a recording and the store over it, with no network, no write and
+no dependency on the core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
 %S %f %z %s`, its rules and bounds), encodes and decodes a segment's path,
 and escapes a stream name only where the target platform's file system
 would read the part of the path it makes as something else (`.`, `..`, a
 trailing dot, a device name, two names one case apart); `Mtxi` reads and
 writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
 tree within bounds, never following a link below the root. F19 W2's `FileSink`
-is to write the segments this crate names ("Recording" is to follow).
+writes the segments this crate names. `Store` (F19S3, D248) is the reading side:
+the segments under the templates, their headers read through a `Probe` (the
+fMP4 one, `Mp4Probe`, is in `oxrtc-mp4`, which depends on this crate and not
+the other way) - at most 100 000 kept, by path, size and time, 8 files read at
+once -, what each stream weighs (kept up to date by `opened`, `closed` and
+`removed`, the recorder's calls), a rate-limited `warm_up`, and the spans of a
+list (`concatenate`, `clamp`: MediaMTX 1.21.3's own rules, measured). Its calls
+block: an asynchronous caller makes them from a blocking thread.
 
 `crates/playback` (`oxrtc-playback`, F19P1, P2) is the other end of the same
 tree: what a playback request asks and what answers it, with no HTTP type, no
@@ -301,7 +322,7 @@ client's `codec_table.rs` (rtpmap name and static payload type to codec), `crate
 trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
-`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
+`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
 `crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
 `crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and
@@ -1655,7 +1676,7 @@ bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz targe
 `PathsSection` to the core's `PathTable` (the typed fields from the keys they name, every other key a slot of its family, a text that may hold a credential a `Secret`),
 with a cache that compiles the patterns once per version of the section; `paths_resolve.rs` asks that table what the hub will ask it and the hub's own `check` for
 the sources, and answers the entry, the captures, the expanded sources (redacted), the settings, the keys not applied yet and the first reason a name is refused;
-`paths_resolve_routes.rs` is `GET /api/paths/resolve` (the credential, 64 questions a minute per address, 1,024 bytes). PF2's part 2 and PC3 adopt the conversion.
+`paths_resolve_routes.rs` is `GET /api/paths/resolve` (the credential, 64 questions a minute per address, 1,024 bytes). The binary fills the hub's table with the same conversion (`core_table`, PC3).
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
@@ -2104,8 +2125,8 @@ upgrade, where the tunnel is a byte stream under retina or the RTSP server
 FLV is what both of RTMP's media messages and HTTP-FLV carry (an RTMP message
 of type 8, 9 or 18 is the body of an FLV tag), so it is a format crate of its
 own, `crates/flv`, which the protocol crate of RTMP (`crates/rtmp`, the next
-section) and the API are to use. What exists of it is the first of F10's steps,
-the values both are described with (nothing reads the network through it yet):
+section) and the API use. What exists of it is the values both are described
+with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 
 | Part of `crates/flv` | What it owns |
 |---|---|
@@ -2115,6 +2136,19 @@ the values both are described with (nothing reads the network through it yet):
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
 | `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
+| `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
+| `header.rs` | the 9-byte file header and the 11-byte tag header |
+| `legacy.rs`, `enhanced.rs` | the first bytes of a video or audio tag: the codec and the kind of packet |
+| `config_record.rs`, `nal.rs` | `avcC` and `hvcC`; the NAL length prefix brought to four bytes and checked |
+| `metadata.rs`, `timeline.rs` | `onMetaData`; 32-bit millisecond timestamps turned into one increasing line |
+| `events.rs`, `error.rs` | `Event`, `Limits`, `Counters`; what ends a stream and what is refused by name |
+
+The reader is sans I/O: bytes and the clock go in, `Event`s come out
+(`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
+`Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
+arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in
 `amf/tests/bounds.rs`): nesting 8 deep, 1,024 members a container, 64 KiB a
@@ -2296,6 +2330,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `relay.rs` | the TURN allocations (UDP, TCP, TLS) and STUN probes of one session, on the server side's `turn/` client (D241); the offer waits for them, `pull_stun_timeout_ms` at most |
 | `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
@@ -2305,7 +2340,7 @@ handle).
 The roles of DTLS follow str0m: an offering session is the DTLS client (the
 answerer's `a=setup:passive`), an answering one answers an `actpass` offer
 `passive` (the peer is the client). Not here yet: STUN and TURN, the address
-filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
+filters and the admission of the peer's candidates (WP3, done), ICE over TCP and TURN (WP4, done),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 
@@ -2326,13 +2361,23 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `kinesis.rs`, `signal/kinesis.rs` | Amazon Kinesis Video Streams' WebRTC as a viewer (F29 WS3, D222): `KinesisViewer` (`webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=`; the client id is the fragment's, else the signed URL's `X-Amz-ClientId`, and a source with neither is refused at build naming `#client_id`; the socket stays 5 s after the connection) and the `{action, recipientClientId, messagePayload}` / `{messageType, messagePayload}` envelope with its base64 JSON payloads (a frame or payload cut short is skipped, a failed `STATUS_RESPONSE` is kept to say why no answer came, any other message type is ignored) |
 | `http.rs`, `creality.rs`, `creality_wire.rs`, `milestone.rs`, `milestone_api.rs`, `milestone_session.rs`, `milestone_wire.rs` | The two HTTP vendor dialects of go2rtc (F29 WH3, D214): `http::Http` (the bounded client and the headers a session carries, taken out of `whep.rs` and shared by the three), `Creality` with `creality_wire` (the base64 JSON envelope and the sanitizer of the printer's answer, with its counter), `Milestone` (the exchange: login, session, answer given to the server's offer), `milestone_api` (the bearer and the one new login on a `401`), `milestone_session` (the `DELETE`, the token renewal and the candidate exchange that outlive the exchange) and `milestone_wire` (the documents, read and written without I/O). Fuzzed by `creality_envelope` and `milestone_json` (`fuzzing_vendor.rs`) |
 
-## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
+## Paths: names, patterns, templates, the table and the hub's resolution (`crates/core/src/paths/`, N-PATHS-REGEX PC1 to PC3, D136, D137, D138, D194, D245)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
 alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
-the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
-pure part, with no network and no protocol; PC2 adds the table of entries and what a new table asks of the streams; the hub's
-resolution (PC3) and the settings in force on a stream (PC4) are the next steps, and the file that fills the table is PF2.
+the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. No network and no
+protocol here: PC1 is the names and patterns, PC2 the table of entries and what a new table asks of the streams, PC3 the
+hub's resolution; the settings in force on a stream (PC4) are the next step, and the file fills the table
+(`apps/oxrtc/src/paths.rs` through `oxrtc_api::core_table`, set at start with `Hub::set_paths`).
+
+`Hub::resolve(name, Resolve{action, peer, query})` is what an egress calls **after** it authenticated its client:
+the stream under `name` if there is one, else (for `Action::Read`) a new one from the entry the table finds, when that
+entry has sources. Today RTSP `DESCRIBE` and the API's media routes call it (`crates/api/src/lookup.rs`: frame.jpeg,
+MJPEG, the progressive and segment outputs, HLS, WebRTC, the WebSocket); every other route keeps `Hub::get`, which
+never makes a stream. A made stream is *dynamic* (`Hub::origin`): counted against `api.max_dynamic_streams` and the
+entry's `maxDynamic`, made at most 20 a second (40 at once) per client address, and removed by the sweeper once nothing
+uses it for `sourceOnDemandCloseAfter` (at least 5 s). `PUT /api/streams` or the file writing that name makes it the
+operator's, never swept. `Hub::set_paths` closes the dynamic streams whose entry is gone or whose sources changed.
 
 | File | What it holds |
 |---|---|
@@ -2346,6 +2391,9 @@ resolution (PC3) and the settings in force on a stream (PC4) are the next steps,
 | `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
 | `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
 | `route.rs` | `rtsp_target(path, query)` -> `RtspTarget` (N-PATHS-REGEX PE2, D205): what an RTSP request URI asks for, read by one function for the reader, the publisher and the credential check: the path percent-decoded once (a bad escape or non-UTF-8 bytes is no target), slashes at its edges dropped, the query kept as written; `stream_name()` checks the result as a stream name; `without_control()` is the path minus a trailing `trackID=N` or `streamid=N`, which a caller asks for only after the whole path found no stream |
+| `resolve.rs` | `Hub::set_paths`, `resolve`, `origin`, `dynamic_len`; `Action`, `Resolve`, `ResolveError`, `Origin`; `expand_sources` (the one place a source is built for a name, the dry run's too; a capture in the host only towards `captureHosts`). Lock order: the dynamic streams before the hub's registry |
+| `gc.rs` | the sweeper, one task per hub, a 1 s tick, O(dynamic streams): a stream goes when it has no consumer, no source read through an alias and no publisher for its grace |
+| `../rate.rs` | `TokenBucket` (the hooks' too) and `PerAddressRate`, one bucket per client address in a table of a bounded size |
 | `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template`, `path_table` and `rtsp_target` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
@@ -3286,7 +3334,9 @@ playlist, its keys, initialisation sections and segments, from one origin or sev
 | `reply.rs` | `Reply` (status, `Head`, body read with `chunk()` or `bytes()`), `Kind` (the byte cap and default deadline of a playlist, key, init or segment), the stall timeout and deadline, `drain` of a response nobody wants |
 | `ranges.rs` | `ByteRange`, `parse_content_range`, the slicer that cuts a part out of a `200` |
 | `cookies.rs` | the jar |
+| `policy.rs` | the address policy (D238): `Policy` (`sources.hls_allow_private_targets`, `#allow_private`) and `OwnEndpoints` (this server's listeners); a name is resolved once per connection (`oxrtc_net::resolve`), every address is classified (`oxrtc_net::classify`: `Public < Private < LinkLocal < Loopback`, IPv4 carried by mapped, NAT64, 6to4, Teredo and compatible forms included) and the connection (`oxrtc_net::connect_addrs`) goes only to the addresses a request may reach: those not more private than the playlist that named the URL (`Request::reference`, from `Reply::peer_class` of that playlist), and none of this server's own ports unless the playlist is on loopback. A connection kept in the pool is checked again at use; a redirect never reaches further in than the request that began it |
 | `fuzzing/hls.rs` | the harness of the `hls_http_head` fuzz target |
+| `fuzzing/target.rs` | the harness of the `hls_target` fuzz target |
 
 ## Releases
 

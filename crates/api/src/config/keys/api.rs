@@ -163,7 +163,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file"##,
+        summary: r##"streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused (`503`); `0` serves no name that is not written in the file"##,
     },
     Key {
         path: "api.max_consumers_per_stream",
@@ -334,7 +334,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Live,
         with: &[],
-        summary: r##"(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request"##,
+        summary: r##"(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push feeds the stream until its body ends, as one more source after the stream's own: a camera that answers keeps its readers (as go2rtc's), so a stream meant for pushes is declared with no source. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request"##,
     },
     Key {
         path: "api.ingest_max_mbit",
@@ -343,7 +343,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest"##,
+        summary: r##"(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut; a sender that was quiet may write one second's worth at once, no more. go2rtc and MediaMTX bound no ingest"##,
     },
     Key {
         path: "api.max_ingests",

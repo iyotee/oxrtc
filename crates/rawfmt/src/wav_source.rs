@@ -2,8 +2,9 @@
 //! as a source: the existing bounded reader of `oxrtc-audio` parses the header
 //! and hands the samples, this reader makes them frames.
 //!
-//! go2rtc ignores the header (a WAV is read as mu-law bytes: `pkg/magic`
-//! names it and `pkg/wav` is only a writer's helper); here the header's coding
+//! go2rtc's `pkg/wav` takes the coding and rate from the header too, but cuts
+//! packets of 320 bytes and moves its clock by 320 whatever they are, so 16-bit
+//! and 48 kHz sound is dated too slow (measured, D209); here the header's coding
 //! and rate are the track's: 16-bit PCM is byte-swapped to the core's L16, A-law
 //! and mu-law go through as Pcma and Pcmu, stereo is kept, 20 ms a frame. A
 //! coding the core cannot carry (8-bit, 24-bit, float, ADPCM, over 8 channels)

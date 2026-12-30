@@ -18,7 +18,7 @@ use str0m::media::Mid;
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
 
-use crate::candidates::{LocalCandidates, host_candidates, offer_addresses};
+use crate::candidates::{LocalCandidates, host_candidates, offer_addresses, readable};
 use crate::mic::{MicOutcome, MicRx};
 use crate::mic_sdp::{only_codec, refuse_lines, without_msid};
 use crate::mismatch::not_matched;
@@ -391,7 +391,7 @@ impl WebRtcServer {
         let offer = if refused.is_empty() {
             offer
         } else {
-            SdpOffer::from_sdp_string(&refuse_lines(offer_sdp, &refused))
+            SdpOffer::from_sdp_string(&readable(&refuse_lines(offer_sdp, &refused)))
                 .map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?
         };
         let mids: Vec<Mid> = offer.media_lines.iter().map(|line| line.mid()).collect();

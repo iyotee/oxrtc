@@ -179,6 +179,27 @@ fn add_pushes(hub: &Hub, config: &Config) {
     }
 }
 
+/// The listeners of this server, as the HLS client's address policy
+/// ([`oxrtc_http_client::Policy`], D238) refuses to be pointed at: their
+/// ports, the addresses they are bound to that are not loopback, and which of
+/// the ports listen on every address of the host (`0.0.0.0`, `[::]`).
+fn own_endpoints(listeners: impl Iterator<Item = SocketAddr>) -> oxrtc_http_client::OwnEndpoints {
+    let mut own = oxrtc_http_client::OwnEndpoints::default();
+    for addr in listeners {
+        if !own.ports.contains(&addr.port()) {
+            own.ports.push(addr.port());
+        }
+        if addr.ip().is_unspecified() {
+            if !own.wildcard.contains(&addr.port()) {
+                own.wildcard.push(addr.port());
+            }
+        } else if !addr.ip().is_loopback() && !own.addrs.contains(&addr.ip()) {
+            own.addrs.push(addr.ip());
+        }
+    }
+    own
+}
+
 /// The RTSP server's settings: `rtsp.listen` and the oxrtc-only limits.
 fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
     let defaults = RtspServerConfig::default();
@@ -339,6 +360,7 @@ pub(crate) fn hub_limits(config: &Config) -> Limits {
     let streams = config.api.streams;
     Limits {
         max_streams: streams.max_streams.unwrap_or(defaults.max_streams),
+        max_dynamic_streams: streams.max_dynamic_streams.unwrap_or(defaults.max_dynamic_streams),
         max_consumers_per_stream: streams.max_consumers_per_stream.unwrap_or(defaults.max_consumers_per_stream),
         max_frame_bytes: streams.max_frame_mib.map_or(defaults.max_frame_bytes, mib),
         gop_cache_bytes: streams.gop_cache_mib.map_or(defaults.gop_cache_bytes, mib),
@@ -437,7 +459,15 @@ impl App {
         drivers.register(rtsp_factory.clone());
         drivers.register(ffmpeg_factory.clone());
         // Webcams need nothing the server binds: registered as they are.
-        let http = HttpFactory::new(HttpClientConfig::default());
+        let http = HttpFactory::new(HttpClientConfig {
+            policy: oxrtc_http_client::Policy {
+                allow_private: config.sources.hls_allow_private_targets(),
+                own: own_endpoints(
+                    [api_addr, api_tls_addr, Some(rtsp_addr), rtsp_tls_addr, Some(webrtc_addr)].into_iter().flatten(),
+                ),
+            },
+            ..HttpClientConfig::default()
+        });
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
         // Pulled WebRTC sources (F29): `webrtc:`, `whep://` and `wheps://`, on
@@ -650,6 +680,9 @@ impl App {
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
         let held = add_streams(&hub, config, &path_plan);
+        if let Some(table) = &path_plan.table {
+            hub.set_paths(table.clone());
+        }
         add_pushes(&hub, config);
         let recording = crate::record::start(config, &hub)?;
 
