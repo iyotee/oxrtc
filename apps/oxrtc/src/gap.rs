@@ -18,13 +18,15 @@
 //! a stream whose slate asks for one keeps today's behaviour, said once in the
 //! log, rather than showing something else.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use oxrtc_api::ApiState;
 use oxrtc_api::config::LoadedAlways;
-use oxrtc_core::{Codec, GapCause, GapError, GapFrame, GapMaker, GapRequest, GapRun, Hub, MediaKind, TrackInfo};
+use oxrtc_core::{
+    Codec, GapCause, GapError, GapFrame, GapMaker, GapRequest, GapRun, Hub, MediaKind, Stream, TrackInfo,
+};
 use oxrtc_slate::audio::{self, Silence};
 use oxrtc_slate::h264::H264Slate;
 use tokio_util::sync::CancellationToken;
@@ -178,20 +180,24 @@ pub fn keep_holds(
     let token = cancel.child_token();
     let mut appeared = hub.appeared();
     tasks.spawn(async move {
-        let mut held: HashSet<String> = HashSet::new();
+        // By the stream itself, not by its name: `DELETE /api/streams` releases
+        // the hold with the stream, and one made again under the name is new.
+        let mut held: HashMap<String, Weak<Stream>> = HashMap::new();
         loop {
-            let names: Vec<String> = hub.streams().iter().map(|stream| stream.name().to_owned()).collect();
-            held.retain(|name| names.contains(name));
-            let wanted: Vec<String> = names
+            let streams = hub.streams();
+            held.retain(|name, _| streams.iter().any(|stream| stream.name() == name));
+            let wanted: Vec<Arc<Stream>> = streams
                 .into_iter()
-                .filter(|name| {
-                    !held.contains(name) && loaded.section().options_for(name).and_then(|o| o.hold).unwrap_or(false)
+                .filter(|stream| {
+                    let name = stream.name();
+                    held.get(name).is_none_or(|was| !std::ptr::eq(was.as_ptr(), Arc::as_ptr(stream)))
+                        && loaded.section().options_for(name).and_then(|o| o.hold).unwrap_or(false)
                 })
                 .collect();
             if !wanted.is_empty() {
                 tracing::info!(streams = wanted.len(), "always_available: holding the sources of streams with hold");
-                api.hold_preloads(wanted.iter().map(|name| (name.clone(), String::new())).collect(), &token);
-                held.extend(wanted);
+                api.hold_preloads(wanted.iter().map(|s| (s.name().to_owned(), String::new())).collect(), &token);
+                held.extend(wanted.iter().map(|s| (s.name().to_owned(), Arc::downgrade(s))));
             }
             tokio::select! {
                 () = token.cancelled() => break,
