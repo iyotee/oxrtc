@@ -74,8 +74,7 @@ harness's `skip` function, never with its own message
 ## Before opening a pull request
 
 ```sh
-cargo fmt --all -- --check
-cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+python3 scripts/fmt.py --check   # every crate and fuzz/; cargo fmt --all fails on Windows (os error 206)
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 python3 -m unittest discover -s scripts/tests

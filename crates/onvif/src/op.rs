@@ -107,6 +107,49 @@ pub fn empty_request(ns_uri: &str, name: &str) -> String {
     body(ns_uri, name, |_, _| {})
 }
 
+/// The answer of an operation that carries nothing back.
+pub fn empty_response(ns_uri: &str, name: &str) -> String {
+    body(ns_uri, &format!("{name}Response"), |_, _| {})
+}
+
+/// The trimmed, non-empty text of the child `local` of `node`.
+pub fn required_text(node: &Node, local: &'static str) -> Result<String, Error> {
+    crate::value::NodeExt::kid_text(node, local).map(str::to_string).ok_or(Error::Missing(local))
+}
+
+/// In an `Operation` impl whose answer is `()`: `build_response` and
+/// `parse_response`.
+macro_rules! unit_response {
+    () => {
+        fn build_response(_: &()) -> String {
+            crate::op::empty_response(Self::NS, Self::NAME)
+        }
+
+        fn parse_response(b: &crate::tree::Node) -> Result<(), crate::value::Error> {
+            crate::op::expect_response::<Self>(b)
+        }
+    };
+}
+pub(crate) use unit_response;
+
+/// In an `Operation` impl whose request is one element of text (a token):
+/// `build_request` and `parse_request`.
+macro_rules! text_request {
+    ($element:literal) => {
+        fn build_request(req: &String) -> String {
+            crate::op::body(Self::NS, Self::NAME, |w, p| {
+                w.element(p, $element, &[], req);
+            })
+        }
+
+        fn parse_request(b: &crate::tree::Node) -> Result<String, crate::value::Error> {
+            crate::op::expect_request::<Self>(b)?;
+            crate::op::required_text(b, $element)
+        }
+    };
+}
+pub(crate) use text_request;
+
 /// In an `Operation` impl whose request is `()`: `build_request` and
 /// `parse_request`.
 macro_rules! unit_request {

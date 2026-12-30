@@ -27,6 +27,11 @@
 //! stall read up to the cut ([`FragmentEvent::Truncated`]). Bounded by [`MAX_SEGMENT_BYTES`],
 //! [`MAX_SAMPLE_BYTES`], [`MAX_FRAGMENT_SAMPLES`] and [`MAX_FRAGMENTS`].
 //!
+//! An engine uses neither directly: [`SegmentReader`] takes every segment or part with what
+//! the playlist says of it, tells the container from the bytes, applies the `EXT-X-MAP` init,
+//! and gives the frames on one media clock that only goes forward across discontinuities and
+//! restarted origins.
+//!
 //! Everything is bounded and nothing panics on input: [`MAX_INIT_BYTES`],
 //! [`MAX_TRACKS`], [`MAX_DEPTH`].
 #![forbid(unsafe_code)]
@@ -39,6 +44,7 @@ pub mod build;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod build_frag;
+mod clock;
 mod entry;
 mod error;
 mod fragment;
@@ -47,13 +53,16 @@ mod init;
 mod moof;
 mod nal_config;
 mod protection;
+mod reader;
 mod rescale;
 mod sample;
 mod segment;
+mod sniff;
 mod track_info;
 mod unsupported;
 
 pub use audio_config::{Esds, FlacConfig, OpusConfig, parse_dfla, parse_dops, parse_esds};
+pub use clock::MAX_SKEW;
 pub use entry::Entry;
 pub use error::InitError;
 pub use fragment::{
@@ -64,6 +73,8 @@ pub use init::{Edit, Init, InitTrack, Trex};
 pub use moof::{Aux, Known, Sample, Traf, TrafError, parse_moof};
 pub use nal_config::{AvcConfig, HevcConfig, MAX_PARAM_SET, parse_avcc, parse_hvcc};
 pub use protection::{Protection, Tenc, parse_sinf};
+pub use reader::{Event, MediaFrame, ReadError, ResolvedKey, SegmentCtx, SegmentReader, Skip};
+pub use sniff::{Format, sniff};
 pub use unsupported::{Unsupported, Why, recognised};
 
 /// Largest init segment read: real ones are 600 bytes to 5 KiB.

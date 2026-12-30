@@ -2067,6 +2067,7 @@ version = "0.3.0"
 dependencies = [
  "bytes",
  "oxrtc-core",
+ "oxrtc-hls-playlist",
  "oxrtc-mp4",
  "proptest",
  "tempfile",
@@ -2398,6 +2399,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "md-5",
+ "oxrtc-codec",
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-net",

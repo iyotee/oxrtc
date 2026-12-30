@@ -108,7 +108,11 @@ impl Envelope {
         let header = root.first_child(env_ns, "Header").map(|h| h.children.clone()).unwrap_or_default();
         let body_el = root.first_child(env_ns, "Body").ok_or(Error::NoBody)?;
         let operation_el = body_el.children.first().ok_or(Error::NoBody)?;
-        Ok(Envelope { version, header, operation: operation_el.name.clone(), body: operation_el.clone() })
+        // A qualified name held in the body's text (an event's topic) is
+        // declared by any ancestor, the envelope included: the body keeps them.
+        let mut body = operation_el.clone();
+        body.decls = [&root.decls, &body_el.decls, &operation_el.decls].into_iter().flatten().cloned().collect();
+        Ok(Envelope { version, header, operation: operation_el.name.clone(), body })
     }
 }
 
