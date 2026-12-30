@@ -36,6 +36,7 @@ mod fetch;
 pub mod fuzzing;
 mod multipart;
 pub mod oneshot;
+mod policy;
 mod pool;
 mod ranges;
 mod reply;
@@ -54,6 +55,7 @@ pub use cookies::{MAX_COOKIE_BYTES, MAX_COOKIES};
 pub use driver::MAX_PICTURE_BYTES;
 pub use fetch::{MAX_HEAD_BYTES, MAX_REDIRECTS};
 pub use oneshot::{Call, CallError, CallReply, CallTls, CallerConfig, HttpCaller};
+pub use policy::{OwnEndpoints, Policy};
 pub use pool::{Budget, GLOBAL, PER_ORIGIN, PER_SOURCE};
 pub use ranges::{ByteRange, ContentRange, parse_content_range};
 pub use reply::{Head, Kind, Reply};
@@ -72,6 +74,9 @@ pub struct HttpClientConfig {
     /// Certificates (DER) an `https` camera's may chain to, besides the
     /// operating system's: a private authority.
     pub extra_roots: Vec<Vec<u8>>,
+    /// Which addresses an HLS source's client may connect to (D238):
+    /// `sources.hls_allow_private_targets` and this server's own listeners.
+    pub policy: Policy,
 }
 
 impl Default for HttpClientConfig {
@@ -80,6 +85,7 @@ impl Default for HttpClientConfig {
             default_stall_timeout: Duration::from_secs(15),
             user_agent: concat!("oxrtc/", env!("CARGO_PKG_VERSION")).to_owned(),
             extra_roots: Vec::new(),
+            policy: Policy::default(),
         }
     }
 }
@@ -90,6 +96,7 @@ pub struct HttpFactory {
     default_stall_timeout: Duration,
     user_agent: HeaderValue,
     tls: Arc<Tls>,
+    policy: Policy,
 }
 
 impl HttpFactory {
@@ -108,6 +115,7 @@ impl HttpFactory {
                 .clamp(Duration::from_secs(1), Duration::from_secs(MAX_TIMEOUT_SECS)),
             user_agent,
             tls: Arc::new(Tls::new(config.extra_roots)),
+            policy: config.policy,
         }
     }
 }
@@ -122,17 +130,34 @@ impl HttpFactory {
 }
 
 /// How a [`Client`] is set up besides what its source's URL says.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ClientOptions {
     /// The connection budget shared by every source of the process.
     pub budget: Budget,
     /// Time to connect and to receive a response head.
     pub header_timeout: Duration,
+    /// How a name is looked up, for an embedder with its own DNS; `None` for
+    /// the system's resolver. Whatever it answers is held to the address
+    /// policy (D238), and it is asked once for each connection.
+    pub resolver: Option<Resolver>,
+}
+
+/// A name lookup: a host and a port to the addresses they stand for. It runs
+/// on the task that connects, so it answers from what it holds.
+pub type Resolver = std::sync::Arc<dyn Fn(&str, u16) -> Vec<std::net::SocketAddr> + Send + Sync>;
+
+impl std::fmt::Debug for ClientOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientOptions")
+            .field("budget", &self.budget)
+            .field("header_timeout", &self.header_timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ClientOptions {
     fn default() -> Self {
-        Self { budget: Budget::default(), header_timeout: Duration::from_secs(10) }
+        Self { budget: Budget::default(), header_timeout: Duration::from_secs(10), resolver: None }
     }
 }
 
@@ -162,8 +187,10 @@ impl HttpFactory {
             headers: target.headers.clone(),
             budget: options.budget,
             header_timeout: options.header_timeout,
+            policy: Policy { allow_private: self.policy.allow_private || target.allow_private, ..self.policy.clone() },
             stall_timeout: target.stall_timeout,
             check,
+            resolver: options.resolver,
         };
         Client::new(config, target.creds).map_err(|e| SpecError::Invalid(e.to_string()))
     }
@@ -171,7 +198,7 @@ impl HttpFactory {
 
 impl SourceFactory for HttpFactory {
     fn schemes(&self) -> &[&'static str] {
-        &["http", "https"]
+        &["http", "https", "httpx"]
     }
 
     fn build(&self, spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {

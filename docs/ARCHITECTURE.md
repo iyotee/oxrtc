@@ -3227,7 +3227,9 @@ playlist, its keys, initialisation sections and segments, from one origin or sev
 | `reply.rs` | `Reply` (status, `Head`, body read with `chunk()` or `bytes()`), `Kind` (the byte cap and default deadline of a playlist, key, init or segment), the stall timeout and deadline, `drain` of a response nobody wants |
 | `ranges.rs` | `ByteRange`, `parse_content_range`, the slicer that cuts a part out of a `200` |
 | `cookies.rs` | the jar |
+| `policy.rs` | the address policy (D238): `Policy` (`sources.hls_allow_private_targets`, `#allow_private`) and `OwnEndpoints` (this server's listeners); a name is resolved once per connection (`oxrtc_net::resolve`), every address is classified (`oxrtc_net::classify`: `Public < Private < LinkLocal < Loopback`, IPv4 carried by mapped, NAT64, 6to4, Teredo and compatible forms included) and the connection (`oxrtc_net::connect_addrs`) goes only to the addresses a request may reach: those not more private than the playlist that named the URL (`Request::reference`, from `Reply::peer_class` of that playlist), and none of this server's own ports unless the playlist is on loopback. A connection kept in the pool is checked again at use; a redirect never reaches further in than the request that began it |
 | `fuzzing/hls.rs` | the harness of the `hls_http_head` fuzz target |
+| `fuzzing/target.rs` | the harness of the `hls_target` fuzz target |
 
 ## Releases
 
