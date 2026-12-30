@@ -13,7 +13,7 @@ mod common;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use common::{Go2rtc, Tools, decodes, probe_video};
+use common::{Go2rtc, Tools, decodes, probe_video, try_probe_video};
 use oxrtc_core::SourceError;
 use oxrtc_tplink::fake::{FakeCamera, FakeConfig};
 use oxrtc_tplink::{Brand, SessionConfig, Subtype, open};
@@ -215,7 +215,8 @@ async fn a_bad_pad_is_a_protocol_error_here_and_what_it_is_to_go2rtc_is_logged()
     assert!(matches!(error, SourceError::Protocol(_)), "{error:?}");
 
     let go2rtc = Go2rtc::start(&tools, &format!("tapo://{CLOUD_PASSWORD}@127.0.0.1:{}", camera.port())).await;
-    let seen = probe_video(&tools, &go2rtc.rtsp_url()).await;
+    // Whatever go2rtc makes of it is logged, a stream that never starts included.
+    let seen = try_probe_video(&tools, &go2rtc.rtsp_url()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut go2rtc = go2rtc;
     let exited = go2rtc.child.try_wait().unwrap();
