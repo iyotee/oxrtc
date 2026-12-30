@@ -58,7 +58,8 @@ users section that reads these lines arrives with F20A3; until then the
 engine's `oxrtc_auth::Secret` is what the later steps build on.
 
 `oxrtc auth check -c FILE --action ACTION --ip ADDRESS --protocol PROTOCOL
-[--path STREAM] [--user NAME --password-stdin]` (F20A3, D198) asks the
+[--path STREAM] [--user NAME --password-stdin] [--query RAW] [--user-agent TEXT]`
+(F20A3, D198) asks the
 permission model what one request would get, with the users the file makes: the
 `auth:` section (or MediaMTX's `authMethod`, `authInternalUsers`... at the top
 of the file, which are the keys they name), the legacy keys `api.username` /
@@ -73,6 +74,19 @@ first, from 0) or `deny: ...` and never a secret: exit 0 for allow, 1 for deny,
 value). The password is one line of standard input, never an argument. Today
 only this command reads the `auth:` section: the listeners are wired to it in
 F20A5, and the section's keys are documented here when the server reads them.
+
+With `auth.method: http` the command posts the question to the backend itself,
+as a listener will (F20X4, D260), and prints the backend's answer; `--query` and
+`--user-agent` set those two fields of the payload, and a password given with no
+`--user` is sent as a bearer token. `auth.http` takes `url` (`http` or `https`,
+no user in it), `fingerprint` (the SHA-256 of the backend's certificate, hex,
+colons allowed, `https` only), `exclude` (a list of `{action, path}` let through
+without asking), `headers` (a mapping sent with each question), `timeout_ms`
+(10000, 100 to 60000), `max_in_flight` (32, 1 to 256), `cache_ttl_ms` and
+`deny_cache_ttl_ms` (0, at most 3600000: every request asks),
+`ask_without_credentials` (true) and `extended` (false). MediaMTX's
+`authHTTPAddress`, `authHTTPFingerprint` and `authHTTPExclude` are read as
+`url`, `fingerprint` and `exclude`.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the

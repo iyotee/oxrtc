@@ -13924,3 +13924,65 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **Bounds**: `webrtc.max_publishers` and `_per_ip` count first; the registry's
   `rtsp.max_publishers` and `_per_ip` count every protocol together, and
   `rtsp.override_publisher` says whether a newcomer replaces the publisher.
+
+## D260 - The HTTP authentication backend: MediaMTX's payload, a strict reading of the answer, a bounded number of questions (F20X4, 2026-12-30)
+
+**Decision.** `auth.method: http` (or MediaMTX's `authMethod: http` with
+`authHTTPAddress`, `authHTTPFingerprint`, `authHTTPExclude`) asks a backend about
+every request with `POST application/json` of MediaMTX's ten keys: `ip`, `user`,
+`password`, `token` (the bearer, else the password, else for RTSP and RTMP the
+query's `token` or `jwt`), `action`, `path`, `protocol` (empty for the `api`,
+`metrics`, `pprof` and `config` actions), `id` (the session, or `null`), `query`
+and `userAgent`. `extended: true` adds `listener`, `secure`, `host` and
+`forwardedFor`. A 2xx allows; `expireAt` ends the session; a `user` in the answer
+names the client in logs (oxrtc's). The answer is read as MediaMTX's
+documentation describes it, not as its binary does.
+
+**Measured** (`scripts/auth_backend_mtx.py`, MediaMTX 1.21.3 and oxrtc's binary
+in front of the same Python backend): nine requests (ffprobe over RTSP with a
+password and with a query token, FFmpeg publishing over RTSP, HLS with Basic, a
+Bearer token, a Bearer `user:password` and a query token, the API with Basic and
+with nothing) posted the same nine payloads field for field (`id` aside: the dry
+run has no session). Twelve answers and four certificate pins:
+
+| the backend answers | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| 200 empty, 204, `{"x":1}`, `null`, a future `expireAt` | allow | allow |
+| a past `expireAt` (either case of the key) | deny | deny |
+| 200 with the text `OK` | allow | deny |
+| 200 `{"expireAt":"nope"}` | allow | deny |
+| 302 to a page that answers 200 to a `GET` | **allow** | deny |
+| 401 | deny (401) | deny |
+| 500, or no answer | deny (401) | deny, 503 with `Retry-After` |
+
+| `authHTTPFingerprint` of a self-signed backend | MediaMTX | oxrtc |
+|---|---|---|
+| none | deny | deny |
+| the SHA-256, hex | allow | allow |
+| the same with colons, upper case (as `openssl x509 -fingerprint` prints it) | deny | allow |
+| another | deny | deny |
+
+**Why it is the same or better.** The payload and the three keys are MediaMTX's,
+so a backend written for it works unchanged. Where they differ oxrtc refuses what
+MediaMTX lets in: its `http.Client` follows a redirect as a `GET` with no payload
+and takes that page's 200 as a yes, so a backend behind a login portal lets
+everyone in; and an answer it cannot read allows, against its own documentation.
+A backend that answers 200 with a text body has to send an empty body or JSON.
+An outage is a 503, so a client can tell it from a wrong password. oxrtc adds:
+connections kept (MediaMTX opens one transport per question), `max_in_flight`
+(32, 1 to 256) with 64 more waiting and 503 beyond, `timeout_ms` over the queue
+and the call together (10 s, MediaMTX's `readTimeout`), `headers` sent to the
+backend, `cache_ttl_ms` and `deny_cache_ttl_ms` (both 0: every request asks, as
+MediaMTX), `ask_without_credentials`. A Digest response is never turned into a
+question: a backend cannot check it, and the user name alone would let a backend
+that knows the name say yes with no proof, so the method offers Basic and Bearer
+only (MediaMTX refuses to start with Digest and a backend). The body quoted in a
+refusal's log line is bounded and withheld when it repeats a credential
+(MediaMTX logs the whole body). go2rtc has no backend method.
+
+**The grant** covers the action, the stream and the protocol that were asked,
+and nothing else: the backend said yes to that. A listener asks again for
+another, as MediaMTX does for every request.
+
+**Not decided here.** The listeners do not ask an `Authorizer` built from the file
+yet (F20A5, H1, P1); `oxrtc auth check` does, and posts the question as they will.

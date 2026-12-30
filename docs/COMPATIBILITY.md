@@ -2607,6 +2607,25 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
 
+## The HTTP authentication backend against MediaMTX 1.21.3 (F20X4, D260)
+
+A backend written for MediaMTX's `authHTTPAddress` receives the same ten keys
+with the same values (measured on nine requests, `scripts/auth_backend_mtx.py`),
+and `authMethod: http`, `authHTTPAddress`, `authHTTPFingerprint` and
+`authHTTPExclude` are read under those names. What differs:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| a 3xx from the backend | followed as a `GET`, the page's status decides | refused |
+| a 200 whose body is not JSON, or whose `expireAt` cannot be read | allowed | refused (MediaMTX's documentation says so too) |
+| a backend that is down or answers 5xx | 401 | 503 with `Retry-After` |
+| `authHTTPFingerprint` written with colons | never matches | matches |
+| connections to the backend | one per question | kept and reused |
+| Digest over RTSP | refused at start | never offered |
+
+A backend that answers `200 OK` with a text body must send an empty body or a
+JSON object. go2rtc has no such method.
+
 ## The RTMP listener today (`rtmp.listen`, F10 SRV3)
 
 FFmpeg 8.0.1 handshakes, its `connect` is answered `NetConnection.Connect.Success`, and its

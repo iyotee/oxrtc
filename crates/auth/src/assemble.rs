@@ -204,6 +204,13 @@ pub fn from_root(root: &Value, env: &Environment) -> Result<Built, ConfigError> 
     section.build(legacy_users(root)?, env)
 }
 
+/// The `auth:` section of the configuration file's text, when it holds one
+/// (the methods that ask another server are built from it).
+pub fn section_from_text(text: &str) -> Result<Option<AuthSection>, ConfigError> {
+    let root: Value = serde_norway::from_str(text).map_err(|_| refused("the file".into(), "is not valid YAML"))?;
+    AuthSection::from_root(&root)
+}
+
 /// The users of the configuration file's text, with the refusals; the file
 /// is read as YAML and nothing else of it is looked at.
 pub fn from_text(text: &str, base_dir: Option<PathBuf>) -> Result<Built, ConfigError> {

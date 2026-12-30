@@ -1868,6 +1868,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "url",
  "win32job",
  "windows-service",
 ]

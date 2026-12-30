@@ -96,19 +96,20 @@ fn printable(name: &str) -> String {
 /// JSON writes them, in the whole body, before it is cut.
 pub fn excerpt<'a>(body: &[u8], secrets: impl Iterator<Item = &'a str>) -> String {
     let text = String::from_utf8_lossy(body);
-    for secret in secrets.filter(|secret| !secret.is_empty()) {
-        let escaped = serde_json::to_string(secret).unwrap_or_default();
-        let escaped = escaped.get(1..escaped.len().saturating_sub(1)).unwrap_or_default();
-        if text.contains(secret) || (!escaped.is_empty() && text.contains(escaped)) {
-            return "(the body repeats a credential and is not quoted)".to_owned();
-        }
-    }
     let mut out = String::new();
     for c in text.trim().chars() {
         if out.len() + c.len_utf8() > EXCERPT_BYTES {
             break;
         }
         out.push(if c.is_control() { ' ' } else { c });
+    }
+    for secret in secrets.filter(|secret| !secret.is_empty()) {
+        let escaped = serde_json::to_string(secret).unwrap_or_default();
+        let escaped = escaped.get(1..escaped.len().saturating_sub(1)).unwrap_or_default();
+        // the line as it would be written too: a control character becomes a space there
+        if text.contains(secret) || out.contains(secret) || (!escaped.is_empty() && text.contains(escaped)) {
+            return "(the body repeats a credential and is not quoted)".to_owned();
+        }
     }
     out
 }

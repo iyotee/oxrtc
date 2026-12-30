@@ -50,6 +50,8 @@ pub mod verify;
 pub mod fuzzing;
 #[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_names;
+#[cfg(any(test, feature = "fuzzing"))]
+mod http_fuzzing;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
