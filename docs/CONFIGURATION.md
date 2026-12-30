@@ -794,7 +794,8 @@ input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
 
 `hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
 `.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
-(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default;
+left out for an FFmpeg that has no such option, as 6.1.1, which has no such filter either) and gives up on a segment the
 origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
 picture for the rest of a 32 s run when the origin held one segment for 60 s). A
 template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins

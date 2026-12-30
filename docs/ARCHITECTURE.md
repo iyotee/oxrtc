@@ -2806,10 +2806,10 @@ no-new-privileges: use the distribution's FFmpeg or a static build.
 
 **What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
 `CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
-replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+replaces) asks the operator's `ffmpeg.bin` eight questions at once through the
 same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
 object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
-`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+`-hwaccels`, `-devices`, `-protocols` and `-h demuxer=hls`, each bounded to 10 s and 256 KiB
 (`hardware::run::read_stdout`, the reader the hardware probe already had). The
 answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
 and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
@@ -2818,7 +2818,9 @@ probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
 most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
 `has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
 what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
-Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+Four decisions already hang on it. An input's `-extension_picky` is left out
+for an FFmpeg whose HLS demuxer does not list it (6.1.1, Ubuntu 24.04's: it
+refuses the whole command line, so no playlist played there). The relay's `-fpsprobesize 0` goes to an
 FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
 `-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
 60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds
