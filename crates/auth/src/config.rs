@@ -244,7 +244,7 @@ fn translate(map: &Mapping, aliased: &[&str]) -> Result<Mapping, ConfigError> {
     Ok(out)
 }
 
-fn printable(name: &str) -> String {
+pub(crate) fn printable(name: &str) -> String {
     name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect()
 }
 
@@ -255,7 +255,7 @@ fn network_key(base: &str, error: &IpNetsError) -> String {
     }
 }
 
-fn text(key: &str, value: &Value, limit: usize) -> Result<String, ConfigError> {
+pub(crate) fn text(key: &str, value: &Value, limit: usize) -> Result<String, ConfigError> {
     match value.as_str() {
         Some(text) if text.len() <= limit => Ok(text.to_owned()),
         Some(_) => bad(key, format!("is longer than {limit} bytes")),
@@ -263,11 +263,11 @@ fn text(key: &str, value: &Value, limit: usize) -> Result<String, ConfigError> {
     }
 }
 
-fn boolean(key: &str, value: &Value) -> Result<bool, ConfigError> {
+pub(crate) fn boolean(key: &str, value: &Value) -> Result<bool, ConfigError> {
     value.as_bool().map_or_else(|| bad(key, "must be true or false"), Ok)
 }
 
-fn uint(key: &str, value: &Value, min: u64, max: u64) -> Result<u64, ConfigError> {
+pub(crate) fn uint(key: &str, value: &Value, min: u64, max: u64) -> Result<u64, ConfigError> {
     match value.as_u64() {
         Some(n) if (min..=max).contains(&n) => Ok(n),
         Some(_) => bad(key, format!("must be from {min} to {max}")),
@@ -308,7 +308,7 @@ fn methods(value: &Value) -> Result<Vec<Method>, ConfigError> {
     Ok(out)
 }
 
-fn only_keys(key: &str, map: &Mapping, allowed: &[&str]) -> Result<(), ConfigError> {
+pub(crate) fn only_keys(key: &str, map: &Mapping, allowed: &[&str]) -> Result<(), ConfigError> {
     for name in map.keys() {
         match name.as_str() {
             Some(name) if allowed.contains(&name) => {}
@@ -319,7 +319,7 @@ fn only_keys(key: &str, map: &Mapping, allowed: &[&str]) -> Result<(), ConfigErr
     Ok(())
 }
 
-fn permissions(key: &str, value: &Value) -> Result<Vec<PermissionSpec>, ConfigError> {
+pub(crate) fn permissions(key: &str, value: &Value) -> Result<Vec<PermissionSpec>, ConfigError> {
     let Some(list) = value.as_sequence() else { return bad(key, "must be a list") };
     list.iter()
         .enumerate()
