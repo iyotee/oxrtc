@@ -24,7 +24,9 @@ const USER: &str = "admin";
 const PASS: &str = "s3cret-api";
 const ANY: &str = "127.0.0.1:0";
 /// `quiet_ms` of the outage test: the silence after which the camera is away.
-const QUIET: Duration = Duration::from_millis(2000);
+/// Long enough for a camera that stalls while the whole workspace is tested: at 2 s one
+/// such stall showed a slate before the first outage.
+const QUIET: Duration = Duration::from_millis(4000);
 /// What a loaded machine may add to a step of presentation time, in seconds.
 const SLACK: f64 = 0.5;
 /// The longest step anywhere else: the camera's own first pictures through go2rtc have
