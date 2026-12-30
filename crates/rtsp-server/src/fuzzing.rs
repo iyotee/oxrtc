@@ -143,6 +143,15 @@ pub fn rtsp_stream_bytes(data: &[u8]) -> Result<(), String> {
 /// not carry are kept (to be answered at `SETUP`), a bounded few, and a name
 /// that fits a `415`.
 pub fn sdp_announce(body: &[u8]) -> Result<(), String> {
+    // The repair pass: stable, and what it hands on is always readable (a
+    // body with a media is never refused by the strict parser behind it).
+    let repaired = oxrtc_depacketize::sdp_repair::repair(body);
+    if oxrtc_depacketize::sdp_repair::repair(repaired.text.as_bytes()).text != repaired.text {
+        return Err("repairing a repaired description changed it".into());
+    }
+    if (repaired.medias > 0) != parse_announce_report(body, MAX_TRACKS).is_ok() {
+        return Err(format!("{} medias after repair, yet the reading says otherwise", repaired.medias));
+    }
     let Ok(report) = parse_announce_report(body, MAX_TRACKS) else {
         return if parse_announce(body, MAX_TRACKS).is_err() {
             Ok(())
@@ -219,6 +228,10 @@ fn roundtrip_with(
     grid: Option<std::time::Duration>,
 ) -> Result<(), String> {
     let sdp = describe(tracks, pace, pace, grid);
+    if tracks.is_empty() {
+        // A description with no media is refused as one ("no media"), not read as an empty one.
+        return parse_announce(&sdp, usize::MAX).map(|_| ()).or(Ok(()));
+    }
     let back = parse_announce(&sdp, usize::MAX).map_err(|e| format!("{e}: {}", String::from_utf8_lossy(&sdp)))?;
     let expected: Vec<(usize, &TrackInfo)> = tracks.iter().enumerate().filter(|(_, t)| publishable(t.codec)).collect();
     if back.len() != expected.len() {

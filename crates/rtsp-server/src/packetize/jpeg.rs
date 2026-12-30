@@ -1,5 +1,6 @@
 //! Motion JPEG as RFC 2435 (`crate::jpeg` reads the file's markers). Static
-//! payload type 26. Nothing publishes it into this server: it is sent only.
+//! payload type 26. A publisher may send it too (`ANNOUNCE`, F13P3): the
+//! depacketizer is the one of the RTSP cameras that send Motion JPEG.
 
 use bytes::BytesMut;
 use oxrtc_core::{Codec, CodecParams, Frame};
@@ -12,7 +13,7 @@ pub(super) const FAMILY: Family = Family {
     payloader: |_| Box::new(Jpeg { refusal_logged: false }),
     static_type: |_| Some(26),
     fmtp: |_| None,
-    publishable: false,
+    publishable: true,
 };
 
 #[derive(Debug)]

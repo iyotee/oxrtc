@@ -9,9 +9,9 @@ use super::url::{Kind, ServerUrl, UrlError, parse};
 use crate::turn_rest;
 
 /// The usable servers of a configuration.
-pub(super) struct Wanted {
-    pub(super) relays: Vec<(ServerUrl, Credentials)>,
-    pub(super) probes: Vec<ServerUrl>,
+pub(crate) struct Wanted {
+    pub(crate) relays: Vec<(ServerUrl, Credentials)>,
+    pub(crate) probes: Vec<ServerUrl>,
     /// `now`, and the pairs of the allocations alive now: an `AUTH_SECRET`
     /// entry keeps the pair its allocation has until it is half spent.
     now: u64,
@@ -23,7 +23,7 @@ pub(super) struct Wanted {
 impl Wanted {
     /// A URL that cannot be used is warned about by its position: a
     /// malformed one may hold anything, a credential included.
-    pub(super) fn of(config: &[IceServer], alive: Vec<(ServerUrl, Credentials)>, now: u64) -> Self {
+    pub(crate) fn of(config: &[IceServer], alive: Vec<(ServerUrl, Credentials)>, now: u64) -> Self {
         let mut wanted = Self { relays: Vec::new(), probes: Vec::new(), now, alive, renew_at: None };
         for (entry, server) in config.iter().enumerate() {
             for (index, raw) in server.urls.iter().enumerate() {

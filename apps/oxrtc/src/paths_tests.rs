@@ -76,12 +76,15 @@ fn path_defaults_on_demand_reaches_both_sections_only_when_the_file_writes_it() 
 }
 
 #[test]
-fn a_pattern_is_read_checked_and_said_to_wait_for_the_hub() {
+fn a_pattern_makes_no_stream_at_start_and_fills_the_hub_s_table() {
     let text = "paths:\n  \"~^cam(\\\\d+)$\":\n    source: rtsp://h/camera/$G1\n    sourceOnDemand: yes\n  all_others:\n    source: rtsp://h/$MTX_PATH\n    sourceOnDemand: yes\n";
     let plan = plan(&load(text)).unwrap();
     assert!(plan.streams.is_empty(), "a pattern makes no stream until a name asks");
     assert_eq!((plan.entries, plan.patterns), (2, 2));
-    assert!(plan.notes.iter().any(|note| note.contains("2 pattern or all_others entries")), "{:?}", plan.notes);
+    let table = plan.table.expect("the hub's table");
+    assert_eq!(table.find("cam7").unwrap().captures(), ["7"]);
+    assert_eq!(table.find("garage").unwrap().entry().text(), "all_others");
+    assert!(plan.notes.is_empty(), "{:?}", plan.notes);
 }
 
 #[test]
@@ -158,7 +161,8 @@ mod properties {
             let text = file(&streams, &paths, None);
             // `all_others` with `$G1` is refused by the plan: the file reads or does not, the same both times.
             let Ok((config, _)) = oxrtc_api::config::parse(&text) else { return Ok(()) };
-            prop_assert_eq!(plan(&config), plan(&config));
+            let said = || plan(&config).map(|p| (p.streams, p.held, p.entries, p.patterns, p.notes));
+            prop_assert_eq!(said(), said());
         }
 
         #[test]

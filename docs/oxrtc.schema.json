@@ -1645,7 +1645,7 @@
         },
         "max_dynamic_streams": {
           "default": 256,
-          "description": "streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file",
+          "description": "streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused (`503`); `0` serves no name that is not written in the file",
           "maximum": 65536,
           "minimum": 0,
           "type": "integer"
@@ -4033,6 +4033,13 @@
         "pull_stun_timeout_ms": {
           "default": 5000,
           "description": "how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pull_tcp_after_ms": {
+          "default": 2000,
+          "description": "how long a pulled WebRTC source tries UDP before it also connects to the peer's ICE-TCP candidates",
           "maximum": 600000,
           "minimum": 1,
           "type": "integer"

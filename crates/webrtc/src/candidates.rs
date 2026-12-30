@@ -2,6 +2,7 @@
 //! relayed), the peer addresses an offer lists, and the local address a
 //! datagram is said to have arrived on.
 
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use str0m::Candidate;
@@ -80,6 +81,40 @@ impl LocalCandidates {
 fn reflexive_base(host: &[SocketAddr], mapped: SocketAddr) -> Option<SocketAddr> {
     let family = |h: &&SocketAddr| h.is_ipv4() == mapped.is_ipv4();
     host.iter().filter(family).find(|h| !h.ip().is_loopback()).or_else(|| host.iter().find(family)).copied()
+}
+
+/// A peer's SDP with each candidate line written the way str0m's SDP reader
+/// takes it. It reads a candidate's extensions in one order only (`raddr`,
+/// `tcptype`, `generation`, `network-id`, `ufrag`, `network-cost`) and
+/// ignores the whole line otherwise, without a word: go2rtc 1.9.15 writes
+/// `ufrag` before `generation`, so none of its candidates was ever dialled
+/// and a pull connected only when go2rtc reached this server first
+/// (`tests/pull_candidates.rs`). RFC 8839 allows any order. What ICE uses is
+/// kept (the address, `raddr`, `rport`, `tcptype`, `ufrag`), the rest goes.
+pub(crate) fn readable(sdp: &str) -> Cow<'_, str> {
+    if !sdp.split('\n').any(|line| line.starts_with("a=candidate:")) {
+        return Cow::Borrowed(sdp);
+    }
+    let mut out = String::with_capacity(sdp.len());
+    for line in sdp.split_inclusive('\n') {
+        if !line.starts_with("a=candidate:") {
+            out.push_str(line);
+            continue;
+        }
+        let text = line.trim_end_matches(['\r', '\n']);
+        let mut words = text.split_ascii_whitespace();
+        // foundation, component, transport, priority, address, port, "typ", type
+        out.extend(words.by_ref().take(8).enumerate().flat_map(|(n, word)| [if n == 0 { "" } else { " " }, word]));
+        let rest: Vec<&str> = words.collect();
+        for name in ["raddr", "rport", "tcptype", "ufrag"] {
+            let value = rest.as_chunks::<2>().0.iter().find(|[key, _]| *key == name);
+            if let Some([_, value]) = value {
+                out.extend([" ", name, " ", value]);
+            }
+        }
+        out.push_str(line.get(text.len()..).unwrap_or_default());
+    }
+    Cow::Owned(out)
 }
 
 /// The IPs of the candidates an offer lists (a browser that waited for its
@@ -190,6 +225,55 @@ pub(crate) fn arrival_address(bound: SocketAddr, candidates: &[SocketAddr], sour
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use str0m::change::SdpOffer;
+
+    const HEAD: &str = "a=candidate:2171261037 1 udp 2130706431 192.168.1.213 26854 typ host";
+
+    #[test]
+    fn the_extensions_ice_uses_are_written_in_the_order_str0m_reads() {
+        for (given, written) in [
+            (" ufrag sMTj generation 0", " ufrag sMTj"),
+            (" generation 0 ufrag sMTj network-id 1 network-cost 10", " ufrag sMTj"),
+            (" tcptype passive ufrag sMTj generation 0", " tcptype passive ufrag sMTj"),
+            (" raddr 10.0.0.1 rport 9 x-new 1 ufrag a", " raddr 10.0.0.1 rport 9 ufrag a"),
+            (" generation", ""),
+            ("", ""),
+        ] {
+            let sdp = format!("v=0\r\n{HEAD}{given}\r\na=end-of-candidates\r\n");
+            assert_eq!(readable(&sdp), format!("v=0\r\n{HEAD}{written}\r\na=end-of-candidates\r\n"));
+        }
+        assert!(matches!(readable("v=0\r\ns=-\r\n"), Cow::Borrowed(_)));
+    }
+
+    /// The defect itself: str0m's SDP reader drops go2rtc's line as written.
+    #[test]
+    fn a_candidate_str0m_drops_is_read_once_rewritten() {
+        let mut rtc = str0m::RtcConfig::new().build(std::time::Instant::now());
+        let mut api = rtc.sdp_api();
+        api.add_media(str0m::media::MediaKind::Video, str0m::media::Direction::RecvOnly, None, None, None);
+        let (offer, _pending) = api.apply().unwrap();
+        // The line written after the first media line, as go2rtc's answer has it.
+        let sdp = offer.to_sdp_string().replacen("a=mid:", &format!("{HEAD} ufrag sMTj generation 0\r\na=mid:"), 1);
+        let read = |sdp: &str| {
+            format!("{:?}", SdpOffer::from_sdp_string(sdp).unwrap())
+                .matches("Candidate(host=192.168.1.213:26854")
+                .count()
+        };
+        assert_eq!(read(&sdp), 0, "str0m reads it itself now: this rewrite can go");
+        assert!(read(&readable(&sdp)) > 0);
+    }
+
+    proptest! {
+        #[test]
+        fn any_text_is_rewritten_without_a_panic_and_only_candidate_lines_change(sdp in "(a=candidate:[ -~]{0,60}\r?\n|[ -~]{0,40}\r?\n){0,8}") {
+            let out = readable(&sdp);
+            let others = |s: &str| s.split_inclusive('\n').filter(|l| !l.starts_with("a=candidate:")).map(str::to_owned).collect::<Vec<_>>();
+            prop_assert_eq!(others(&out), others(&sdp));
+            prop_assert_eq!(out.matches('\n').count(), sdp.matches('\n').count());
+            prop_assert_eq!(readable(&out).into_owned(), out.into_owned());
+        }
+    }
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()

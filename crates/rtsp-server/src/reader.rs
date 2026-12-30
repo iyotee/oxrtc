@@ -4,6 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use oxrtc_core::paths::{Action, Resolve, ResolveError};
 use oxrtc_core::{
     CancellationToken, ConsumerClass, ConsumerTag, Event, MediaKind, SubEnd, SubscribeError, Subscription, TrackInfo,
     Want,
@@ -71,6 +72,19 @@ fn status_of(error: &SubscribeError) -> StatusCode {
     }
 }
 
+/// The answer to a name that gives no stream: `404`, or `503` when the
+/// server has made all the streams of `paths:` it may for now.
+fn status_of_resolve(error: &ResolveError) -> StatusCode {
+    match error {
+        ResolveError::TooManyDynamic | ResolveError::RateLimited => StatusCode::ServiceUnavailable,
+        ResolveError::Source(_) | ResolveError::Hub(_) => {
+            tracing::warn!(%error, "rtsp: a path's stream could not be made");
+            StatusCode::NotFound
+        }
+        _ => StatusCode::NotFound,
+    }
+}
+
 /// The track a `SETUP` URL names: the number after the last `trackID=`.
 fn track_of(uri: &str) -> Option<usize> {
     let (_, rest) = uri.rsplit_once("trackID=")?;
@@ -90,11 +104,15 @@ impl Reader {
         }
         // The whole path first (a stream may be called `a/trackID=0`), then the path
         // without the control a SETUP URL appends to a name.
-        let stream = shared
-            .hub
-            .get(&name)
-            .or_else(|| asked_for.without_control().and_then(|bare| shared.hub.get(bare)))
-            .ok_or_else(|| fail(StatusCode::NotFound))?;
+        let at = if shared.hub.get(&name).is_some() {
+            name.as_str()
+        } else {
+            asked_for.without_control().filter(|bare| shared.hub.get(bare).is_some()).unwrap_or(&name)
+        };
+        // A name with no stream may be one a `paths:` pattern serves: the
+        // connection authenticated the client before this request reached here.
+        let request_of = Resolve { action: Action::Read, peer: Some(peer.ip()), query: &query };
+        let stream = shared.hub.resolve(at, &request_of).map_err(|e| fail(status_of_resolve(&e)))?;
         let want = Want::from_query(&query).map_err(|_| fail(StatusCode::BadRequest))?;
         // A reader writes what it reads (the NVR's segmenter, a sound
         // transcode): the deep queue by default, so a pause of a few seconds

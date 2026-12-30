@@ -13,7 +13,7 @@ use common::{FakeFactory, Script, hub_with, limits};
 use oxrtc_core::{Codec, ConsumerTag, Event, Hub, MediaWant, SubEnd, Subscription, Want};
 
 fn h264() -> Want {
-    Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip }
+    Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, data: MediaWant::Skip }
 }
 
 /// A camera, a second one that never answers, and a third of another codec.

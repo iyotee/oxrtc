@@ -38,8 +38,17 @@ go2rtc's `streams:` and the `paths:` of this page may be in one file (decision
 - A source is a template: `$G1` is the first group of the pattern, `$MTX_PATH` the
   name, `$MTX_QUERY` the query of the first reader (in a query component only).
   The file is refused when a template cannot build or names a group its key does
-  not have (MediaMTX accepts that). Patterns and `all_others` are read and
-  checked now; the names they match are served once the hub resolves them.
+  not have (MediaMTX accepts that). `$MTX_QUERY` is refused in an `ffmpeg:`
+  source. A pattern or `all_others` entry with a source needs
+  `sourceOnDemand: yes` (MediaMTX's rule, in its words).
+- A name that a pattern or `all_others` entry matches gets its stream when a
+  client asks for it (RTSP `DESCRIBE`, the HTTP and WebSocket players,
+  `/api/frame.jpeg`), after the client authenticated. The stream is removed once
+  nothing reads it for `sourceOnDemandCloseAfter` (at least 5 s). At most
+  `api.max_dynamic_streams` of them (an entry may set a lower `maxDynamic`), and
+  20 new ones a second (40 at once) per client address: past either the answer is
+  `503`. `$MTX_QUERY` is the query of an RTSP reader, and empty on the HTTP
+  routes.
 - `api.max_dynamic_streams` (256) bounds the streams patterns may create and
   `api.allow_path_changes` (off) lets the path API change entries; see
   [CONFIGURATION.md](CONFIGURATION.md).

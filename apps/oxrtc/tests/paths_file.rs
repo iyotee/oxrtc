@@ -95,7 +95,7 @@ async fn a_file_with_both_sections_serves_each_name_and_holds_what_mediamtx_hold
     let listed: Vec<&str> = listing.as_object().unwrap().keys().map(String::as_str).collect();
     assert!(!listed.contains(&"waits") && !listed.iter().any(|name| name.starts_with("cam")), "{listed:?}");
     let log = oxrtc.log().join("\n");
-    assert!(log.contains("paths: configured") && log.contains("pattern or all_others entry read"), "{log}");
+    assert!(log.contains("paths: configured"), "{log}");
     assert!(!log.contains("127.0.0.1:9"), "no source in the log: {log}");
     let _ = remove_dir(&dir).await;
 }
