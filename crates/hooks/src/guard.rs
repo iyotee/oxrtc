@@ -6,43 +6,14 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+pub use oxrtc_core::rate::TokenBucket;
+
 /// Failures in a row that make an endpoint suspect.
 pub const SUSPECT_AFTER: u32 = 5;
 /// The first spacing of the probes of a suspect endpoint.
 pub const PROBE_FIRST: Duration = Duration::from_secs(1);
 /// The longest spacing of the probes.
 pub const PROBE_MAX: Duration = Duration::from_secs(60);
-
-/// A token bucket: `rate` tokens a second, `burst` at most.
-#[derive(Debug)]
-pub struct TokenBucket {
-    rate: f64,
-    burst: f64,
-    tokens: f64,
-    at: Instant,
-}
-
-impl TokenBucket {
-    /// A full bucket.
-    #[must_use]
-    pub fn new(rate_per_second: u32, burst: u32, now: Instant) -> Self {
-        let burst = f64::from(burst.max(1));
-        Self { rate: f64::from(rate_per_second.max(1)), burst, tokens: burst, at: now }
-    }
-
-    /// Takes one token if there is one.
-    pub fn take(&mut self, now: Instant) -> bool {
-        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
-        self.at = now;
-        self.tokens = (self.tokens + elapsed * self.rate).min(self.burst);
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
-            true
-        } else {
-            false
-        }
-    }
-}
 
 /// A change of the breaker's state, to log once and count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

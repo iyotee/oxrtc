@@ -47,6 +47,9 @@ pub struct Check {
     /// The check applies only when the query holds this key (go2rtc's
     /// `GetOrPatch`: `name=` beside `src=` makes the server open a source).
     pub when_query: Option<&'static str>,
+    /// The check does not apply when the query holds this key and no `src`:
+    /// the request is a publisher's (`?dst=`), not a viewer's.
+    pub unless_alone: Option<&'static str>,
 }
 
 /// What a route needs.
@@ -82,11 +85,11 @@ pub struct Row {
 }
 
 const fn check(action: Action, protocol: Protocol, name: Name) -> Check {
-    Check { action, protocol, name, when_query: None }
+    Check { action, protocol, name, when_query: None, unless_alone: None }
 }
 
 const fn only_with(action: Action, protocol: Protocol, name: Name, key: &'static str) -> Check {
-    Check { action, protocol, name, when_query: Some(key) }
+    Check { action, protocol, name, when_query: Some(key), unless_alone: None }
 }
 
 use Action::{Api, Config, Playback, Pprof, Publish, Read, Streams, Talk};
@@ -100,7 +103,11 @@ const PPROF: &[Check] = &[check(Pprof, Http, Name::None)];
 /// `src` names the stream (or, on the routes of `GET_OR_PATCH`, a source).
 const READ_SRC_HTTP: &[Check] = &[check(Read, Http, Query("src"))];
 const READ_SRC_HLS: &[Check] = &[check(Read, Hls, Query("src"))];
-const READ_SRC_WEBRTC: &[Check] = &[check(Read, Webrtc, Query("src"))];
+/// An offer: `src` is a viewer's (WHEP), `dst` a publisher's (WHIP).
+const OFFER: &[Check] = &[
+    only_with(Publish, Webrtc, Query("dst"), "dst"),
+    Check { action: Read, protocol: Webrtc, name: Query("src"), when_query: None, unless_alone: Some("dst") },
+];
 /// go2rtc's `GetOrPatch`: `name=` beside `src=` makes the server open the
 /// source under that name, which a Read-only grant must not do.
 const GET_OR_PATCH: &[Check] = &[only_with(Streams, Http, Query("name"), "name"), check(Read, Http, Query("src"))];
@@ -220,7 +227,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/recordings/get", Need::Checks(PLAY_RECORDING), "src, else path, names the stream"),
     row(GET, "/api/preload", Need::Checks(LIST_READ), "listed by the names the grant may read"),
     row(&["PUT", "DELETE"], "/api/preload", Need::Checks(PRELOAD), ""),
-    row(POST, "/api/webrtc", Need::Checks(READ_SRC_WEBRTC), "WHEP; `dst=` (WHIP, F11) is Publish on dst"),
+    row(POST, "/api/webrtc", Need::Checks(OFFER), "WHEP; `dst=` (WHIP, F11) is Publish on dst"),
     row(GET_POST, "/api/reload", Need::Checks(CONFIG), "status and reload of the file"),
     row(GET, "/api/stream.mp4", Need::Checks(GET_OR_PATCH), "src may name a source: Streams on `name` too"),
     row(GET, "/api/frame.mp4", Need::Checks(READ_SRC_HTTP), ""),

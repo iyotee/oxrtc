@@ -176,6 +176,7 @@ pub struct Reply {
     pub(crate) status: u16,
     pub(crate) head: Head,
     pub(crate) body: Option<Streaming>,
+    pub(crate) peer: Option<oxrtc_net::Class>,
 }
 
 impl std::fmt::Debug for Reply {
@@ -198,6 +199,7 @@ impl Reply {
         (stall, deadline): (Duration, Instant),
     ) -> Result<Self, SourceError> {
         let status = response.status().as_u16();
+        let peer = lease.conn.as_ref().and_then(|conn| conn.peer).map(|addr| oxrtc_net::classify(addr.ip()));
         let headers = response.headers();
         let content_range = text(headers, &CONTENT_RANGE).as_deref().and_then(parse_content_range);
         let head = Head {
@@ -209,7 +211,7 @@ impl Reply {
         };
         if status == 304 {
             lease.release();
-            return Ok(Self { status, head, body: None });
+            return Ok(Self { status, head, body: None, peer });
         }
         let (skip, take) = match (status, range, content_range) {
             (206, None, _) => return Err(SourceError::Protocol("a partial answer to a request for all".into())),
@@ -241,8 +243,16 @@ impl Reply {
             deadline,
             lease: Some(lease),
         };
-        Ok(Self { status, head, body: Some(streaming) })
+        Ok(Self { status, head, body: Some(streaming), peer })
     }
+    /// The class of the address this reply came from: what the next URLs this
+    /// playlist names may reach (D238), as `Request::reference`. `None` for a
+    /// client that does not look at addresses.
+    #[must_use]
+    pub fn peer_class(&self) -> Option<oxrtc_net::Class> {
+        self.peer
+    }
+
     /// The status code: `200`, `206` or `304`, the only ones given as a reply.
     #[must_use]
     pub fn status(&self) -> u16 {

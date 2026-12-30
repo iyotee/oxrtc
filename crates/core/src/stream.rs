@@ -460,6 +460,18 @@ impl Stream {
         self.derived.close();
     }
 
+    /// Whether anything holds the stream: a consumer (a viewer, a reader, a
+    /// preload, a talk line), a source read through an alias or by a stream
+    /// made from this one, or a client publishing into it. A stream made from
+    /// a `paths:` pattern stays while this is true ([`crate::paths`]).
+    pub(crate) fn in_use(&self) -> bool {
+        !self.consumers_lock().is_empty()
+            || self
+                .sources()
+                .iter()
+                .any(|s| matches!(s, Source::Slot(slot) if slot.demand() > 0 || slot.publisher().is_some()))
+    }
+
     fn consumers_lock(&self) -> MutexGuard<'_, Vec<ConsumerEntry>> {
         self.consumers.lock().unwrap_or_else(PoisonError::into_inner)
     }

@@ -86,6 +86,17 @@ pub fn case_twin(dir: &Path, name: &str) -> std::io::Result<Option<String>> {
 /// Gives `file` every regular file under `root/dirs`. A tree that is not there
 /// holds nothing.
 pub fn walk(root: &Path, dirs: &[String], limits: WalkLimits, file: &mut dyn FnMut(PathBuf)) -> WalkStats {
+    walk_entries(root, dirs, limits, &mut |entry| file(entry.path()))
+}
+
+/// [`walk()`], handing over the directory's own entry, whose metadata costs no
+/// further call on Windows.
+pub(crate) fn walk_entries(
+    root: &Path,
+    dirs: &[String],
+    limits: WalkLimits,
+    file: &mut dyn FnMut(&std::fs::DirEntry),
+) -> WalkStats {
     let mut stats = WalkStats::default();
     let mut start = root.to_path_buf();
     for dir in dirs {
@@ -141,7 +152,7 @@ pub fn walk(root: &Path, dirs: &[String], limits: WalkLimits, file: &mut dyn FnM
                     stats.too_deep += 1;
                 }
             } else if kind.is_file() && depth < limits.depth {
-                file(entry.path());
+                file(&entry);
             }
         }
     }

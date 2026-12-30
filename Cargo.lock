@@ -2031,6 +2031,7 @@ name = "oxrtc-flv"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "proptest",
  "tempfile",
@@ -2122,6 +2123,7 @@ dependencies = [
  "proptest",
  "rcgen",
  "rustls",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

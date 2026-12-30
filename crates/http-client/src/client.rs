@@ -15,7 +15,7 @@
 //! caller's [`UrlCheck`] (the SSRF rule of HSEN2). Nothing a server sends is
 //! put in an error but its status code.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,14 +32,16 @@ use oxrtc_core::spec::redact;
 use tokio::time::Instant;
 use url::{Position, Url};
 
+use crate::Resolver;
 use crate::cookies::{Jar, Site, now};
 use crate::eof::CloseIsEof;
 use crate::fetch::{Conn, Origin, challenge, unreachable};
+use crate::policy::{Gate, Policy, Refusal};
 use crate::pool::{Budget, Pool};
 use crate::ranges::ByteRange;
 use crate::reply::{Kind, Lease, Reply, drain};
 use crate::target::Credentials;
-use oxrtc_net::Tls;
+use oxrtc_net::{Class, Tls, classify};
 
 /// Most redirects followed for one request.
 pub const MAX_REDIRECTS: u8 = crate::fetch::MAX_REDIRECTS;
@@ -70,6 +72,10 @@ pub(crate) struct ClientConfig {
     pub stall_timeout: Duration,
     /// Looks at every URL before it is requested.
     pub check: Option<UrlCheck>,
+    /// Which addresses a connection may go to (D238).
+    pub policy: Policy,
+    /// How a name is looked up; `None` for the system's resolver.
+    pub resolver: Option<Resolver>,
 }
 
 /// One request.
@@ -87,13 +93,27 @@ pub struct Request {
     pub headers: Vec<(HeaderName, HeaderValue)>,
     /// The whole request, head and body, must be over within this long.
     pub deadline: Option<Duration>,
+    /// The class of the playlist that named this URL
+    /// ([`Reply::peer_class`](crate::Reply::peer_class) of its reply): the URL
+    /// may not be in a more private class (D238). `None` for the source's own
+    /// URL, which is never refused, and for any other URL the class of the
+    /// source's own origin.
+    pub reference: Option<Class>,
 }
 
 impl Request {
     /// A plain `GET` of a resource of this kind.
     #[must_use]
     pub fn new(kind: Kind) -> Self {
-        Self { kind, range: None, if_none_match: None, if_modified_since: None, headers: Vec::new(), deadline: None }
+        Self {
+            kind,
+            range: None,
+            if_none_match: None,
+            if_modified_since: None,
+            headers: Vec::new(),
+            deadline: None,
+            reference: None,
+        }
     }
 }
 
@@ -106,6 +126,8 @@ pub struct Stats {
     pub reuses: AtomicU64,
     /// Requests made (a redirect counts again).
     pub requests: AtomicU64,
+    /// Connections refused by the address policy (D238).
+    pub refused: AtomicU64,
 }
 
 struct Inner {
@@ -116,6 +138,19 @@ struct Inner {
     jar: Mutex<Jar>,
     pool: Arc<Pool>,
     stats: Stats,
+    /// The class of the address the source's own origin answered from
+    /// ([`UNKNOWN`] before the first answer).
+    home_class: AtomicU8,
+}
+
+const UNKNOWN: u8 = u8::MAX;
+
+fn class_code(class: Class) -> u8 {
+    class as u8
+}
+
+fn class_of_code(code: u8) -> Option<Class> {
+    [Class::Public, Class::Private, Class::LinkLocal, Class::Loopback].into_iter().find(|c| class_code(*c) == code)
 }
 
 /// One source's HTTP client. Cheap to clone: the clones share the pool, the
@@ -143,6 +178,7 @@ impl Client {
             jar: Mutex::new(Jar::default()),
             pool,
             stats: Stats::default(),
+            home_class: AtomicU8::new(UNKNOWN),
         };
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -187,6 +223,7 @@ impl Client {
 
     async fn get_hops(&self, mut url: Url, request: &Request, deadline: Instant) -> Result<Reply, SourceError> {
         let (mut redirects, mut challenged) = (0u8, false);
+        let mut gate: Option<Gate> = None;
         loop {
             if !matches!(url.scheme(), "http" | "https") {
                 return Err(SourceError::Unsupported("a URL that is not HTTP".into()));
@@ -195,8 +232,25 @@ impl Client {
                 check(&url)?;
             }
             let origin = Origin::of(&url)?;
+            // The first hop of the source's own URL is the operator's choice;
+            // a redirect never reaches further in than the request that began it.
+            let current = match gate {
+                None => self.gate_of(request, &origin),
+                Some(first) if first.exempt && redirects > 0 => {
+                    let home = class_of_code(self.inner.home_class.load(Ordering::Relaxed));
+                    self.inner.cfg.policy.gate(home.unwrap_or(Class::Public), false)
+                }
+                Some(first) => first,
+            };
+            gate = Some(current);
+            let gate = current;
             let permits = self.inner.pool.acquire(&origin).await.map_err(unreachable)?;
-            let (response, mut conn) = self.exchange(&url, &origin, request).await?;
+            let (response, mut conn) = self.exchange(&url, &origin, request, &gate).await?;
+            if origin == self.inner.home
+                && let Some(class) = conn.as_ref().and_then(|c| c.peer).map(|p| classify(p.ip()))
+            {
+                self.inner.home_class.store(class_code(class), Ordering::Relaxed);
+            }
             let status = response.status().as_u16();
             self.keep_cookies(&url, &origin, response.headers());
             let lease = |conn: Option<Conn>| Lease { conn, pool: self.inner.pool.clone(), _permits: permits };
@@ -238,6 +292,24 @@ impl Client {
         }
     }
 
+    /// What a request that begins at `origin` may reach.
+    fn gate_of(&self, request: &Request, origin: &Origin) -> Gate {
+        let policy = &self.inner.cfg.policy;
+        let home = *origin == self.inner.home;
+        let known = class_of_code(self.inner.home_class.load(Ordering::Relaxed));
+        match request.reference {
+            Some(reference) => policy.gate(reference, false),
+            // The source's own URL; before it has answered nothing is known.
+            None if home => policy.gate(known.unwrap_or(Class::Loopback), true),
+            None => policy.gate(known.unwrap_or(Class::Public), false),
+        }
+    }
+
+    fn refuse(&self, why: Refusal) -> SourceError {
+        self.inner.stats.refused.fetch_add(1, Ordering::Relaxed);
+        why.error()
+    }
+
     fn take_challenge(&self, response: &Response<Incoming>) -> Result<(), SourceError> {
         let client = challenge(response)?;
         *self.inner.auth.lock().map_err(|_| SourceError::Protocol("auth state".into()))? = Some(client);
@@ -262,14 +334,23 @@ impl Client {
         url: &Url,
         origin: &Origin,
         request: &Request,
+        gate: &Gate,
     ) -> Result<(Response<Incoming>, Option<Conn>), SourceError> {
         let timeout = self.inner.cfg.header_timeout;
         let mut stale_retried = false;
         loop {
             let (mut conn, reused) = match self.inner.pool.take(origin) {
                 Some(conn) => (conn, true),
-                None => (self.connect(origin).await?, false),
+                None => (self.connect(origin, gate).await?, false),
             };
+            // A connection kept for another playlist may be to an address
+            // this one may not reach.
+            if let Some(peer) = conn.peer
+                && let Err(why) = self.inner.cfg.policy.permit(gate, peer)
+            {
+                self.inner.pool.put(conn);
+                return Err(self.refuse(why));
+            }
             let built = self.build(url, origin, request)?;
             self.inner.stats.requests.fetch_add(1, Ordering::Relaxed);
             let sent = tokio::time::timeout(timeout, async {
@@ -291,20 +372,41 @@ impl Client {
         }
     }
 
-    async fn connect(&self, origin: &Origin) -> Result<Conn, SourceError> {
+    /// Resolves the origin once, looks at every address it gave (D238) and
+    /// connects to those the request may reach: the connection is to an
+    /// address that was inspected, never to the name again.
+    async fn connect(&self, origin: &Origin, gate: &Gate) -> Result<Conn, SourceError> {
         let cfg = &self.inner.cfg;
-        let tcp = oxrtc_net::connect(&origin.host, origin.port, cfg.header_timeout).await.map_err(unreachable)?;
+        // `localhost` and every name under it are this machine whatever the
+        // resolver says, and some resolvers say nothing.
+        if let Some(class) = oxrtc_net::classify_name(&origin.host)
+            && !gate.exempt
+            && class > gate.ceiling
+        {
+            return Err(self.refuse(Refusal::Class(class)));
+        }
+        let found = match &cfg.resolver {
+            Some(resolver) => resolver(&origin.host, origin.port),
+            None => oxrtc_net::resolve(&origin.host, origin.port, cfg.header_timeout).await.map_err(unreachable)?,
+        };
+        let addrs = cfg.policy.admit(gate, found).map_err(|why| self.refuse(why))?;
+        let tcp = oxrtc_net::connect_addrs(&addrs, cfg.header_timeout).await.map_err(unreachable)?;
         let _ = tcp.set_nodelay(true);
+        let peer = tcp.peer_addr().ok().or_else(|| addrs.first().copied());
         self.inner.stats.connects.fetch_add(1, Ordering::Relaxed);
         if !origin.tls {
-            return crate::fetch::Fetcher::handshake(origin.clone(), tcp).await;
+            let mut conn = crate::fetch::Fetcher::handshake(origin.clone(), tcp).await?;
+            conn.peer = peer;
+            return Ok(conn);
         }
         let secured = match cfg.pin {
             Some(pin) => cfg.tls.handshake_pinned(&origin.host, pin, tcp, cfg.header_timeout).await,
             None => cfg.tls.handshake(&origin.host, !cfg.insecure, tcp, cfg.header_timeout).await,
         }
         .map_err(unreachable)?;
-        crate::fetch::Fetcher::handshake(origin.clone(), CloseIsEof(secured)).await
+        let mut conn = crate::fetch::Fetcher::handshake(origin.clone(), CloseIsEof(secured)).await?;
+        conn.peer = peer;
+        Ok(conn)
     }
 
     fn build(&self, url: &Url, origin: &Origin, request: &Request) -> Result<http::Request<Empty<Bytes>>, SourceError> {

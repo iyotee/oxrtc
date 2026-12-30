@@ -355,6 +355,16 @@ comments are lost, as go2rtc loses them. `400` when the body is not a map.
 
 ## Streams
 
+### Names that a `paths:` pattern serves
+
+A media route's `src` (`/api/frame.jpeg`, the MJPEG, progressive, segment, HLS,
+WebRTC and WebSocket routes) may name no stream yet: when an entry of `paths:`
+serves the name ([PATHS.md](PATHS.md)), the stream is made for this request,
+listed by `GET /api/streams` while it is used and removed after. `503` past
+`api.max_dynamic_streams` or past 20 new names a second from one address. A
+page of another site makes none, and the routes that read or change a stream
+(`GET`, `DELETE` `/api/streams?src=`, `/api/slate`) never make one.
+
 ### `GET /api/streams`
 
 Every stream: `200 {"<name>": StreamInfo, ...}`; `?src=<name>` one stream
@@ -413,7 +423,8 @@ slate maker. A slate needs a reader to run (as any slate does) and is listed
 as set, `active: false`, until one comes. The same request again changes
 nothing a reader sees; a new text is read by the next slate, so lift one and set
 another to change what a running one says. Not saved in the file, and gone with
-the stream or at a restart.
+the stream or at a restart. A stream made from a `paths:` pattern is not removed
+as unused while its maintenance slate is set.
 
 ### `DELETE /api/slate`
 
@@ -1650,7 +1661,7 @@ connects to nothing and starts nothing, and answers `200` also for a name that w
  "settings": {"max_readers": 3, "on_demand": true, "start_timeout_ms": 10000, "close_after_ms": 10000,
               "override_publisher": true, "use_absolute_timestamp": false, "max_dynamic": 0, "fallback": null},
  "unserved": [{"key": "maxReaders", "family": "general"}], "live": false, "reason": null,
- "notes": ["the hub does not create a stream from a pattern yet (N-PATHS-REGEX PC3): ..."]}
+ "notes": ["the keys listed as unserved are read and checked, and not applied to the stream yet"]}
 ```
 
 `kind` is `plain` (an entry of that exact name), `pattern`, `all_others`, `stream` (a stream of `streams:` or made through

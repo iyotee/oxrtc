@@ -8,7 +8,7 @@ use oxrtc_core::{Codec, CodecParams, G726Packing, MediaKind, TrackInfo};
 use sdp_types::{AddrType, Attribute, Connection, Media, NetType, Origin, Session, Time};
 
 use crate::packetize::{family, payload_type};
-use oxrtc_depacketize::DepacketizerSpec;
+use oxrtc_depacketize::{DepacketizerSpec, sdp_repair};
 
 /// Whether a track of this codec can be published into this server (`ANNOUNCE`):
 /// the server sends Motion JPEG to its readers, and nothing publishes it; a codec
@@ -260,6 +260,9 @@ pub(crate) enum Medium {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Announcement {
     pub(crate) media: Vec<Medium>,
+    /// What had to be put right in the text before it could be read
+    /// (`oxrtc_depacketize::sdp_repair`), for one log line.
+    pub(crate) repaired: Vec<&'static str>,
 }
 
 impl Announcement {
@@ -279,8 +282,12 @@ const MAX_SKIPPED_KEPT: usize = 16;
 /// [`parse_announce`] that keeps what it skipped, for the `415` that names
 /// it when nothing was usable and for the `SETUP`s of the ones skipped.
 pub(crate) fn parse_announce_report(body: &[u8], max_tracks: usize) -> Result<Announcement, String> {
-    let session = Session::parse(body).map_err(|e| format!("bad SDP: {e}"))?;
-    let mut report = Announcement::default();
+    let repaired = sdp_repair::repair(body);
+    if repaired.medias == 0 {
+        return Err("bad SDP: no media".to_owned());
+    }
+    let session = Session::parse(repaired.text.as_bytes()).map_err(|e| format!("bad SDP: {e}"))?;
+    let mut report = Announcement { repaired: repaired.notes, ..Announcement::default() };
     let (mut carried, mut skipped) = (0, 0);
     for media in &session.medias {
         match announced(media) {
@@ -299,8 +306,11 @@ pub(crate) fn parse_announce_report(body: &[u8], max_tracks: usize) -> Result<An
     Ok(report)
 }
 
+/// The `a=control` of a media: none when it is absent, empty or the
+/// aggregate `*` (the session's own URL, which names no track).
 fn control_of(media: &Media) -> Option<String> {
-    media.attributes.iter().find(|a| a.attribute == "control").and_then(|a| a.value.clone())
+    let value = media.attributes.iter().find(|a| a.attribute == "control")?.value.as_deref()?.trim();
+    (!value.is_empty() && value != "*").then(|| value.to_owned())
 }
 
 /// `video vp9`: the media and its encoding, as far as the SDP says, cut to
@@ -314,7 +324,10 @@ fn name_of(media: &Media) -> String {
         .filter_map(|a| a.value.as_deref()?.split_once(' '))
         .find(|(key, _)| *key == pt)
         .and_then(|(_, rest)| rest.split('/').next())
-        .map_or_else(|| format!("type {pt}"), str::to_ascii_lowercase);
+        .map_or_else(
+            || static_type(pt).map_or_else(|| format!("type {pt}"), |(name, _, _)| name.to_owned()),
+            str::to_ascii_lowercase,
+        );
     let name: String = format!("{} {encoding}", media.media)
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
@@ -323,17 +336,61 @@ fn name_of(media: &Media) -> String {
     name
 }
 
+/// The encoding, clock rate and channels RFC 3551 gives a static payload type,
+/// for a media that has no `a=rtpmap` for it (FFmpeg and GStreamer write none
+/// for the static types; some cameras write none for anything they send as 0
+/// or 8). The channels of a type that has none stay unsaid.
+fn static_type(pt: &str) -> Option<(&'static str, u32, Option<u16>)> {
+    Some(match pt {
+        "0" => ("pcmu", 8000, Some(1)),
+        "8" => ("pcma", 8000, Some(1)),
+        // G.722's RTP clock is 8000 though it samples at 16000 (RFC 3551 4.5.2).
+        "9" => ("g722", 8000, Some(1)),
+        "10" => ("l16", 44_100, Some(2)),
+        "11" => ("l16", 44_100, Some(1)),
+        "14" => ("mpa", 90_000, None),
+        "26" => ("jpeg", 90_000, None),
+        "32" => ("mpv", 90_000, None),
+        _ => return None,
+    })
+}
+
+/// The encodings that name a codec under another spelling than
+/// `Codec::parse` knows (RFC 6416's LATM carries AAC).
+fn codec_of(encoding: &str) -> Option<Codec> {
+    match encoding {
+        "mp4a-latm" => Some(Codec::Aac),
+        other => Codec::parse(other),
+    }
+}
+
+/// Whether a transport protocol carries plain RTP: `RTP/AVP`, `RTP/AVPF` (and
+/// the profile-less spellings some encoders write). Secure RTP and the
+/// DTLS profiles are not readable here.
+fn plain_rtp(proto: &str) -> bool {
+    let proto = proto.to_ascii_uppercase();
+    matches!(proto.as_str(), "RTP/AVP" | "RTP/AVPF" | "AVP" | "RTP") || proto.starts_with("RTP/AVP/")
+}
+
 fn announced(media: &Media) -> Option<Announced> {
     let kind = match media.media.as_str() {
         "video" => MediaKind::Video,
         "audio" => MediaKind::Audio,
         _ => return None,
     };
-    let pt = media.fmt.split_whitespace().next()?;
+    if !plain_rtp(&media.proto) {
+        return None;
+    }
+    // The first format this server can carry: `m=audio 0 RTP/AVP 0 8 101`
+    // lists the encodings the sender could use, and 101 is telephone-event.
+    media.fmt.split_whitespace().find_map(|pt| announced_format(media, kind, pt))
+}
+
+fn announced_format(media: &Media, kind: MediaKind, pt: &str) -> Option<Announced> {
     let prefixed = |name: &str| {
         media.attributes.iter().filter(|a| a.attribute == name).find_map(|a| {
             let value = a.value.as_deref()?;
-            let (key, rest) = value.split_once(' ')?;
+            let (key, rest) = value.trim().split_once(char::is_whitespace)?;
             (key == pt).then(|| rest.trim().to_owned())
         })
     };
@@ -345,13 +402,12 @@ fn announced(media: &Media) -> Option<Announced> {
             let channels: Option<u16> = parts.next().and_then(|c| c.trim().parse().ok());
             (encoding, clock, channels)
         }
-        None => match pt {
-            "0" => ("pcmu".to_owned(), 8000, Some(1)),
-            "8" => ("pcma".to_owned(), 8000, Some(1)),
-            _ => return None,
-        },
+        None => {
+            let (encoding, clock, channels) = static_type(pt)?;
+            (encoding.to_owned(), clock, channels)
+        }
     };
-    let codec = Codec::parse(&encoding)?;
+    let codec = codec_of(&encoding)?;
     if codec.kind() != kind || !publishable(codec) {
         return None;
     }
@@ -371,3 +427,7 @@ fn announced(media: &Media) -> Option<Announced> {
 #[cfg(test)]
 #[path = "sdp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sdp_corpus_tests.rs"]
+mod corpus_tests;

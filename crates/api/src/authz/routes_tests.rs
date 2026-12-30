@@ -108,6 +108,13 @@ fn a_missing_name_is_the_empty_one() {
 #[test]
 fn the_protocol_is_the_one_the_route_speaks() {
     assert_eq!(checks("POST", "/api/webrtc?src=cam1"), [need(Action::Read, Protocol::Webrtc, named("cam1"))]);
+    // A publisher's offer is asked `Publish` on `dst`, never `Read` of no name.
+    assert_eq!(checks("POST", "/api/webrtc?dst=cam1"), [need(Action::Publish, Protocol::Webrtc, named("cam1"))]);
+    assert_eq!(checks("POST", "/api/webrtc?src=&dst=cam1"), [need(Action::Publish, Protocol::Webrtc, named("cam1"))]);
+    assert_eq!(
+        checks("POST", "/api/webrtc?src=cam2&dst=cam1"),
+        [need(Action::Publish, Protocol::Webrtc, named("cam1")), need(Action::Read, Protocol::Webrtc, named("cam2"))]
+    );
     assert_eq!(checks("GET", "/api/stream.m3u8?src=cam1"), [need(Action::Read, Protocol::Hls, named("cam1"))]);
     assert_eq!(checks("GET", "/api/stream.mpd?src=cam1"), [need(Action::Read, Protocol::Hls, named("cam1"))]);
 }
