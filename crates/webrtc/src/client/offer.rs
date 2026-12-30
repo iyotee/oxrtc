@@ -1,12 +1,13 @@
 //! The SDP side of a pulled session: what a config offers, what an SDP may
 //! hold before str0m reads it, and the candidate lines of this side.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use oxrtc_core::peer::{MAX_CANDIDATES_PER_MESSAGE, MAX_SDP_BYTES};
 use oxrtc_core::{Codec, PeerDirection, PeerError, PeerMedia};
 use str0m::Candidate;
 use str0m::media::{Direction, MediaKind as RtcKind};
+use str0m::net::TcpType;
 
 use super::codecs::{ACCEPTED, Role, config_for};
 use super::frames::MAX_LINES;
@@ -81,6 +82,15 @@ pub(crate) fn host_line(addr: SocketAddr) -> Option<(Candidate, String)> {
     Some((candidate, line.strip_prefix("a=").unwrap_or(&line).to_owned()))
 }
 
+/// An ICE-TCP active candidate of this side as a signalling line: port 9, as
+/// RFC 6544 writes a candidate that only connects.
+pub(crate) fn active_line(ip: IpAddr) -> Option<String> {
+    let addr = SocketAddr::new(ip, 9);
+    let candidate = Candidate::builder().tcp().host(addr).tcptype(TcpType::Active).build().ok()?;
+    let line = candidate.to_sdp_string();
+    Some(line.strip_prefix("a=").unwrap_or(&line).to_owned())
+}
+
 /// The candidate lines of one trickle message, within the message bound.
 pub(crate) fn remote_lines(message: &str) -> Result<Vec<&str>, PeerError> {
     if message.len() > MAX_SDP_BYTES {
@@ -138,6 +148,12 @@ mod tests {
         let many = vec![line; MAX_CANDIDATES_PER_MESSAGE + 1].join("\n");
         assert!(remote_lines(&many).is_err());
         assert!(remote_lines(&"x".repeat(MAX_SDP_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn a_tcp_active_line_names_port_9_and_its_type() {
+        let line = active_line("192.0.2.1".parse().unwrap()).unwrap();
+        assert!(line.starts_with("candidate:") && line.contains("192.0.2.1 9 typ host tcptype active"), "{line}");
     }
 
     #[test]

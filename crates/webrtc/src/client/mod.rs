@@ -17,10 +17,12 @@
 //! - [`frames`] and [`params`]: from str0m's access units to the stream's
 //!   frames; the tracks come from the first keyframe's parameter sets.
 //!
-//! Not here yet (the plan's next steps): STUN and TURN, address filters and
-//! the admission of the peer's candidates (WP3), ICE over TCP (WP4), sound
-//! sent to the peer and a data channel (WP5), RTCP feedback beyond the first
-//! picture's request (WP2).
+//! - [`admit`]: which of the peer's candidates may be dialled.
+//! - [`tcp_active`] and [`remote`]: ICE over TCP, the active side, for a
+//!   network that lets no UDP through.
+//!
+//! Not here yet (the plan's next steps): sound sent to the peer and a data
+//! channel (WP5).
 
 pub(crate) mod admit;
 pub(crate) mod codecs;
@@ -35,24 +37,29 @@ pub(crate) mod keyframe;
 mod limits;
 mod offer;
 mod params;
+mod remote;
 pub(crate) mod session;
 pub(crate) mod stats;
+mod tcp_active;
 pub(crate) mod timing;
 
 #[cfg(test)]
 mod test_support;
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
 use oxrtc_core::peer::{DEFAULT_MAX_PULL_SESSIONS, MAX_CANDIDATES_PER_SESSION};
-use oxrtc_core::{CancellationToken, LocalCandidate, PeerConfig, PeerConnector, PeerError, PeerSession, ProducerSink};
+use oxrtc_core::{
+    CancellationToken, IcePolicy, LocalCandidate, PeerConfig, PeerConnector, PeerError, PeerSession, ProducerSink,
+};
 use tokio::sync::{mpsc, watch};
 
 use self::engine::Engine;
 use self::limits::Slots;
 use self::session::{COMMAND_QUEUE, ClientSession, Shared};
+use self::tcp_active::TcpLinks;
 use crate::candidates::host_candidates;
 use crate::socket::bind_udp;
 
@@ -124,11 +131,24 @@ fn fastrand_u32() -> u32 {
     u32::from_le_bytes(bytes)
 }
 
+/// Where a session may talk from.
+#[derive(Debug, Default)]
+struct Local {
+    /// The UDP host candidates of the session's socket; none when
+    /// `webrtc.pull_networks` names only `tcp4` or `tcp6`.
+    udp: Vec<SocketAddr>,
+    /// The addresses an ICE-TCP connection may leave from; none when
+    /// `pull_networks` names no `tcp` one.
+    tcp: Vec<IpAddr>,
+    /// Whether the configuration narrowed the addresses or the transports.
+    restricted: bool,
+}
+
 /// The host candidates of a session bound to `bound`: the interfaces' (loopback
 /// by `webrtc.pull_loopback`, else only when the signalling host is loopback,
 /// as go2rtc cannot pull over loopback, D111), narrowed to the interfaces,
 /// addresses and networks the filters name (go2rtc's vocabulary, D188).
-fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Vec<SocketAddr>, PeerError> {
+fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Local, PeerError> {
     let filters = &config.address_filters;
     let wanted = crate::filters::Filters {
         interfaces: (!filters.interfaces.is_empty()).then(|| filters.interfaces.clone()),
@@ -141,14 +161,17 @@ fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Vec<SocketAddr>, Peer
     if !filters.ips.is_empty() {
         hosts.retain(|a| filters.ips.contains(&a.ip()));
     }
+    let mut tcp: Vec<IpAddr> = hosts.iter().map(|a| a.ip()).filter(|ip| wanted.network(true, *ip)).collect();
+    tcp.dedup();
     hosts.retain(|a| wanted.network(false, a.ip()));
-    if hosts.is_empty() {
+    if hosts.is_empty() && tcp.is_empty() {
         return Err(PeerError::Unsupported(
             "no local address to gather a candidate from (check webrtc.pull_interfaces, pull_ips, pull_networks, pull_loopback and the interfaces)"
                 .to_owned(),
         ));
     }
-    Ok(hosts)
+    let restricted = !filters.ips.is_empty() || !filters.interfaces.is_empty() || !filters.networks.is_empty();
+    Ok(Local { udp: hosts, tcp, restricted })
 }
 
 /// The network types of `webrtc.pull_networks`, as the shared filters hold
@@ -166,7 +189,13 @@ impl PeerConnector for WebRtcClient {
     ) -> Result<Box<dyn PeerSession>, PeerError> {
         let slot = self.slots.reserve()?;
         let (socket, bound) = bind(&config)?;
-        let hosts = hosts(bound, &config)?;
+        let local = hosts(bound, &config)?;
+        // `ice=relay`: the peer is never dialled from an address of this side.
+        let relay_only = config.ice_policy == IcePolicy::Relay;
+        let (hosts, tcp) = if relay_only { (Vec::new(), Vec::new()) } else { (local.udp.clone(), local.tcp) };
+        let tcp_only = hosts.is_empty() && !tcp.is_empty();
+        let tcp_after = config.timeouts.tcp_after;
+        let links = TcpLinks::new(tcp.clone(), local.restricted);
         let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         let (candidates_tx, candidates) = mpsc::channel::<LocalCandidate>(MAX_CANDIDATES_PER_SESSION + 1);
         let (connected_tx, connected) = watch::channel(None);
@@ -174,12 +203,16 @@ impl PeerConnector for WebRtcClient {
         let shared = Arc::new(Shared::default());
         let cancel = cancel.child_token();
         let requests = sink.keyframe_requests();
-        let engine = Engine::new(config, sink, hosts.clone(), candidates_tx, connected_tx, shared.clone());
+        let engine = Engine::new(config, sink, hosts, tcp.clone(), candidates_tx, connected_tx, shared.clone());
         tokio::spawn(io::run(io::Task {
             engine,
             commands,
             socket,
-            hosts,
+            hosts: local.udp,
+            tcp: (!tcp.is_empty()).then_some(links),
+            tcp_only,
+            tcp_after,
+            selected: None,
             requests,
             cancel: cancel.clone(),
             ended: ended_tx,
