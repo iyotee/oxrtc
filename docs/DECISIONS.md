@@ -12543,7 +12543,9 @@ the like), so there is no row to be measured against.
 1. **The same two routes, the same words where go2rtc has them**: `dst` names the stream and it must exist (`404 stream not found`, an empty `dst` too); the
    body is read at the pace the sender writes it, chunked or with a `Content-Length`; the response ends when the body does (`200`); `stream.ts` forces
    MPEG-TS (a stray body is not guessed), `stream` tells the format from the first 64 KiB and reads what the raw-format registry does (MPEG-TS on 188, 192 and 204
-   bytes, H.264 and H.265 Annex B, ADTS, WAV, Y4M, Motion JPEG).
+   bytes, H.264 and H.265 Annex B, ADTS, WAV). Review of 2026-12-30, measured on both binaries: go2rtc reads FLV and YUV4MPEG2 pushes too, which oxrtc tells and
+   refuses `415` until a reader of them exists (F10 FMT2, RAWF5); go2rtc takes neither a Motion JPEG nor a multipart push. And on a stream whose camera answers,
+   readers keep the camera with both servers: the push is one more source after it, serving when the camera does not.
 2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
    `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
    `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher
@@ -12555,7 +12557,8 @@ the like), so there is no row to be measured against.
    scoped credentials, `Publish` on `dst` (`authz/table.rs`); the registry itself asks for no second one on HTTP (`apps/oxrtc/src/ingest.rs` `Gate`: the API has
    authenticated the request before the registry sees it).
 4. **Bounded where go2rtc is not**: `api.max_ingests` (8) and `api.max_ingests_per_ip` (2) open at once, `503` past them; `api.ingest_max_mbit` (100) a
-   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due); 15 s without a
+   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due, and a silence banks
+   one second of credit at most); 15 s without a
    byte, or without a frame once the format is told, ends the push (`408`/`400`); the sender's address is the registry's per-address count too. No total size:
    a live feed is one request, which is why the routes sit under no deadline and no body limit (`routes.rs`, the `ingest` group).
 5. **A body that is not media is told so**: `400` with the reason for bytes no format claims (go2rtc `500`), `415` for a format the build recognises and does not
