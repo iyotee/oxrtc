@@ -167,7 +167,7 @@ impl Authenticator {
         Self {
             credential: RwLock::new(config.credential.clone().map(Arc::new)),
             config,
-            nonces: Mutex::new(NonceCache::with_capacity(oxrtc_onvif::wsse::NONCE_CACHE_MAX)),
+            nonces: Mutex::new(NonceCache::new()),
             digest,
             limiter: FailureLimiter::new(limits),
         }
@@ -246,9 +246,6 @@ impl Authenticator {
                 };
                 match result {
                     Ok(()) => return self.granted(Scheme::WsSecurity, peer),
-                    // A full nonce cache after a right password is the
-                    // device's trouble, not a guess: no failure is counted.
-                    Err(AuthFault::CacheFull) => return denied(500, AuthFault::CacheFull.fault(), Vec::new()),
                     Err(fault) => guessed = Some((fault.fault(), true)),
                 }
             }
