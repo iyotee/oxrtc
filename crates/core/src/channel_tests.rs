@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -206,4 +206,58 @@ fn a_stream_without_a_picture_gives_its_pooled_readers_no_floor() {
     let held = usize::try_from(pool.snapshot().held).unwrap();
     assert!(held <= share + 2_000, "the stalled reader holds {held} bytes, its share {share}");
     drop((others, stalled));
+}
+
+fn with_data(limits: &Limits) -> Arc<Channel> {
+    let channel = Channel::new(limits, Instant::now(), "cam".into());
+    channel.set_tracks(vec![TrackInfo::video(Codec::H264), TrackInfo::data(Codec::Klv)]).unwrap();
+    channel
+}
+
+#[test]
+fn a_data_unit_over_its_bound_is_refused_and_counted_and_the_picture_goes_on() {
+    let limits = Limits { max_data_unit: 8, ..Limits::default() };
+    let channel = with_data(&limits);
+    group(&channel, &mut 0, 100, 1);
+    assert!(matches!(
+        channel.publish(Frame::new(1, 0, false, Bytes::from_static(&[7; 9]))),
+        Err(PublishError::TooLarge { size: 9, limit: 8 })
+    ));
+    channel.publish(Frame::new(1, 0, false, Bytes::from_static(&[7; 8]))).unwrap();
+    let counters = &channel.counters;
+    assert_eq!(counters.data_refused.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.rejected.load(Ordering::Relaxed), 1, "a refused unit is a rejected frame too");
+    assert_eq!(counters.frames.load(Ordering::Relaxed), 3, "two pictures and the unit that fit");
+    // The same size on the video track is no data unit: only the frame limit judges it.
+    channel.publish(Frame::new(0, 9000, false, h264(100, false))).unwrap();
+    assert_eq!(counters.data_refused.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_data_unit_is_a_keyframe_of_its_own_and_never_part_of_the_cached_group() {
+    let channel = with_data(&Limits::default());
+    assert!(channel.gop().is_empty());
+    group(&channel, &mut 0, 100, 1);
+    let unit = Bytes::from_static(b"klv");
+    channel.publish(Frame::new(1, 0, false, unit.clone())).unwrap();
+    channel.publish(Frame::new(1, 3600, false, unit)).unwrap();
+    let cached = channel.gop();
+    assert_eq!(cached.len(), 2, "the keyframe and its delta: no data unit");
+    assert!(cached.iter().all(|f| f.track == 0));
+    let (_, _, queue) = channel.attach(Limits::default().live_queue, None);
+    channel.publish(Frame::new(1, 7200, false, Bytes::from_static(b"klv"))).unwrap();
+    let Some(Ok(Item::Frame(got))) = futures_util::FutureExt::now_or_never(queue.recv()).flatten() else {
+        panic!("the unit published after the attach is queued")
+    };
+    assert_eq!((got.track, got.keyframe), (1, true), "marked as one that can be started at");
+}
+
+#[test]
+fn a_data_unit_does_not_count_in_the_pictures_group_bytes() {
+    let channel = with_data(&Limits::default());
+    group(&channel, &mut 0, 100, 1);
+    for at in 0..4 {
+        channel.publish(Frame::new(1, at, false, Bytes::from(vec![1; 1000]))).unwrap();
+    }
+    assert_eq!(channel.memory().0.bytes, 200, "the cached group is the picture's alone");
 }

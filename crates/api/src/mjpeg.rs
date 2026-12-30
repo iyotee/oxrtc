@@ -65,7 +65,7 @@ pub fn transcode_source(stream: &str) -> String {
 
 /// A reader's wish: Motion JPEG, no sound.
 fn jpeg() -> Want {
-    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip }
+    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip, ..Want::default() }
 }
 
 /// One part of `stream.mjpeg`, the delimiter of the next one after it.

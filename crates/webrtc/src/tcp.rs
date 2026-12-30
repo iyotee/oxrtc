@@ -21,6 +21,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
+use crate::rfc4571::{CHUNK, Deframer, framed};
+
 /// A connection no session has taken by then is closed.
 pub(crate) const CLAIM_TIMEOUT: Duration = Duration::from_secs(10);
 /// Frames waiting to be written on one connection.
@@ -89,11 +91,8 @@ impl TcpEgress {
     /// Queues a frame for the connection from `remote`; dropped when there
     /// is none, or its queue is full.
     pub(crate) fn send(&self, remote: SocketAddr, data: &[u8]) {
-        let Ok(length) = u16::try_from(data.len()) else { return };
+        let Some(framed) = framed(data) else { return };
         if let Some(conn) = self.conns().get(&remote) {
-            let mut framed = Vec::with_capacity(2 + data.len());
-            framed.extend_from_slice(&length.to_be_bytes());
-            framed.extend_from_slice(data);
             let _ = conn.frames.try_send(framed);
         }
     }
@@ -179,32 +178,29 @@ impl TcpEgress {
         let (mut reader, mut writer) = stream.into_split();
         let read = async {
             let mut claimed = false;
-            let mut buf = vec![0u8; usize::from(u16::MAX)];
+            let mut chunk = [0u8; CHUNK];
+            let mut deframer = Deframer::default();
             let claim_by = tokio::time::Instant::now() + self.claim_timeout;
             loop {
-                let mut length = [0u8; 2];
-                let frame = async {
-                    reader.read_exact(&mut length).await?;
-                    let len = usize::from(u16::from_be_bytes(length));
-                    let slot = buf.get_mut(..len).ok_or_else(|| io::Error::other("frame too long"))?;
-                    reader.read_exact(slot).await?;
-                    io::Result::Ok(len)
-                };
-                let len = if claimed {
-                    frame.await
+                let read = if claimed {
+                    reader.read(&mut chunk).await
                 } else {
-                    match tokio::time::timeout_at(claim_by, frame).await {
+                    match tokio::time::timeout_at(claim_by, reader.read(&mut chunk)).await {
                         Ok(read) => read,
                         Err(_) => return "no session claimed the connection",
                     }
                 };
-                let Ok(len) = len else { return "closed by the peer" };
-                let Some(data) = buf.get(..len) else { continue };
-                if let Some(id) = dispatch(data, remote, local)
-                    && !claimed
-                {
-                    claimed = true;
-                    self.claim(remote, id);
+                let Some(bytes) = read.ok().filter(|n| *n > 0).and_then(|n| chunk.get(..n)) else {
+                    return "closed by the peer";
+                };
+                deframer.push(bytes);
+                while let Some(data) = deframer.frame() {
+                    if let Some(id) = dispatch(data, remote, local)
+                        && !claimed
+                    {
+                        claimed = true;
+                        self.claim(remote, id);
+                    }
                 }
             }
         };
