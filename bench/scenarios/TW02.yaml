@@ -1,0 +1,31 @@
+id: TW02
+title: A browser's microphone to a camera's speaker - tone bursts from headless Edge, a camera that takes A-law and one that takes only L16 or only AAC
+measures: [mic_latency, talk_fidelity, talk_loss, cpu, feature_win]
+status: ready
+notes: >
+  F12D3. Headless Edge opens a fake microphone that plays a WAV of tone bursts (clients/mic_bench.mjs: 200 ms of 1 kHz every
+  second after a lead of one second), sends it over WebRTC to the contender through go2rtc's WebSocket dialect (the page both
+  servers serve: an audio line that only sends) and the speaker camera fixture (cams/speaker.py) records what reaches its
+  speaker. One browser run and one contender start for each speaker format. A-law: both servers pass the sound through, the
+  rows are compared. L16 and AAC: go2rtc converts nothing and answers "codecs not matched" (measured: the camera hears nothing);
+  oxrtc adapts in process, so its row is its own - listed as a feature win, never as a tie. Measured: the latency from the
+  page speaking a burst (the fake device starts its file when the page opens it) to the packet that holds its onset arriving at
+  the camera, relative between contenders because the same browser is in both; the tone's signal to noise ratio; loss and
+  reordering; the pace; the server tree's CPU. Smoke run only here (--duration 20), never reported; the absolute figure of the
+  page's own clock is clients/mic_probe.mjs of F12B4 (not landed when this was written). MediaMTX has no microphone line.
+duration_s: 150
+cameras:
+  count: 1
+  profile: {codec: h264, width: 320, height: 240, fps: "25", gop: 25, bitrate: 200k, audio: pcma}
+family:
+  kind: talk_mic
+  calibrate: []
+talk:
+  speaker: pcma
+  freq: 1000
+mic:
+  modes: [pcma, l16, aac]
+  seconds: 30
+  freq: 1000
+  burst_ms: 200
+  gap_ms: 800
