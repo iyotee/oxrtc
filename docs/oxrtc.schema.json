@@ -3590,6 +3590,11 @@
     "sources": {
       "additionalProperties": false,
       "properties": {
+        "hls_allow_private_targets": {
+          "default": false,
+          "description": "an HLS playlist may name a target in a more private network than itself",
+          "type": "boolean"
+        },
         "max_listeners": {
           "default": 64,
           "description": "listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does",

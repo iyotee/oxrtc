@@ -73,14 +73,28 @@ where
     Err(why)
 }
 
-/// A connection to `host:port`, within `total`.
-pub async fn connect(host: &str, port: u16, total: Duration) -> Result<TcpStream, String> {
+/// Every address `host:port` resolves to, within `total`, the families
+/// alternating ([`alternate`]). A name is resolved once: a caller that
+/// inspects the addresses connects to them with [`connect_addrs`], never to
+/// the name again (DNS rebinding answers a second lookup differently).
+pub async fn resolve(host: &str, port: u16, total: Duration) -> Result<Vec<SocketAddr>, String> {
     let resolved = tokio::time::timeout(total, tokio::net::lookup_host((host, port)))
         .await
         .map_err(|_| format!("resolving took over {}s", total.as_secs()))?
         .map_err(|e| e.to_string())?;
-    let addrs = alternate(resolved.collect());
-    first_that_connects(&addrs, total, slice(total), TcpStream::connect).await
+    Ok(alternate(resolved.collect()))
+}
+
+/// A connection to the first of `addrs` that answers, within `total`, each
+/// but the last given a share of it.
+pub async fn connect_addrs(addrs: &[SocketAddr], total: Duration) -> Result<TcpStream, String> {
+    first_that_connects(addrs, total, slice(total), TcpStream::connect).await
+}
+
+/// A connection to `host:port`, within `total`.
+pub async fn connect(host: &str, port: u16, total: Duration) -> Result<TcpStream, String> {
+    let addrs = resolve(host, port, total).await?;
+    connect_addrs(&addrs, total).await
 }
 
 #[cfg(test)]

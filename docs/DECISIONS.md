@@ -13220,6 +13220,51 @@ and OBS-style and FFmpeg-style requests (WHIPE6's captures are not replayed agai
 behind `/whip` (the binary's `NoPublishers` still answers; WHIPE2's `accept_publisher` is not wired into the API's
 trait); names with slashes (`cam/sub`) and a page for a stream that does not exist yet.
 
+## D238 - An HLS playlist may not send the source's client further inward than itself (HSEN2, 2026-12-30)
+
+**Measured on the reference binaries** (go2rtc 1.9.15, MediaMTX 1.21.3, 2026-12-30, on this PC): a playlist served
+by a stand-in origin on this PC's LAN address (a private address) naming `http://127.0.0.1:<port>/inward-segment-1.ts`
+and `file:///C:/Windows/win.ini`, with a second server on 127.0.0.1 counting what reaches it. go2rtc (`streams: x:
+http://<lan>:<port>/live.m3u8`, pulled by `GET /api/stream.mp4?src=x`) and MediaMTX (`source:
+http://<lan>:<port>/live.m3u8`, `sourceOnDemand: no`) each requested the loopback segment, once, within 9 s: neither
+looks at where a URL a playlist names points. MediaMTX also followed a `302` from the same origin to
+`http://127.0.0.1:<port>/redirected.m3u8` (one request at the loopback server); go2rtc's run of the redirect did not
+reach the origin before the window closed (not observed, not a claim). Neither run showed a request for the `file:` URL
+within the window: the first segment's failure came first. go2rtc's log then printed a Go panic stack for the garbage
+it had been given (observed, not analysed). The probe is `ssrf_probe.py` of the lane's scratch (stand-in origins,
+both binaries, one run per playlist).
+
+**The decision.** A target may not be in a more private class than the playlist that named it, the class being a
+property of the ADDRESS the connection goes to, not of the URL's text. `oxrtc_net::classify` orders `Public <
+Private < LinkLocal < Loopback`: private is RFC 1918, unique-local, shared 100.64/10 and every range no route reaches
+(multicast, documentation, benchmarking, reserved); link-local is 169.254/16, `fe80::/10` and the metadata services
+(169.254.169.254, `fd00:ec2::254`, Azure's 168.63.129.16, Alibaba's 100.100.100.200); loopback is 127/8, `0/8`, `::1` and
+`::`. An IPv4 address carried by an IPv6 one (mapped, NAT64, the compatible form, 6to4, Teredo with the more private of its
+two) takes the class of the IPv4 address. The URL parser reads the decimal, octal and hexadecimal spellings of an IPv4
+address as the address (checked by a table of 60 spellings through the real client), a name under `localhost` is
+loopback before any resolver is asked, and a name is resolved ONCE per connection: `oxrtc_net::resolve` gives the
+addresses, the policy keeps those inside the ceiling, `oxrtc_net::connect_addrs` connects to them and to nothing else
+(DNS rebinding finds no second lookup). A connection kept in the pool carries its address and is checked again for the
+playlist that asks for it. The ceiling of a request is the class of the reply of the playlist that named it
+(`Reply::peer_class`, `Request::reference`); the source's own URL is never refused (the operator wrote it) and what a
+redirect from it reaches is bounded by the class it answered from. This server's own API, RTSP and WebRTC ports are
+refused on loopback, on the non-loopback addresses they are bound to and, for a listener on `0.0.0.0` or `[::]`, on every
+address of this host (asked of the system, by binding to it), whatever the class, unless the playlist is itself on
+loopback. `sources.hls_allow_private_targets` (default `false`) and `#allow_private` on one source lift the
+class ceiling, never the own-listener rule. `httpx://` is go2rtc's `https://` with the certificate unchecked
+(`internal/http/http.go`): the scheme is accepted and read as `https` with `#insecure`. `#fingerprint` and `#insecure`
+were already in HSEN1's client (D67); TLS 1.2 is the floor of rustls, which has no earlier version.
+
+**Why this and not the others.** Refusing by the text of the URL (no `127.`) misses `2130706433`, `[::ffff:7f00:1]`, a
+name that resolves inward and a rebinding answer; refusing every private address breaks the LAN camera whose playlist
+names its own LAN. The relative rule keeps both. Connecting to the inspected addresses, not the name, is what makes the
+check bind the connection.
+
+**Not done here** (the engine, HSEN3, calls it): the scheme check and `redact_uri` of HSPL4 (not landed when this
+step was written: the client refuses a non-HTTP scheme in `get`, `Unsupported`); the engine passing `reference` from each
+playlist's reply to the URLs it names. The TLS controls are proven without the engine, on a self-signed MediaMTX
+1.21.3 serving HLS over TLS (`tests/hls_mediamtx_tls.rs`).
+
 ## D233 - What publishers write in an ANNOUNCE is put right before it is read, a static payload type needs no rtpmap, and Motion JPEG is published (F13P3, 2026-12-30)
 
 F13P3. D182 let any authenticated client publish; this is what real clients send. A corpus of eleven recorded SDPs

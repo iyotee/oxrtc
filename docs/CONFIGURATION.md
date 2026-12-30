@@ -1198,13 +1198,14 @@ unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
 `rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp)),
 and so do `udp://` and `udp+mpegts://` ([SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts));
-the other sockets of the family follow. The two keys are read, bounded and
+the other sockets of the family follow. The keys are read, bounded and
 refused out of range, and the listening sources take their buffer and their
 slot from them.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
 | `sources.udp_read_buffer_kib` | KiB | `4096` | 0 to 262144 | the receive buffer asked for each UDP listener: 4 MiB holds about 1.6 s of a 20 Mbit/s stream while the server is busy elsewhere. `0` leaves the operating system's (MediaMTX's default, 208 KiB on Linux, 64 KiB on Windows). The size the system granted is read back and a warning names both when it holds less than asked (Linux caps the ask at `net.core.rmem_max` and reports twice what it holds, which is halved before it is compared: raise that limit, or the buffer stays at its value). The buffer is the system's, not the process's: its worst case, with every listener flooded, is this key times `sources.max_listeners` (256 MiB at the defaults) |
+| `sources.hls_allow_private_targets` | bool | `false` | `true`, `false` | (**oxrtc only**, D238) an HLS playlist may name a target in a more private network than itself: a playlist read from a public address that names a LAN, loopback, link-local (169.254.169.254, the cloud metadata address) or this server's own listener is refused with `target in a more private network than the playlist (<class>)`. Neither go2rtc 1.9.15 nor MediaMTX 1.21.3 guards the URLs a playlist names. A source says `#allow_private` for itself; the source's own URL is never refused, and this server's own API, RTSP and WebRTC ports stay refused on any setting unless the playlist is itself on loopback |
 | `sources.max_listeners` | count | `64` | 1 to 1024 | listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does. A listener holds its port whether or not a sender sends, so an unbounded list of them would bind every port of the host |
 
 A UDP listener never sends, so it cannot be used to amplify; it has no
@@ -1221,6 +1222,7 @@ port, as with MediaMTX: name the address the sender uses where that matters.
 sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
+  hls_allow_private_targets: false   # an HLS playlist may not point inward
 ```
 
 ## `playback:` - recordings over HTTP (F19)
