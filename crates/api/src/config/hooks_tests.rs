@@ -84,7 +84,7 @@ fn a_stream_hook_is_a_rule_and_mediamtxs_camel_case_name_is_the_same_key() {
 
 #[test]
 fn a_command_and_a_gate_are_refused_naming_the_key_and_never_the_value() {
-    let said = refused("streams:\n  cam1:\n    runOnRead: curl -d SECRETARG http://x/$MTX_PATH\n");
+    let said = refused("streams:\n  cam1:\n    runOnRead: curl -k http://x/$MTX_PATH?t=SECRETARG\n");
     assert!(said.contains("streams.cam1.runOnRead") && said.contains("curl"), "{said}");
     assert!(!said.contains("SECRETARG"), "{said}");
     let said = refused("streams:\n  cam1:\n    on_demand: http://h/wake\n");

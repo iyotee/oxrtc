@@ -30,7 +30,7 @@ oxrtc-net.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util", "net", "io-util"] }
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util", "net", "io-util", "process"] }
 
 [lints]
 workspace = true
