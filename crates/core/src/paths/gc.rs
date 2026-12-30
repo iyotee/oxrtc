@@ -2,7 +2,9 @@
 //! once a second, removes a stream made from the path table that nothing has
 //! used for `sourceOnDemandCloseAfter` (at least 5 s). Nothing uses it when it
 //! has no consumer (viewer, reader, preload, talk line), no source read
-//! through an alias, and no publisher.
+//! through an alias, and no publisher. A stream under the operator's maintenance
+//! slate (`Hub::force_gap`) stays until the slate is lifted or ends: removed, it
+//! would come back showing the camera to the next reader.
 //!
 //! MediaMTX 1.21.3 keeps a path made from a pattern with an on-demand source
 //! for the close delay of its source, then removes it (measured, plan M6);
@@ -34,7 +36,7 @@ impl Hub {
             let Some(stream) = held.filter(|stream| self.get(name).is_some_and(|at| Arc::ptr_eq(&at, stream))) else {
                 return false;
             };
-            if stream.in_use() {
+            if stream.in_use() || self.forced_gap(name).is_some() {
                 dynamic.idle_since = None;
                 return true;
             }

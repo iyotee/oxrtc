@@ -3,8 +3,10 @@
 //! bounds, without a panic.
 
 mod hls;
+mod target;
 
 pub use hls::hls_http_head_bytes;
+pub use target::hls_target_bytes;
 
 use crate::multipart::{Parser, body_of};
 

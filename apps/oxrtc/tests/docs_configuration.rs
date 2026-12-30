@@ -343,6 +343,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("sources.hls_allow_private_targets", s(&false)),
         ("playback.listen", None),
         ("playback.tls_listen", None),
         ("playback.tls_cert", None),
