@@ -7607,13 +7607,16 @@ loopback ports; go2rtc 1.9.15 measured by the F21 planner on 2026-12-01):
    a million answered whole): an unbounded page is a way to make one request cost what listing everything costs. A
    larger value is refused, not clamped, so a client that depends on a wider page knows it was not answered as asked.
    A page past the end is empty, not an error (MediaMTX's own).
-4. *A stream's three states are MediaMTX's* (`ready`: a source delivers tracks now; `available`: one has and may
-   again; `online`: it exists), plus what its `tracks2` carries in `snake_case` and flat (`width`, `height`, `profile`
-   and `level` in MediaMTX's words for H.264, read from the track's own SPS by the code that already sizes the
-   transcode, plus the RFC 6381 `codec_string`), `source` (type and place), the bytes in and out and the frames in
-   error. Not yet, and named in the ROADMAP: MediaMTX's `readyTime`, `availableTime`, `onlineTime` (the hub does not
-   date a stream's states) and `readers[{type,id}]` (they need the sessions registry of F21O1/F21C2 for an id that
-   means something). Sources' URLs are redacted by the same function as every other route.
+4. *A stream says `available` and `online`, the words of `GET /api/streams`* (D215's one definition in the hub),
+   beside what its `tracks2` carries in `snake_case` and flat (`width`, `height`, `profile` and `level` in MediaMTX's
+   words for H.264, read from the track's own SPS by the code that already sizes the transcode, plus the RFC 6381
+   `codec_string`), `source` (type and place), the bytes in and out and the frames in error. Corrected on 2026-12-30:
+   the first version answered one `state` word of its own definition, which called a camera that could not be reached
+   `online` and one being retried `available`; neither is readable. `/api/v1` does not take MediaMTX's meaning of
+   `online` (a source is configured: a camera nobody has ever reached says `true`, measured), which `/v3/paths` keeps
+   for MediaMTX's clients. Not yet, and named in the ROADMAP: MediaMTX's `readyTime`, `availableTime`, `onlineTime`
+   (the hub does not date a stream's states) and `readers[{type,id}]` (they need the sessions registry of
+   F21O1/F21C2 for an id that means something). Sources' URLs are redacted by the same function as every other route.
 5. *One authorization seam, `control_v1::authz`.* `Action {Read, Kick, ConfigRead, ConfigWrite, Metrics, Profile}`
    and one call per route. Today it reads the `api.allow_*` keys; F20 (users, permissions per action and path) replaces
    its body without touching a route. Neither reference has such a seam: MediaMTX's internal users are matched route
@@ -7627,7 +7630,8 @@ loopback ports; go2rtc 1.9.15 measured by the F21 planner on 2026-12-01):
    by fresh ones with the same drivers and specs (the mechanism a `publisher:` client leaving already uses), so its
    readers stay and take the new run's next keyframe, and the camera that rebooted is reached without waiting for
    its stall timeout. An alias restarts nothing of its own.
-8. *`GET /api/v1/limits`* lists every bound the API and the hub enforce, with the use where the server counts one: the
+8. *`GET /api/v1/limits`* lists the bounds of the hub and of the API's pools, the output memory budget among them, with the use where the server
+   counts one: the
    "everything bounded" view neither reference has. *`GET /api/v1/listeners`* lists, for now, the pools the API crate
    itself bounds (websocket, MP4, HLS); the RTSP, RTMP, SRT and WebRTC listeners join it through the core's
    `ListenerSource` (F21O1), because only the binary knows them.

@@ -138,7 +138,12 @@ impl fmt::Debug for Credentials<'_> {
 pub fn parse_rejection(description: &str) -> Rejection {
     let text = bounded(description);
     let Some(query) = text.find("?reason=").and_then(|at| text.get(at + 1..)) else {
-        return Rejection::Unsupported;
+        // The first answer of an FMS or a Wowza names only the scheme
+        // (`code=403 need auth; authmod=adobe`): the client says who it is.
+        if !text.contains("code=403 need auth") {
+            return Rejection::Unsupported;
+        }
+        return who_are_you(text);
     };
     let Some(fields) = Fields::parse(query) else { return Rejection::Unsupported };
     match fields.get("reason") {
@@ -163,6 +168,19 @@ pub fn parse_rejection(description: &str) -> Rejection {
         "nosuchuser" => Rejection::Failed(Failure::NoSuchUser),
         "" => Rejection::Unsupported,
         other => Rejection::Failed(Failure::Other(other.to_owned())),
+    }
+}
+
+/// The challenge with nothing in it, of the scheme `text` names.
+fn who_are_you(text: &str) -> Rejection {
+    let empty = String::new;
+    if text.contains("authmod=adobe") {
+        let challenge = AdobeChallenge { user: empty(), salt: empty(), challenge: empty(), opaque: empty() };
+        Rejection::NeedAuth(Challenge::Adobe(challenge))
+    } else if text.contains("authmod=llnw") {
+        Rejection::NeedAuth(Challenge::Llnw(LlnwChallenge { user: empty(), nonce: empty() }))
+    } else {
+        Rejection::Unsupported
     }
 }
 

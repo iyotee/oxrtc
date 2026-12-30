@@ -8,7 +8,8 @@ use proptest::prelude::*;
 
 use crate::challenge::fuzzing::rejection_invariants;
 use crate::chunk::ChunkWriter;
-use crate::fuzzing::{chunk_bytes, commands_bytes, handshake_bytes};
+use crate::fuzzing::{chunk_bytes, client_bytes, commands_bytes, handshake_bytes};
+use crate::reply;
 use crate::handshake::{ClientHandshake, Scheme};
 use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
 use crate::url::fuzzing::url_invariants;
@@ -131,6 +132,25 @@ proptest! {
     }
 
     #[test]
+    fn client_random_bytes(data in proptest::collection::vec(any::<u8>(), 0..600)) {
+        prop_assert_eq!(client_bytes(&data), Ok(()));
+    }
+
+    /// A server's answers in any order and any number, as the chunk stream.
+    #[test]
+    fn client_answers_in_any_order(
+        step in any::<u8>(),
+        said in proptest::collection::vec(0usize..8, 0..24),
+    ) {
+        let mut data = vec![step];
+        let mut writer = ChunkWriter::default();
+        for which in said {
+            writer.write(&answers()[which], &mut data).unwrap();
+        }
+        prop_assert_eq!(client_bytes(&data), Ok(()));
+    }
+
+    #[test]
     fn rejection_random_text(text in ".{0,400}") {
         prop_assert_eq!(rejection_invariants(&text), Ok(()));
     }
@@ -183,6 +203,30 @@ fn session() -> Vec<u8> {
     wire
 }
 
+/// What a server says to a player, one of each kind.
+fn answers() -> [Message; 8] {
+    [
+        Control::SetChunkSize(4096).message(),
+        reply::connect_result(1.0, 0, None),
+        reply::error(1.0, "NetConnection.Connect.Rejected", "code=403 need auth; authmod=adobe"),
+        reply::stream_created(2.0, 1),
+        reply::status(1, reply::Level::Status, "NetStream.Play.Start", ""),
+        reply::status(1, reply::Level::Error, "NetStream.Play.StreamNotFound", "no"),
+        reply::status(1, reply::Level::Status, "NetStream.Play.UnpublishNotify", ""),
+        Control::UserControl(UserControl::PingRequest(7)).message(),
+    ]
+}
+
+/// The order a server that serves a stream says them in, as a seed.
+fn player_session(order: &[usize]) -> Vec<u8> {
+    let mut data = vec![64];
+    let mut writer = ChunkWriter::default();
+    for &which in order {
+        writer.write(&answers()[which], &mut data).unwrap();
+    }
+    data
+}
+
 fn seed_dir(target: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target)
 }
@@ -214,6 +258,9 @@ fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     }
     record(&mut commands, 0, 0, 0, &[7, 9, 0, 1]);
     vec![
+        ("rtmp_client_replies", "played", player_session(&[0, 1, 3, 4, 7, 6])),
+        ("rtmp_client_replies", "rejected", player_session(&[2])),
+        ("rtmp_client_replies", "missing", player_session(&[1, 3, 5])),
         ("rtmp_commands", "session", commands),
         ("rtmp_handshake", "plain", plain),
         ("rtmp_handshake", "digest", digest),
@@ -264,6 +311,7 @@ fn the_committed_seeds_pass() {
         ("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>),
         ("rtmp_chunks", chunk_bytes),
         ("rtmp_commands", commands_bytes),
+        ("rtmp_client_replies", client_bytes),
     ] {
         let dir = seed_dir(target);
         let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();

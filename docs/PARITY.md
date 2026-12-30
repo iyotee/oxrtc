@@ -57,7 +57,7 @@ it; reopened on the first request).
 | HTTP MJPEG (multipart), JPEG polled | yes | no (through FFmpeg) | done | - |
 | HTTP/TCP raw streams: FLV, MPEG-TS, H.264/H.265 bitstream, ADTS, WAV, Y4M | yes | MPEG-TS (UDP), RTP (UDP) | partial: MPEG-TS over UDP (`udp://`, `udp+mpegts://`, F14 RAWNET3, D210) and RTP over UDP (`rtp://`, RAWNET2, D172); TCP, HTTP and Unix sockets follow in F14 | M6 |
 | HLS as a source | yes (poor, by its own word) | yes | through FFmpeg (`ffmpeg:...m3u8`, proven on MPEG-TS, fMP4, AES-128, a master and an ended playlist, with its own `hls` template: D223) | native: M6 (HSEN) |
-| RTMP pull | yes | yes | no | M6 |
+| RTMP pull | yes (H.264, AAC) | yes (with a `sourceFingerprint`) | yes (F10 CLI3): `rtmp`, `rtmps`, `rtmpx`, H.264 and H.265 (Enhanced RTMP), AAC, G.711, MP3, PCM, Adobe and Limelight authentication, a certificate pinned or checked by name; not yet AV1, VP9, Opus over Enhanced RTMP (F10 FMT5) | M6 |
 | SRT pull | no | yes | no | M6 |
 | WebRTC pull (WHEP, go2rtc WebSocket, vendor signalling: Kinesis, OpenIPC, Creality, SwitchBot, Wyze bridge) | yes | WHEP | partly: the three spellings, every fragment and the driver are read and listed (F29 WH1, D103); WHEP in full as a client (F29 WH2, D174: OPTIONS, Link ICE servers, bearer and Basic, trickle PATCH, DELETE, pin, bounded redirects), pulled from MediaMTX and go2rtc on the real path; go2rtc's WebSocket (F29 WS2, D197) and Amazon Kinesis as a viewer (F29 WS3, D222) are built; the other vendor dialects are not | M6 (WHEP, go2rtc WS), M8 (vendor) |
 | Media over QUIC pull | no | yes | no | M10 |

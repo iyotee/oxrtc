@@ -8,6 +8,7 @@
 use bytes::Bytes;
 use oxrtc_codec::mpa;
 use oxrtc_core::aac::AudioConfig;
+use oxrtc_core::frame::{h264_is_keyframe, h265_is_keyframe};
 use oxrtc_core::{Codec, CodecParams, Frame, MediaKind, TrackInfo};
 
 use crate::config_record::{Record, parse_avcc, parse_hvcc};
@@ -38,6 +39,15 @@ impl TagDemuxer {
                     self.counters.invalid_frames += 1;
                     return Ok(());
                 };
+                // MediaMTX 1.21.3 (gortmplib) writes its Enhanced RTMP H.265
+                // frames with no frame type at all: the NAL units say what
+                // the header does not.
+                let keyframe = keyframe
+                    || match codec {
+                        Codec::H264 => h264_is_keyframe(&data),
+                        Codec::H265 => h265_is_keyframe(&data),
+                        _ => false,
+                    };
                 if !slot.started {
                     if !keyframe {
                         self.counters.frames_before_keyframe += 1;

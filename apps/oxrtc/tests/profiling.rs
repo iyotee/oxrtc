@@ -74,7 +74,7 @@ async fn the_profiler_on_its_own_listener_profiles_a_running_server_and_names_wh
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let item = Request::new("GET", "/api/v1/streams/cam").auth(USER, PASS).send(api).await.json();
-        if item["state"] == "ready"
+        if item["online"] == true
             && item["consumers"].as_object().is_some_and(|c| c.values().filter_map(|n| n.as_u64()).sum::<u64>() >= 5)
         {
             break;

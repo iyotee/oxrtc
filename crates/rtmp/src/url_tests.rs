@@ -93,7 +93,7 @@ fn a_lone_segment_is_the_application_with_no_key() {
     let u = parse("rtmp://host/live");
     assert_eq!(u.app(), "live");
     assert_eq!(u.key(), "");
-    assert_eq!(u.play_path(), "live");
+    assert_eq!(u.play_path(), "");
 }
 
 #[test]
@@ -118,9 +118,9 @@ fn tc_url_carries_no_key_and_no_credential() {
 }
 
 #[test]
-fn play_path_joins_app_and_key_back() {
+fn play_path_is_the_key_alone_as_ffmpeg_sends_it() {
     let u = parse("rtmp://host/app/the-key");
-    assert_eq!(u.play_path(), "app/the-key");
+    assert_eq!(u.play_path(), "the-key");
 }
 
 #[test]
