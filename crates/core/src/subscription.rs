@@ -214,6 +214,7 @@ impl Subscription {
             // The deadline passed and nothing was resolved: no track list
             // will be sent (a later one would only follow a first).
             if self.deadline.is_none() && self.tracks.is_none() {
+                self.stream.demand_timed_out();
                 return Err(SubEnd::NoTracks);
             }
             if self.routes.is_empty() && self.reselection.is_none() {

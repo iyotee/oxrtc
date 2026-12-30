@@ -137,9 +137,10 @@ impl Vp9 {
 
     /// The picture as one unit: its only layer frame, or the layer frames in a
     /// superframe.
-    fn unit(&self) -> Result<Vec<u8>, String> {
+    fn unit(&mut self) -> Result<Vec<u8>, String> {
         if self.ends.len() <= 1 {
-            return Ok(self.held.clone());
+            // The one layer frame is the unit as it is: no copy of a key frame's bytes.
+            return Ok(std::mem::take(&mut self.held));
         }
         let mut frames: Vec<&[u8]> = Vec::with_capacity(self.ends.len());
         let mut start = 0usize;

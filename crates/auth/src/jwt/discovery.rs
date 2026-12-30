@@ -65,7 +65,7 @@ impl Origin {
             let host = inner.get(..close).ok_or(DiscoveryError::BadUrl)?;
             let after = inner.get(close + 1..).ok_or(DiscoveryError::BadUrl)?;
             let port = match after.strip_prefix(':') {
-                Some(digits) => digits.parse().map_err(|_| DiscoveryError::BadUrl)?,
+                Some(digits) => port_of(digits)?,
                 None if after.is_empty() => default,
                 None => return Err(DiscoveryError::BadUrl),
             };
@@ -73,7 +73,7 @@ impl Origin {
         } else {
             match authority.rsplit_once(':') {
                 Some((host, _)) if host.contains(':') => return Err(DiscoveryError::BadUrl),
-                Some((host, digits)) => (host, digits.parse().map_err(|_| DiscoveryError::BadUrl)?),
+                Some((host, digits)) => (host, port_of(digits)?),
                 None => (authority, default),
             }
         };
@@ -82,6 +82,15 @@ impl Origin {
         }
         Ok(Self { https, host: host.to_ascii_lowercase(), port })
     }
+}
+
+/// A port is decimal digits and nothing else (`u16::from_str` also takes a
+/// leading `+`, which another parser may read differently).
+fn port_of(digits: &str) -> Result<u16, DiscoveryError> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(DiscoveryError::BadUrl);
+    }
+    digits.parse().map_err(|_| DiscoveryError::BadUrl)
 }
 
 fn strip_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
@@ -106,6 +115,11 @@ pub fn jwks_uri(document: &[u8], issuer: &str) -> Result<String, DiscoveryError>
         return Err(DiscoveryError::IssuerMismatch);
     }
     let uri = map.get("jwks_uri").and_then(|value| value.as_str()).ok_or(DiscoveryError::NoJwksUri)?;
+    // the address is written into a request line: one line of visible ASCII, no
+    // fragment, no backslash (a parser that reads it as a slash moves the host)
+    if uri.bytes().any(|byte| !byte.is_ascii_graphic() || byte == b'\\' || byte == b'#') {
+        return Err(DiscoveryError::NoJwksUri);
+    }
     let theirs = Origin::of(uri).map_err(|_| DiscoveryError::NoJwksUri)?;
     if theirs != Origin::of(issuer)? {
         return Err(DiscoveryError::OtherOrigin);
@@ -142,6 +156,26 @@ mod tests {
             "",
         ] {
             assert_eq!(Origin::of(url), Err(DiscoveryError::BadUrl), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_port_is_digits_only_and_a_jwks_uri_is_one_clean_line() {
+        assert_eq!(Origin::of("https://idp.example:+443/"), Err(DiscoveryError::BadUrl));
+        assert_eq!(Origin::of("https://idp.example:-1/"), Err(DiscoveryError::BadUrl));
+        let issuer = "https://idp.example";
+        for uri in [
+            "https://idp.example/certs\r\nX-Evil: 1",
+            "https://idp.example/certs HTTP/1.1\r\n",
+            "https://idp.example/a b",
+            "https://idp.example/a\tb",
+            "https://idp.example/a\\b",
+            "https://idp.example/a#frag",
+            "https://idp.example\\.evil.example/",
+            "https://idp.example/\u{7f}",
+        ] {
+            let document = format!(r#"{{"issuer":"{issuer}","jwks_uri":{}}}"#, serde_json::Value::from(uri));
+            assert_eq!(jwks_uri(document.as_bytes(), issuer), Err(DiscoveryError::NoJwksUri), "{uri:?}");
         }
     }
 

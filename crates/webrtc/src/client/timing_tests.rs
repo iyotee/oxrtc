@@ -128,3 +128,56 @@ fn a_report_whose_rtp_time_is_near_the_wrap_is_placed_next_to_the_unit_being_del
     let date = audio.date(now_time);
     assert_eq!(date, i64::try_from(now_time - (u64::from(u32::MAX) - 100)).unwrap());
 }
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn cases() -> u32 {
+        std::env::var("OXRTC_PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(1000)
+    }
+
+    /// What a publisher can do to a line: a unit some ticks on (or a sender that jumped, up to the
+    /// whole 32-bit clock), and a report of any NTP time and any RTP time beside it.
+    /// A line (false: the first), the step of its RTP time, and the report beside the unit, if any.
+    type Event = (bool, u64, Option<(i64, u32)>);
+
+    fn events() -> impl Strategy<Value = Vec<Event>> {
+        let step = prop_oneof![8 => 0u64..200_000, 1 => 0u64..(1 << 32)];
+        let report = prop::option::weighted(0.3, (-(1i64 << 40)..(1i64 << 40), any::<u32>()));
+        prop::collection::vec((any::<bool>(), step, report), 1..200)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+        /// Whatever a publisher's units and reports are, each line's dates never run backwards, never
+        /// run faster than a tenth over the RTP clock, and a report moves the line by at most
+        /// `MAX_ALIGNMENT` from its arrival dates; nothing overflows.
+        #[test]
+        fn the_dates_are_monotonic_bounded_and_the_move_is_capped(events in events()) {
+            let mut reference = Reference::default();
+            let mut lines = [Timing::new(VIDEO, 7, 0), Timing::new(AUDIO, 1 << 31, 480)];
+            let mut times = [7u64, 1 << 31];
+            let mut dates = [lines[0].date(7), lines[1].date(1 << 31)];
+            for (which, step, report) in events {
+                let at = usize::from(which);
+                times[at] = times[at].wrapping_add(step);
+                let date = lines[at].date(times[at]);
+                let step = i64::try_from(step).unwrap();
+                prop_assert!(date >= dates[at], "went back: {} after {}", date, dates[at]);
+                prop_assert!(date - dates[at] <= step + step / SLEW_DIVISOR + 2, "ran away by {}", date - dates[at]);
+                dates[at] = date;
+                if let Some((ms, rtp)) = report {
+                    let ntp = UNIX_EPOCH + Duration::from_secs(1 << 33) + Duration::from_millis(1 << 41);
+                    let ntp = if ms >= 0 { ntp + Duration::from_millis(ms.unsigned_abs()) } else { ntp - Duration::from_millis(ms.unsigned_abs()) };
+                    reference.align(&mut lines[at], Report { ntp, rtp }, times[at]);
+                }
+                let limit = i64::from(lines[at].clock_rate()) * i64::try_from(MAX_ALIGNMENT.as_secs()).unwrap();
+                prop_assert!(lines[at].target.abs() <= limit, "target {} past the cap {}", lines[at].target, limit);
+                prop_assert!(lines[at].offset.abs() <= limit, "offset {} past the cap {}", lines[at].offset, limit);
+            }
+        }
+    }
+}
