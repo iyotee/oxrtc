@@ -102,7 +102,7 @@ impl Go2rtc {
              ffmpeg:\n  bin: \"{ffmpeg}\"\n\
              streams:\n  cam:\n\
              \x20   - \"ffmpeg:virtual?video=testsrc&size=720#video=h264\"\n\
-             \x20   - \"exec:{ffmpeg} -hide_banner -loglevel error -f alaw -ar 8000 -i - -f wav capture.wav#backchannel=1#audio=alaw/8000\"\n"
+             \x20   - \"exec:{ffmpeg} -hide_banner -loglevel error -f alaw -ar 8000 -i - -f wav -flush_packets 1 capture.wav#backchannel=1#audio=alaw/8000\"\n"
         );
         let path = dir.join("go2rtc.yaml");
         std::fs::write(&path, config).unwrap();
@@ -129,8 +129,11 @@ impl Go2rtc {
         Self { child, dir, port: rtsp }
     }
 
-    /// Stops go2rtc; the FFmpeg it started sees its input end and finishes the file.
-    async fn stop(mut self) -> Vec<u8> {
+    /// Stops go2rtc. The FFmpeg it started may be killed before it ends its file
+    /// (go2rtc on Linux does), hence `-flush_packets`: what it was sent is on
+    /// the disk already, without it a killed FFmpeg leaves an empty file.
+    /// The file, and go2rtc's log for a failure to show.
+    async fn stop(mut self) -> (Vec<u8>, String) {
         let _ = self.child.kill().await;
         let capture = self.dir.join("capture.wav");
         let mut last = 0;
@@ -143,13 +146,14 @@ impl Go2rtc {
             last = size;
         }
         let wav = std::fs::read(&capture).unwrap_or_default();
+        let log = std::fs::read_to_string(self.dir.join("go2rtc.log")).unwrap_or_default();
         for _ in 0..50 {
             if std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        wav
+        (wav, log)
     }
 }
 
@@ -183,7 +187,8 @@ async fn ten_seconds_of_a_tone_reach_go2rtcs_speaker_producer_whole() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     drop(line);
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let wav = camera.stop().await;
+    let (wav, log) = camera.stop().await;
+    assert!(wav.len() > 44, "the speaker's FFmpeg wrote {} bytes; go2rtc said:\n{log}", wav.len());
     let samples = samples_of(&wav);
     let seconds = samples.len() as f64 / 8000.0;
     eprintln!("MEASURE go2rtc's capture of {SECONDS} s sent: {seconds:.3} s");

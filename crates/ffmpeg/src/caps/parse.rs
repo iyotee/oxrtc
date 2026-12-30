@@ -15,6 +15,14 @@ pub(crate) const MAX_NAMES: usize = 4096;
 /// Longest name kept.
 pub(crate) const MAX_NAME: usize = 64;
 
+/// Whether the option listing of the HLS demuxer (`-h demuxer=hls`) has
+/// `option`; `None` when the text is not that listing (an FFmpeg built without
+/// the demuxer says `Unknown format`).
+pub(crate) fn hls_option(text: &str, option: &str) -> Option<bool> {
+    let listed = |name: &str| text.lines().any(|line| line.split_whitespace().next() == Some(name));
+    listed("-live_start_index").then(|| listed(option))
+}
+
 /// A name FFmpeg could have written.
 fn is_name(word: &str) -> bool {
     !word.is_empty()

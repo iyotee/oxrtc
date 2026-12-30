@@ -30,6 +30,13 @@ async fn socket() -> Arc<UdpSocket> {
     Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap())
 }
 
+/// Two sockets, the lower port first: a `Transport` range runs upwards, and
+/// Linux hands ports out in no order.
+async fn pair() -> (Arc<UdpSocket>, Arc<UdpSocket>) {
+    let (a, b) = (socket().await, socket().await);
+    if port(&a) < port(&b) { (a, b) } else { (b, a) }
+}
+
 fn port(socket: &UdpSocket) -> u16 {
     socket.local_addr().unwrap().port()
 }
@@ -104,8 +111,8 @@ async fn relay(server: SocketAddr, every: u32) -> Relay {
                     if !request.ends_with('\n') { continue }
                     if request.starts_with("Transport:") {
                         // Towards the server: RTP and RTCP; towards the publisher: the same.
-                        let up = (socket().await, socket().await);
-                        let down = (socket().await, socket().await);
+                        let up = pair().await;
+                        let down = pair().await;
                         asked = Some((ports(&request, "client_port"), up.clone(), down));
                         request = with_ports(&request, "client_port", (port(&up.0), port(&up.1)));
                     }
@@ -152,7 +159,8 @@ async fn serving(hub: &Arc<Hub>) -> Running {
 
 /// A reader of `cam`, once its publisher has published.
 async fn reader(hub: &Hub) -> Subscription {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    // FFmpeg's start and its encoder's, on a machine that runs other tests.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(stream) = hub.get("cam")
             && let Ok(sub) = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await

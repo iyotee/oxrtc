@@ -40,6 +40,8 @@ env:
   GO2RTC_SHA256_LINUX_AMD64: "20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712"
   GO2RTC_SHA256_LINUX_ARM64: "af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763"
   GO2RTC_SHA256_WIN64_ZIP: "5b448fc90f15c925406d8da0984301985e385050222c1c2bbdf0a76fe4b1e9cb"
+  # Drives the runner's Edge in the browser tests; the bench's version.
+  PLAYWRIGHT_VERSION: "1.65.2"
   # MediaMTX is the other peer of the interoperability tests (the release's own
   # checksums.sha256).
   MEDIAMTX_VERSION: "1.21.3"
@@ -117,7 +119,7 @@ jobs:
         if: matrix.container
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake rustup
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake python3 rustup
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,6 +206,19 @@ jobs:
           if ($hash -ne $env:MEDIAMTX_SHA256_WIN64_ZIP) { throw "mediamtx.zip: sha256 $hash" }
           Expand-Archive -Path $zip -DestinationPath $dir -Force
           "OXRTC_MEDIAMTX=$(Join-Path $dir 'mediamtx.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The browser tests drive the Edge the runner has; Playwright is the only
+      # piece missing (no browser downloaded, no install script run).
+      - name: Playwright for Edge (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'playwright'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content -Path (Join-Path $dir 'package.json') -Value '{"private":true}'
+          npm install --prefix $dir --ignore-scripts --no-audit --no-fund --save-exact "playwright@$env:PLAYWRIGHT_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "npm install playwright failed" }
+          "OXRTC_PLAYWRIGHT_FROM=$(Join-Path $dir 'package.json')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # A wrong path above would fail every test that needs the binary
       # (OXRTC_NO_SKIP), a hundred times over: say it once, here, first.

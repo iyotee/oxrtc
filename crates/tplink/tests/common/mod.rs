@@ -204,13 +204,19 @@ impl Go2rtc {
 
 /// `codec,width,height` of the first video stream at `url`, by ffprobe.
 pub async fn probe_video(tools: &Tools, url: &str) -> String {
+    try_probe_video(tools, url).await.expect("ffprobe timed out")
+}
+
+/// The same, `None` when ffprobe has not ended within 40 s.
+pub async fn try_probe_video(tools: &Tools, url: &str) -> Option<String> {
     let run = Command::new(&tools.ffprobe)
         .args(["-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0"])
         .args(["-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", url])
         .stdin(Stdio::null())
+        .kill_on_drop(true)
         .output();
-    let output = tokio::time::timeout(Duration::from_secs(40), run).await.expect("ffprobe timed out").unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    let output = tokio::time::timeout(Duration::from_secs(40), run).await.ok()?.unwrap();
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Whether FFmpeg decodes `frames` video frames from `url` within 40 s.

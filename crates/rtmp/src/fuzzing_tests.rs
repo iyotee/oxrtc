@@ -9,9 +9,9 @@ use proptest::prelude::*;
 use crate::challenge::fuzzing::rejection_invariants;
 use crate::chunk::ChunkWriter;
 use crate::fuzzing::{chunk_bytes, client_bytes, commands_bytes, handshake_bytes};
-use crate::reply;
 use crate::handshake::{ClientHandshake, Scheme};
 use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
+use crate::reply;
 use crate::url::fuzzing::url_invariants;
 
 /// Cases per property: 1000 in `cargo test`, more with

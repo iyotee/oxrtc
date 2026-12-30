@@ -153,7 +153,13 @@ pub(crate) fn redact_secret_options(text: &str, within: Within, extra: &[&str]) 
         if !is_secret(name, extra) {
             continue;
         }
-        let end = json_end(value).unwrap_or_else(|| value.find(|c| within.ends_url(c)).unwrap_or(value.len()));
+        let end = match json_end(value) {
+            // Text goes on after the bracket that closes it: closed too early
+            // (`[{}],{"credential": ...}`), so what follows is the secret still.
+            Some(end) if !value.get(end..).unwrap_or_default().starts_with(|c| within.ends_url(c)) => value.len(),
+            Some(end) => end,
+            None => value.find(|c| within.ends_url(c)).unwrap_or(value.len()),
+        };
         out.push_str(name);
         out.push_str("=***");
         rest = value.get(end..).unwrap_or_default();

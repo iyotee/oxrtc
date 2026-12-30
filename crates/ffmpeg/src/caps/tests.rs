@@ -28,6 +28,7 @@ fn caps_of(release: &str) -> Caps {
         hwaccels: some("hwaccels"),
         devices: some("devices"),
         protocols: some("protocols"),
+        hls: some("hls"),
     })
 }
 
@@ -149,6 +150,29 @@ fn the_burst_flag_goes_in_front_of_the_re_of_an_input_and_nowhere_else() {
     modern.pace_inputs(&mut args);
     modern.pace_inputs(&mut args);
     assert_eq!(args.iter().filter(|arg| *arg == "-readrate_initial_burst").count(), 1);
+}
+
+#[test]
+fn an_hls_input_turns_the_extension_filter_off_only_where_ffmpeg_has_one() {
+    let picky = |release: &str| caps_of(release).extension_picky;
+    assert_eq!([picky("8.0.1"), picky("7.1.5"), picky("6.1.1")], [Some(true), Some(true), Some(false)]);
+    for not_a_listing in ["", "Unknown format 'hls'.", "Demuxer hls [Apple HTTP Live Streaming]:"] {
+        assert_eq!(parse::hls_option(not_a_listing, "-extension_picky"), None, "{not_a_listing:?}");
+    }
+
+    let left = |text: &str, extension_picky: Option<bool>| {
+        let mut args = words(text);
+        Caps { extension_picky, ..Caps::default() }.drop_unknown_options(&mut args);
+        args.join(" ")
+    };
+    let hls = "-extension_picky 0 -rw_timeout 5000000 -i http://cam/a.m3u8 -c copy out";
+    assert_eq!(left(hls, Some(false)), "-rw_timeout 5000000 -i http://cam/a.m3u8 -c copy out");
+    assert_eq!(left(hls, Some(true)), hls);
+    assert_eq!(left(hls, None), hls, "an FFmpeg that did not answer is given the template as it is");
+    // What the operator asked for and this FFmpeg cannot do is not hidden from them.
+    assert_eq!(left("-extension_picky 1 -i x out", Some(false)), "-extension_picky 1 -i x out");
+    assert_eq!(left("-i x -extension_picky 0 out", Some(false)), "-i x -extension_picky 0 out");
+    assert_eq!(left("-extension_picky", Some(false)), "-extension_picky");
 }
 
 #[test]

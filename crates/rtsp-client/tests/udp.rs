@@ -99,7 +99,9 @@ async fn the_file_default_reads_over_udp_too() {
 #[tokio::test]
 async fn lost_repeated_and_delayed_packets_are_counted_and_the_order_is_put_back() {
     let frames = 120;
-    let [a, b, c, d, e, f] = [3, 10, 20, 30, 40, 50].map(|n| nth_p_slice(frames, n));
+    // The dropped ones last: what follows a packet that never comes is held for
+    // the whole window, and a late one that arrives meanwhile is not counted.
+    let [e, f, c, d, a, b] = [3, 10, 20, 30, 40, 50].map(|n| nth_p_slice(frames, n));
     let impair = Impair {
         drop: [a, b].into(),
         dup: [c, d].into(),
@@ -108,7 +110,13 @@ async fn lost_repeated_and_delayed_packets_are_counted_and_the_order_is_put_back
     };
     let camera = UdpCamera::start(Announce::Exact, media(frames), PACE, impair).await;
     // The last frames are the ones to wait for: the camera ends with them.
-    let (indexes, keys, stream) = run(&camera, "#transport=udp", RtspClientConfig::default(), frames - 2).await;
+    // A window no pause of a loaded machine outlasts: this is about the order
+    // and the counters, not about how long a gap is waited for.
+    let config = RtspClientConfig {
+        udp: UdpSettings { reorder_ms: 1000, ..UdpSettings::default() },
+        ..RtspClientConfig::default()
+    };
+    let (indexes, keys, stream) = run(&camera, "#transport=udp", config, frames - 2).await;
     let wanted: Vec<usize> = media(frames)
         .iter()
         .filter_map(|(_, _, nal)| frame_index(nal))

@@ -21,19 +21,19 @@ fn fuzz_seeds_replay() {
     assert!(replayed >= 10, "only {replayed} seeds under {}", seeds.display());
 }
 
-/// Whole real listings, each as the one it is and as all seven.
+/// Whole real listings, each as the one it is and as all eight.
 #[test]
 fn the_real_listings_keep_the_invariants() {
     for release in ["8.0.1", "7.1.5", "6.1.1"] {
         for (which, option) in
-            ["version", "encoders", "decoders", "filters", "hwaccels", "devices", "protocols"].iter().enumerate()
+            ["version", "encoders", "decoders", "filters", "hwaccels", "devices", "protocols", "hls"].iter().enumerate()
         {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/caps")
                 .join(release)
                 .join(format!("{option}.txt"));
             let text = std::fs::read(&path).unwrap();
-            for first in [u8::try_from(which).unwrap(), 7] {
+            for first in [u8::try_from(which).unwrap(), 8] {
                 let mut data = vec![first];
                 data.extend_from_slice(&text);
                 assert_eq!(listing_bytes(&data), Ok(()), "{release} {option}");
@@ -54,7 +54,7 @@ fn listings() -> impl Strategy<Value = Vec<u8>> {
         "[ -~]{0,40}",
         "[\\x00-\\x7f]{0,20}",
     ];
-    (0u8..9, prop::collection::vec(line, 0..40), prop::sample::select(vec!["\n", "\r\n", "\r", " "])).prop_map(
+    (0u8..10, prop::collection::vec(line, 0..40), prop::sample::select(vec!["\n", "\r\n", "\r", " "])).prop_map(
         |(which, lines, eol)| {
             let mut data = vec![which];
             data.extend_from_slice(lines.join(eol).as_bytes());

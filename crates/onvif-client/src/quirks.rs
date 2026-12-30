@@ -26,42 +26,14 @@ use oxrtc_onvif::media::MediaUri;
 
 use crate::source::Resolved;
 
-/// The longest `Timeout` taken at its word: a camera that writes a century
-/// means "does not expire", and a `Duration` of that size only gets added to
-/// an `Instant`.
-const MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
-
 /// How long an answer lasts, from the `xs:duration` the camera wrote
-/// (`PT60S`, `PT1H30M`, `P1D`, `PT0.5S`). `None` for `PT0S`, for an empty
-/// one and for text that is not a duration: the answer is then taken to last,
-/// which is what every camera that writes `PT0S` means.
+/// (`PT60S`, `PT1H30M`, `P1D`, `PT0.5S`), capped at
+/// [`oxrtc_onvif::duration::MAX`]. `None` for `PT0S`, for an empty one and for
+/// text that is not a duration: the answer is then taken to last, which is
+/// what every camera that writes `PT0S` means.
 #[must_use]
 pub fn lifetime(text: &str) -> Option<Duration> {
-    let rest = text.trim().strip_prefix('P')?;
-    let (date, time) = rest.split_once('T').map_or((rest, ""), |(d, t)| (d, t));
-    let mut seconds = 0.0_f64;
-    seconds += sum(date, &[('D', 86_400.0), ('W', 604_800.0)])?;
-    seconds += sum(time, &[('H', 3600.0), ('M', 60.0), ('S', 1.0)])?;
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return None;
-    }
-    Some(Duration::try_from_secs_f64(seconds).unwrap_or(MAX_LIFETIME).min(MAX_LIFETIME))
-}
-
-/// The sum of the `<number><unit>` terms of `part`, each unit once, in `units`' order.
-fn sum(part: &str, units: &[(char, f64)]) -> Option<f64> {
-    let mut total = 0.0;
-    let mut number = String::new();
-    for c in part.chars() {
-        if c.is_ascii_digit() || c == '.' {
-            number.push(c);
-            continue;
-        }
-        let factor = units.iter().find(|(u, _)| *u == c)?.1;
-        total += number.parse::<f64>().ok()? * factor;
-        number.clear();
-    }
-    number.is_empty().then_some(total)
+    oxrtc_onvif::duration::parse(text).filter(|d| !d.is_zero())
 }
 
 /// The answer the session hands the source: the camera's address and what it
