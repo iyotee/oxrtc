@@ -55,7 +55,7 @@ pub use client::{Client, Request, Stats, UrlCheck};
 pub use cookies::{MAX_COOKIE_BYTES, MAX_COOKIES};
 pub use driver::MAX_PICTURE_BYTES;
 pub use fetch::{MAX_HEAD_BYTES, MAX_REDIRECTS};
-pub use oneshot::{Call, CallError, CallReply, CallTls, CallerConfig, HttpCaller};
+pub use oneshot::{Call, CallError, CallReply, CallTls, CallerConfig, Fetched, HttpCaller};
 pub use policy::{OwnEndpoints, Policy};
 pub use pool::{Budget, GLOBAL, PER_ORIGIN, PER_SOURCE};
 pub use ranges::{ByteRange, ContentRange, parse_content_range};

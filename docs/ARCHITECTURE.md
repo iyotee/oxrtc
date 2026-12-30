@@ -188,6 +188,8 @@ JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is
 caller passes `now` and the keys.
 `jwt/jwks.rs`, `jwt/keyset.rs` and `jwt/discovery.rs` with `transport.rs` (F20X3, D216) give it keys from a JWKS: `jwks::parse` reads a document (128 KiB, 64 keys, strict JSON, a key skipped with a reason that never quotes it: encryption, no `verify`, private members, another family's `alg`, a short RSA key, an `oct` from an open source), `KeySet` fetches it through the `HttpTransport` trait (the binary implements it with F20X1's one-shot client; this crate opens no socket) at first use, every `refresh_s`, at once on a token its keys cannot verify but at most every `refresh_min_s`, keeps stale keys to `max_stale_s`, backs off 1 s to 60 s after a failure (503, not 401), reads a `jwks_file` by its length and time, and follows `issuer_discovery` to a `jwks_uri` on the issuer's own origin; `state()` is what `GET /api/auth` shows (no key material) and `refresh_now()` is `POST /api/auth/jwks/refresh`.
 
+`http_backend.rs` (F20X4) is the `http` method: an `Authorizer` that posts MediaMTX's ten keys (`http_payload.rs`, built as MediaMTX builds them) through `HttpTransport::post_json` and reads the answer (`http_reply.rs`: a 2xx allows, an unreadable or past `expireAt` refuses, 5xx and network errors are 503). `http_config.rs` reads `auth.http`; `http_cache.rs` reuses answers only when a cache time is set (keyed by an HMAC of the whole question but the session id); at most `max_in_flight` questions are in flight and 64 more wait. The grant covers the one action, stream and protocol that were asked and ends at `expireAt`. `crates/http-client` gained `HttpCaller::fetch` (the whole body up to a limit, with `ETag` and `Location`) for it and for the JWKS.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -2813,10 +2815,10 @@ no-new-privileges: use the distribution's FFmpeg or a static build.
 
 **What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
 `CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
-replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+replaces) asks the operator's `ffmpeg.bin` eight questions at once through the
 same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
 object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
-`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+`-hwaccels`, `-devices`, `-protocols` and `-h demuxer=hls`, each bounded to 10 s and 256 KiB
 (`hardware::run::read_stdout`, the reader the hardware probe already had). The
 answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
 and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
@@ -2825,7 +2827,9 @@ probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
 most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
 `has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
 what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
-Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+Four decisions already hang on it. An input's `-extension_picky` is left out
+for an FFmpeg whose HLS demuxer does not list it (6.1.1, Ubuntu 24.04's: it
+refuses the whole command line, so no playlist played there). The relay's `-fpsprobesize 0` goes to an
 FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
 `-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
 60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds

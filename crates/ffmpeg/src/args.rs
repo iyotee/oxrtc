@@ -181,6 +181,7 @@ impl Plan {
             args.splice(at..at, flags);
         }
         caps.pace_inputs(&mut args);
+        caps.drop_unknown_options(&mut args);
         args
     }
 

@@ -302,8 +302,11 @@ async fn a_peer_that_does_not_read_is_closed_at_the_write_timeout() {
     let mut wire = wire;
     // Every ping is answered, and nothing is read here.
     let ping = Control::UserControl(UserControl::PingRequest(1)).message();
+    // A thousand a write: Linux holds megabytes of answers before the server's
+    // write waits, and one system call a ping does not get there in time on a
+    // busy machine.
     let flood = tokio::spawn(async move {
-        while wire.send(&ping).await {}
+        while wire.send_times(&ping, 1000).await {}
         wire
     });
     eventually("counted", || listener.stats.get(Counter::WriteTimeout) == 1).await;

@@ -2389,7 +2389,8 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
 -i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
 MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
-playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags; the first is left out for
+an FFmpeg whose HLS demuxer does not list it, such as Ubuntu 24.04's 6.1.1, which refuses the option). Measured
 2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
 bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
 builds were using, so the figures are said to the tenth of a second only):
@@ -2619,6 +2620,25 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The HTTP authentication backend against MediaMTX 1.21.3 (F20X4, D260)
+
+A backend written for MediaMTX's `authHTTPAddress` receives the same ten keys
+with the same values (measured on nine requests, `scripts/auth_backend_mtx.py`),
+and `authMethod: http`, `authHTTPAddress`, `authHTTPFingerprint` and
+`authHTTPExclude` are read under those names. What differs:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| a 3xx from the backend | followed as a `GET`, the page's status decides | refused |
+| a 200 whose body is not JSON, or whose `expireAt` cannot be read | allowed | refused (MediaMTX's documentation says so too) |
+| a backend that is down or answers 5xx | 401 | 503 with `Retry-After` |
+| `authHTTPFingerprint` written with colons | never matches | matches |
+| connections to the backend | one per question | kept and reused |
+| Digest over RTSP | refused at start | never offered |
+
+A backend that answers `200 OK` with a text body must send an empty body or a
+JSON object. go2rtc has no such method.
 
 ## The RTMP listener today (`rtmp.listen`, F10 SRV3)
 

@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use super::parse::{self, MAX_NAME, MAX_NAMES};
 use super::{Caps, Listings, needed_encoders};
 
-/// The first byte says which of the seven listings the rest is given as (all of
-/// them when it is 7 or more); the rest is the text, read as lossy UTF-8.
+/// The first byte says which of the eight listings the rest is given as (all of
+/// them when it is 8 or more); the rest is the text, read as lossy UTF-8.
 ///
 /// # Errors
 ///
@@ -61,7 +61,7 @@ pub(crate) fn listing_bytes(data: &[u8]) -> Result<(), String> {
     check_arguments(&caps, &text)
 }
 
-/// The text as the listing `which` selects, or as all seven.
+/// The text as the listing `which` selects, or as all eight.
 fn all_as(text: &str, which: u8) -> Listings {
     let some = || Some(text.to_owned());
     match which {
@@ -72,6 +72,7 @@ fn all_as(text: &str, which: u8) -> Listings {
         4 => Listings { hwaccels: some(), ..Listings::default() },
         5 => Listings { devices: some(), ..Listings::default() },
         6 => Listings { protocols: some(), ..Listings::default() },
+        7 => Listings { hls: some(), ..Listings::default() },
         _ => Listings {
             version: some(),
             encoders: some(),
@@ -80,6 +81,7 @@ fn all_as(text: &str, which: u8) -> Listings {
             hwaccels: some(),
             devices: some(),
             protocols: some(),
+            hls: some(),
         },
     }
 }
