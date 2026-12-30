@@ -2001,10 +2001,11 @@ every real ONVIF client except from loopback, where it trusts anyone (measured o
 1.9.15).
 
 Any ONE of these is accepted: WS-Security `UsernameToken` with `PasswordDigest`
-(nonce cache, `Created` within 300 s of the device's clock), `PasswordText` when
+(no nonce taken twice, `Created` within 300 s of the device's clock), `PasswordText` when
 `onvif.allow_password_text` is on (the default), HTTP Digest (RFC 7616: MD5 and
-SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, `nc`
-checked) or HTTP Basic. The operations ONVIF's Core specification lets a client
+SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, no `nc`
+taken twice, so that requests of one nonce may overtake each other within the
+newest 64) or HTTP Basic. The operations ONVIF's Core specification lets a client
 call before it has authenticated answer with no credential: `GetSystemDateAndTime`,
 `GetServices`, `GetCapabilities`, `GetWsdlUrl` and every service's
 `GetServiceCapabilities`. Everything else - `GetDeviceInformation`, `GetScopes`,
@@ -2017,6 +2018,10 @@ A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, 
 SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
 is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s
 are answered `429` with `Retry-After` for 60 s, the right credential included. A
+browser page of another server is refused with `403` when it posts here: on the
+API's port by the API's own cross-site rule (`api.origin`), on `onvif.listen`
+whenever `Origin` is not the request's `Host` (no ONVIF client sends one). Under
+`api.base_path` the routes and the advertised addresses carry it. A
 request is answered in the SOAP version it came in (1.1 `text/xml`, 1.2
 `application/soap+xml`); the body is at most 64 KiB (`413`); an unknown operation or
 service is a `ter:ActionNotSupported` SOAP fault; a `GET` says what the endpoint is

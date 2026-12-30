@@ -317,8 +317,13 @@ pub fn router(state: ApiState) -> Router {
         .merge(sessions)
         .merge(login)
         // The ONVIF device authenticates its callers itself: WS-Security or
-        // HTTP Digest, never the API's Bearer or Basic (D199).
-        .merge(state.onvif.clone().map_or_else(Router::new, |device| crate::onvif::routes(device, None)))
+        // HTTP Digest, never the API's Bearer or Basic (D199). The cross-site
+        // rule holds there too: a browser keeps a Basic credential and sends
+        // it with another page's request.
+        .merge(state.onvif.clone().map_or_else(Router::new, |device| {
+            crate::onvif::routes(device, None)
+                .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
+        }))
         // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
         .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
             crate::debug_routes::pprof(&state)

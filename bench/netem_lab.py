@@ -131,12 +131,12 @@ class Lab:
         if (why := unavailable()) is not None:
             raise LabError(why)
         self.sh("check")
-        self.sh("up")
-        self.up = True
+        self.up = True  # from here `down` has something to take away, a half made `up` included
         try:
+            self.sh("up")
             self.sh("shape", *self.args)
         except BaseException:
-            self.stop()  # a lab that is up but not shaped is left behind by nobody
+            self.stop()  # a lab that is half up, or up but not shaped, is left behind by nobody
             raise
         return self
 
@@ -175,8 +175,15 @@ class ProbePair:
         self.order = list(order)
 
     def start(self) -> ProbePair:
-        for probe in self.probes:
-            probe.start()
+        started = []
+        try:
+            for probe in self.probes:
+                probe.start()
+                started.append(probe)
+        except BaseException:
+            for probe in started:  # the runner never gets this pair, so nothing else would stop them
+                probe.stop()
+            raise
         return self
 
     def wait(self, grace: float = 60) -> dict:

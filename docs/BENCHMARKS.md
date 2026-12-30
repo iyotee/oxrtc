@@ -421,6 +421,12 @@ distribution), so that frames presented and dropped can be rows of this scenario
 Raspberry Pi 5's kernel are out of scope (the lab is the PC's). No verdict is drawn from this smoke and R03 enters no
 scoreboard count until the closing round.
 
+The rows the closing round fills are made by `bench/netem_rows.py` (`bench/tables.py`, `bench/report.py`): "other
+viewers" (first frame, latency mean and P95, frames presented and dropped, freezes) from the three unshaped viewers
+alone, "slow viewer" (the same, its longest wait, and its lost and NACK counts as information) from the shaped one,
+and the server tree's CPU and RSS. Until the review of 2026-12-30 the tables had no row for R03 at all and the
+session report averaged the slow viewer with the other three.
+
 ## The rule (D29, 2026-11-17)
 
 **Better than go2rtc and MediaMTX on every row.** A domain is claimed in the
