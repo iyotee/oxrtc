@@ -23,7 +23,7 @@ def samples(rss=lambda t: 60.0, handles=lambda t: 300, threads=lambda t: 23, sec
 
 
 def viewer(fps=25.0, stride=32, seconds=DAY, label="cam1-copy-1", stall_after=None, freeze_s=0.0, dropped=0,
-           ends_at=None, starts_at=0, sound_stalls_after=None, sound=True, concealed=0, bad_from=None):
+           ends_at=None, starts_at=0, sound_stalls_after=None, sound=True, concealed=0, bad_from=None, pps=50.0):
     """`freeze_s` and `dropped` appear at the last reading, or from `bad_from` seconds on."""
     out = []
     last_t = (seconds - 1) // stride * stride
@@ -35,9 +35,9 @@ def viewer(fps=25.0, stride=32, seconds=DAY, label="cam1-copy-1", stall_after=No
                     "framesDropped": dropped if bad else 0, "packetsReceived": 20 * t + 1,
                     "packetsLost": 0, "totalFreezesDuration": freeze_s if bad else 0.0})
         if sound:
-            out.append({"wall": WALL0 + t * 1000.0, "kind": "audio", "packetsReceived": 50 * heard,
+            out.append({"wall": WALL0 + t * 1000.0, "kind": "audio", "packetsReceived": int(pps * heard),
                         "packetsLost": 0, "concealedSamples": concealed if bad else 0,
-                        "totalSamplesReceived": 8000 * t})
+                        "totalSamplesReceived": 8000 * heard})
     return {"label": label, "stats": out, "statsStride": stride}
 
 
@@ -103,6 +103,10 @@ class SoakVerdictTest(unittest.TestCase):
                     {"concealed": 8000 * 3600}):
             checks = soak.judge(run(samples(), [viewer(**bad)]))
             self.assertEqual(failed(checks), ["sound cam1-copy-1"], bad)
+
+    def test_sound_in_large_packets_passes(self):
+        # go2rtc 1.9.15 sends the camera's G.711 to a browser as 7.8 packets a second, 128 ms each (measured)
+        self.assertEqual(failed(soak.judge(run(samples(), [viewer(pps=7.8)]))), [])
 
     def test_a_camera_with_no_sound_is_not_judged_on_sound(self):
         silent = run(samples(), [viewer(sound=False)], profile={"fps": "25", "audio": "none"})
