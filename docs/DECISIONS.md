@@ -13905,3 +13905,22 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D252 - A WebRTC publisher is let in as the API let it in, into a declared stream (F11 WHIPQ3, 2026-12-30)
+
+- **What was missing**: the binary still answered every publisher `not supported`
+  (`NoPublishers`): the API's routes (WHIPR2, WHIPR3) and the engine (WHIPE2)
+  had landed apart and neither wired the other.
+- **Decision**: `apps/oxrtc` hands a publisher's offer to
+  `WebRtcServer::accept_publisher` through the registry RTSP and HTTP ingest
+  already use, as protocol `whip`. The registry asks for no second credential:
+  the API has checked its own, and the `Publish` permission on the name, before
+  the offer reaches it. Only a stream the file declares is taken.
+- **The references**: go2rtc 1.9.15 takes a publisher only into a stream that
+  exists, behind the API's credential (`webrtc/offer: stream not found`, D173).
+  MediaMTX 1.21.3 judges a publisher per path and makes the path if its file
+  allows it. oxrtc follows go2rtc's rule for the name, and its own permissions
+  (`auth`, per path) judge who publishes, as MediaMTX's do.
+- **Bounds**: `webrtc.max_publishers` and `_per_ip` count first; the registry's
+  `rtsp.max_publishers` and `_per_ip` count every protocol together, and
+  `rtsp.override_publisher` says whether a newcomer replaces the publisher.
