@@ -1035,7 +1035,10 @@ for `ffmpeg -re -i file -c copy -f mpegts "http://host:1984/api/stream.ts?dst=ca
 same way). The stream must exist (`stream not found`, `404`, as go2rtc's: a
 `streams:` entry with no source, `camera1:`, is the one made for it); the
 request is read at the pace the sender writes it, with no total size, so a
-live feed is one request. Whatever FFmpeg or a script writes, the stream's
+live feed is one request. On a stream that has a source of its own the push is
+one more source after it, as go2rtc's: readers get the camera's picture while
+the camera answers, and the pushed one when it does not. To have the push and
+nothing else, declare the stream with no source. Whatever FFmpeg or a script writes, the stream's
 readers see tracks and frames as from a camera: H.264 and H.265 with AAC,
 Opus or G.711, read by the transport-stream reader of the `udp://` source
 (D168), and WebRTC, RTSP, HLS, `stream.mp4` and the recorders read them as
@@ -1061,7 +1064,9 @@ no media for 15 s too. A body that is not media this build reads is `400`
 
 The same for any format this build reads, told from the first bytes (go2rtc's
 `magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
-as Annex B, ADTS AAC, WAV, YUV4MPEG2 and Motion JPEG: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
+as Annex B, ADTS AAC and WAV. FLV, YUV4MPEG2, Motion JPEG and multipart JPEG
+are told and refused `415`: no reader of them is built yet (go2rtc reads FLV
+and YUV4MPEG2 pushes). As in: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
 or `-f adts`. The answers, the bounds and `api.allow_ingest` are
 `POST /api/stream.ts`'s; `stream.ts` forces MPEG-TS (a body that is not is `400`),
 `stream` tells it.

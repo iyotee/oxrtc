@@ -2538,7 +2538,8 @@ adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same o
 | an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
 
 Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
-`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path and ends them, also while the new source does not answer; go2rtc leaves them
+on the replaced source; measured 2026-12-30, D189), and writes the file only with `?persist=true`.
 
 ## Playing a sound on a camera against go2rtc 1.9.15 (F12C2, D213)
 
@@ -2578,6 +2579,12 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 |---|---|---|
 | `ffmpeg -re ... -c copy -f mpegts http://host/api/stream.ts?dst=cam` | a producer of `cam` 1.44 s after FFmpeg starts; the push ends `200`, FFmpeg exits 0 | the stream feeds `ffprobe` (h264, aac) over `stream.ts` and RTSP; the push ends `200`, FFmpeg exits 0; needs `api.allow_ingest: true` and the API's credential |
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
+| `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
+| `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| a push into a stream whose camera answers | readers keep the camera's picture | the same |
+| a push into a stream whose camera is down | readers get the pushed picture | the same |
+| `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
 | a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
 | 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
 | two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |

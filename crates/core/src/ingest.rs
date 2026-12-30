@@ -31,8 +31,8 @@
 //!
 //! **Bounds.** Every publication holds one of [`IngestConfig::max_publishers`]
 //! and one of its address's [`IngestConfig::max_per_address`]; a stream made by
-//! a client counts in the hub's `max_streams`; a name is checked before any
-//! of it ([`validate_publish_name`]).
+//! a client counts in the hub's `max_streams`; a name the client chooses is
+//! checked before any of it ([`validate_publish_name`]).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -46,7 +46,7 @@ use crate::authz::{Action, AuthRequest, Authorizer, StaticAuthorizer, Verdict};
 use crate::channel::ProducerSink;
 use crate::hub::Hub;
 use crate::ingest_lease::{CloseReason, Held, PublishLease};
-use crate::ingest_names::{ByName, PathResolver, PublishPolicy, validate_publish_name};
+use crate::ingest_names::{ByName, PathResolver, PublishPolicy, RESERVED_PREFIX, validate_publish_name};
 use crate::ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest, refusal_of};
 use crate::per_ip::{self, PerIpLimit};
 use crate::publisher::{INGEST_SPEC, PublisherDriver, PublisherId, PublisherInfo, PublisherSnapshot};
@@ -199,7 +199,12 @@ impl Ingest {
             Verdict::Forbidden => return Err(PublishRefusal::Forbidden),
         };
         let resolved = self.resolver.resolve(request.path).ok_or(PublishRefusal::NoSuchStream)?;
-        validate_publish_name(&resolved.stream).map_err(PublishRefusal::BadName)?;
+        // A stream that exists keeps the name it was declared with (`front
+        // door`, `yard/sub`), as go2rtc's `?dst=` takes it; a name the client
+        // chooses, and the reserved namespace, are held to the publisher's rule.
+        if resolved.stream.starts_with(RESERVED_PREFIX) || self.hub.get(&resolved.stream).is_none() {
+            validate_publish_name(&resolved.stream).map_err(PublishRefusal::BadName)?;
+        }
         if policy == PublishPolicy::Streams && self.hub.get(&resolved.stream).is_none() {
             return Err(PublishRefusal::NoSuchStream);
         }

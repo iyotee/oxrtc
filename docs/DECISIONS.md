@@ -10714,17 +10714,16 @@ does, and why it is the same or better:
   limited range, as the canvas draws them. The intra-only constraint flag of the High profiles is cleared (it forbids the
   P pictures). **The ids differ from the camera's** (`sps_id = pps_id = camera id + 1 mod 32`): a decoder keeps the
   camera's sets, and the slate must not replace the ones the camera's next slices refer to.
-- **The IDR picture** is one CAVLC slice with deblocking off. A macroblock that is all background is an Intra16x16
-  macroblock with DC prediction and no AC: 8 to 13 bits. DC prediction takes the mean of the neighbours' edge samples; where
-  that is not the background (the first macroblock, 128; a macroblock beside text) one DC level corrects it, and the
-  quantiser is chosen so that a level of `n` adds exactly `n` to every sample: QP 28 for luma (`LevelScale(4,0,0)` = 256
-  and the `>> 2` of QP < 36 leave `64 n`, and `(64 n + 32) >> 6` is `n`) and `chroma_qp_index_offset` -6 for QP'c 22
-  (the 2 x 2 DC gives `64 n` the same way). The plan's "keep the PCM macroblocks' edges at the background" is therefore
-  not needed: text is drawn anywhere. A macroblock with any other sample is `I_PCM` (its 384 samples verbatim: lossless
-  text), and so is a flat one whose four chroma 4 x 4 blocks would predict unequal values (one level cannot correct
-  four). `nC` for the luma DC `coeff_token` is done by the book: a neighbour `I_PCM` counts 16, any other 0 (its DC is not
-  counted), so only the tables `nC` 0 and `nC` >= 8 are reachable and the others are written for the function's own
-  correctness. Every reconstructed sample equals the canvas, which is what lets the prediction read the canvas.
+- **The IDR picture** is one CAVLC slice with deblocking off, of two kinds of macroblock, both lossless, so every
+  reconstructed sample equals the canvas and the prediction reads the canvas (`h264/dc.rs`, rewritten by the F24G3 review,
+  2026-12-30: G2 coded all text as `I_PCM` at QP 28). A macroblock of **four flat 8 x 8 luma squares and flat 4 x 4 chroma
+  blocks** is Intra16x16 with DC prediction and DC levels only: at `QP` 16 (luma) and `QP'c` 10
+  (`chroma_qp_index_offset` -6) the levels `H r H / 4` of the luma residuals `r` and `H r H` of the chroma ones reconstruct
+  `r` exactly (the arithmetic is in the module's header). The background is that case (one byte beside background), and so is
+  the text, because from 648 lines up `layout.rs` draws it 8 or 16 pixels to a font pixel on the 8-pixel grid. Any other
+  macroblock (smaller text) is `I_PCM`. The four levels of a macroblock are at scan positions 0, 1, 2 and 4, and `nC` is 0 or
+  at least 8 (a neighbour is `I_PCM` or has no AC), so `cavlc.rs` needs only small tables; FFmpeg decodes 3,000 two-macroblock
+  pictures of arbitrary levels to their reconstruction, which holds every code of those tables that can be met.
 - **The P picture** is a header and `mb_skip_run` = every macroblock: 11 bytes at 1080p, at most 16 at 8K. `frame_num` counts pictures since the IDR modulo 256.
 - **Bounds.** The IDR is refused above 1 MiB and the text is drawn one scale smaller until it fits (the 4 MiB the
   channel caches are never approached; a GOP is the IDR and 19 small pictures). The generator keeps the pts on the
@@ -10733,10 +10732,8 @@ does, and why it is the same or better:
   group (`2 * fps` pictures), and a change of the text (not of the cause alone: two causes with the same text redraw
   nothing) makes the next picture a keyframe. The `%elapsed` line refreshing each second as P pictures of changed
   macroblocks is F24 G3.
-- **The first IDR of 1920x1080 measures 83 KB** for `STREAM IS OFFLINE` (MediaMTX's is 10.5 KB): the text is lossless
-  `I_PCM`, about 215 macroblocks at 385 bytes. A lossy transform coding of the text would shrink it and blur the glyphs;
-  83 KB once per group (2 s) is 41 KB a second, under 0.4 Mbit/s, with a group cached whole well inside 256 KiB. Under
-  the plan's 128 KiB.
+- **The first IDR of 1920x1080 measures 9.7 KB** for `STREAM IS OFFLINE` and its clock (MediaMTX's is 10.5 KB, without
+  any text). As first built, with `I_PCM` text, it was 83 KB.
 
 Proof (real path): FFmpeg 8.0.1 decodes the IDR and three skipped pictures of 30 shapes with `-xerror` (sizes 16x16 to
 3840x2160, SPSs of real x264 encodes in Baseline, Main and High, cropped 1080p, 1088, odd sizes 330x202 and 98x66, and
@@ -11316,6 +11313,23 @@ MediaMTX 1.21.3 on 2026-12-22** (each with only its API listening, on a port pro
    route (`authz/table.rs`): the per-stream grant of F20 applies to the object by its path segment.
 9. **Preload never waits for a camera.** Setting `preload` goes through the registry's configured retry (the file's `preload:`), not `PUT /api/preload`'s wait
    (up to 30 s, an error when the camera is down): a stream's configuration must be writable whether or not its camera answers.
+
+**A reader and sources that do not answer (added 2026-12-30).** Counting source starts around a rollback on the built binary showed that the
+"readers stay" of point 7 was false when the new sources did not answer: the reader's new choice failed at the probe deadline, or was still waiting on the
+replaced list when the rollback came, and the reader was ended. Fixed in the core (`reselect.rs`): after a replacement the choice starts again when the list
+changes once more, and is made again `backoff_max` after an attempt that found nothing while a source that may hold what is read has not shown its tracks.
+A reader still ends when the new sources' tracks are known and none is what it reads (a change of codecs), and when the stream is removed. Measured
+2026-12-30, one FFmpeg RTSP reader, the source changed to an address nothing listens on and changed back 12 s later:
+
+| Server | During the 12 s | After the change back |
+|---|---|---|
+| go2rtc 1.9.15 `PATCH /api/streams` and `PUT /api/streams` | reads on (the replaced source is still pulled for it) | reads |
+| MediaMTX 1.21.3 `PATCH /v3/config/paths/patch` | ended | ended |
+| oxrtc `PATCH /api/v1/config/streams` | stays, no picture | reads |
+
+oxrtc keeps D67: a reader follows the configuration, so a camera that was moved is read at its new address without reconnecting, which go2rtc's reader does
+not do. The price is that during a mistyped address it has no picture where go2rtc's still shows the old camera. Keeping the replaced source until the new
+one delivers would give both; it is not built (`docs/ROADMAP.md`, F21G3).
 
 **Not done here, and why.** F21G1's whole-configuration view and patch (`classify.rs`, `ConfigApplier`) have not landed, so the history covers stream
 objects only; when G1 lands, its patch adds a `Target` beside the stream in `history::Change` and a rollback of it goes through the same `Turn`. The history
@@ -12317,11 +12331,11 @@ What oxrtc does and why it is the same or better:
   (at most 100 ms later at 10 pictures a second). `clock: true` (the default) adds a last line `%elapsed` to a text that has no
   `%elapsed` of its own (`text::slate_text`); `clock: false` or a text that places `%elapsed` itself leaves the text alone.
 - **A change is a P picture of the macroblocks that differ** (`h264/update.rs`): `mb_skip_run` over the unchanged ones and an
-  `I_PCM` macroblock (`mb_type` 30 in a P slice) for each changed one, 385 bytes each, lossless, so the decoder's picture is again
-  the canvas exactly. Deblocking is off, so a skipped macroblock beside a coded one keeps its samples; a skipped macroblock
-  predicts a zero vector whatever its neighbours (an intra neighbour counts as a zero vector, 8.4.1.1 and 8.4.1.3). A
-  digit that ticks is 4 macroblocks, about 1.5 KB at 1080p and 640x360 alike; no picture is half-drawn, because the whole
-  change is one picture.
+  intra macroblock of the new picture for each changed one, the IDR's own two kinds with `mb_type` raised by 5, lossless, so
+  the decoder's picture is again the canvas exactly. Deblocking is off, so a skipped macroblock beside a coded one keeps its
+  samples; a skipped macroblock predicts a zero vector whatever its neighbours (an intra neighbour counts as a zero vector,
+  8.4.1.1 and 8.4.1.3). A digit that ticks is under 400 bytes at 1080p (about 1.5 KB at 640x360, where the text is `I_PCM`); no
+  picture is half-drawn, because the whole change is one picture.
 - **The next IDR carries the current text.** An IDR is remade at the group boundary when the text moved since the last one
   (and sent again unchanged when it did not), so a consumer that joins late is given an IDR and the few small pictures that
   follow it, never the text of a minute ago. **The group is bounded:** a change is sent as a P picture only when it costs
@@ -12343,22 +12357,23 @@ was shared with other lanes):
 
 | | bytes a second | the generator's CPU | first IDR | largest group |
 |---|---|---|---|---|
-| 640x360, clock on | 10,739 | 0.015 % of a core | 18,688 | 26,600 |
-| 640x360, clock off | 8,284 | 0.0006 % | 16,377 | 16,567 |
-| 1920x1080, clock on | 65,618 | 0.069 % | 117,205 | 164,515 |
-| 1920x1080, clock off | 41,762 | 0.0007 % | 83,316 | 83,525 |
+| 640x360, clock on | 10,707 | 0.009 % of a core | 18,688 | 26,216 |
+| 1280x720, clock on | 2,858 | 0.020 % | 5,294 | 6,187 |
+| 1920x1080, clock on | 5,139 | 0.089 % | 9,855 | 10,749 |
+| 1920x1080, clock off | 4,930 | 0.0008 % | 9,652 | 9,861 |
+| 3840x2160, clock on | 19,139 | 0.17 % | 37,858 | 39,169 |
 
 MediaMTX 1.21.3's slate for the same minute (`mtx_slate_cpu.py`: one process, `alwaysAvailable` with an H.264 track, RTSP over
 TCP, A B B A three times through `lane-run.sh`, 60 s a phase, the server process's CPU): **no reader 0.43 % of a core** (mean of
 six phases, 0.34 to 0.55) and **one reader 1.11 %** (mean of six, 0.39 to 1.41; one phase read 0.39 and the others 1.0 to 1.4: the
 reader had stopped receiving, so 1.25 % over the five that streamed). Its slate runs whether or not anyone reads it (it is
-always connected, D29); oxrtc's is generated only while someone reads (`always_available.hold`), and costs the 0.07 % above with
-a clock at 1080p (0.015 % at 640x360, nothing at all with the clock off) and no cost with no reader. The bench's AA03 therefore
-expects oxrtc's CPU under MediaMTX's with a reader and far under it without. **Bytes are where oxrtc is behind at 1080p:** 42
-to 66 KB a second against MediaMTX's 18 KB, because the text is lossless `I_PCM` and the IDR is repeated every 2 s (MediaMTX's
-keyframe each second is 10.5 KB of coded intra picture without any text). At 640x360 the slate is 8 to 11 KB a second. This is
-listed in ROADMAP for the owner (a lossy or transform-coded text, or a longer group for a slate, would close it; neither is
-decided here).
+always connected, D29); oxrtc's is generated only while someone reads (`always_available.hold`), and costs the 0.09 % above with
+a clock at 1080p (0.009 % at 640x360, nothing at all with the clock off) and no cost with no reader. The bench's AA03 therefore
+expects oxrtc's CPU under MediaMTX's with a reader and far under it without. **Bytes:** MediaMTX sends 18 KB a second (a
+1920x1080 picture whatever the camera, a keyframe each second); oxrtc sends 2.9 to 10.7 KB a second at the camera's own size up
+to 1440p, and 19 KB a second at 3840x2160, four times the picture (the background alone is a byte a macroblock in each IDR).
+As first built (G3, `I_PCM` text) it sent 42 to 66 KB a second at 1080p; the review closed that with `dc.rs` rather than by
+leaving it to the owner. `tests/h264_figures.rs` holds these bounds.
 
 Proof (real path): FFmpeg 8.0.1 `-xerror` decodes 14 s of the generator's own pictures at 640x360 and at the camera's 1920x1080
 (an x264 SPS) with the clock ticking from 59 min 55 s across the hour (a longer line), a cause change to another text and back,
@@ -12543,7 +12558,11 @@ the like), so there is no row to be measured against.
 1. **The same two routes, the same words where go2rtc has them**: `dst` names the stream and it must exist (`404 stream not found`, an empty `dst` too); the
    body is read at the pace the sender writes it, chunked or with a `Content-Length`; the response ends when the body does (`200`); `stream.ts` forces
    MPEG-TS (a stray body is not guessed), `stream` tells the format from the first 64 KiB and reads what the raw-format registry does (MPEG-TS on 188, 192 and 204
-   bytes, H.264 and H.265 Annex B, ADTS, WAV, Y4M, Motion JPEG).
+   bytes, H.264 and H.265 Annex B, ADTS, WAV). Review of 2026-12-30, measured on both binaries: go2rtc reads FLV and YUV4MPEG2 pushes too, which oxrtc tells and
+   refuses `415` until a reader of them exists (F10 FMT2, RAWF5); go2rtc takes neither a Motion JPEG nor a multipart push. And on a stream whose camera answers,
+   readers keep the camera with both servers: the push is one more source after it, serving when the camera does not.
+   And `dst` may be any declared stream (`front door`, `yard/sub`, an accented name), as go2rtc's: the publisher's plain-name rule holds for a name a client
+   chooses, not for one the file gave (it was refused `400` until this review, for RTSP `ANNOUNCE` and WHIP too, which share the registry).
 2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
    `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
    `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher
@@ -12555,7 +12574,8 @@ the like), so there is no row to be measured against.
    scoped credentials, `Publish` on `dst` (`authz/table.rs`); the registry itself asks for no second one on HTTP (`apps/oxrtc/src/ingest.rs` `Gate`: the API has
    authenticated the request before the registry sees it).
 4. **Bounded where go2rtc is not**: `api.max_ingests` (8) and `api.max_ingests_per_ip` (2) open at once, `503` past them; `api.ingest_max_mbit` (100) a
-   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due); 15 s without a
+   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due, and a silence banks
+   one second of credit at most); 15 s without a
    byte, or without a frame once the format is told, ends the push (`408`/`400`); the sender's address is the registry's per-address count too. No total size:
    a live feed is one request, which is why the routes sit under no deadline and no body limit (`routes.rs`, the `ingest` group).
 5. **A body that is not media is told so**: `400` with the reason for bytes no format claims (go2rtc `500`), `415` for a format the build recognises and does not
