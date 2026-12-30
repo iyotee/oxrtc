@@ -46,9 +46,13 @@ async fn main() {
     let ha = FakeHa::start(config).await.expect("bind a loopback port");
     println!("url={}", ha.url());
     println!("token={}", ha.token());
-    // Serve until stdin closes (a launcher drops it to stop this).
-    let mut line = String::new();
-    while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-        line.clear();
-    }
+    // Serve until stdin closes (a launcher drops it to stop this). Read off the
+    // runtime's one thread: a blocking read there would stop the serving.
+    let closed = tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+            line.clear();
+        }
+    });
+    let _ = closed.await;
 }
