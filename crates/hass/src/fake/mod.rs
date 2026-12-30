@@ -230,6 +230,11 @@ impl FakeHa {
         self.state.seen.candidates.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
+    /// The `sdpMid` of each `camera/webrtc/candidate` received.
+    pub fn candidate_mids_received(&self) -> Vec<String> {
+        self.state.seen.candidate_mids.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
     /// Offer subscriptions open now (a session Home Assistant would still hold).
     pub fn webrtc_sessions(&self) -> usize {
         self.state.seen.sessions.load(Ordering::SeqCst)
