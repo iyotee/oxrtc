@@ -59,6 +59,7 @@ pub mod live;
 mod log_ring;
 mod login;
 mod lookup;
+mod mediamtx_deep;
 mod mediamtx_pages;
 mod mediamtx_paths;
 mod metrics_api;
@@ -515,6 +516,12 @@ impl ApiState {
     /// API version by default).
     pub fn with_reported_version(self, reported: config::ReportedVersion) -> Self {
         self.live.update(|s| s.reported = reported);
+        self
+    }
+
+    /// The RTMP listener's address, as `GET /api` gives it (`rtmp.listen`).
+    pub fn with_rtmp_listen(mut self, listen: impl Into<String>) -> Self {
+        Arc::make_mut(&mut self.facts).rtmp_listen = Some(listen.into());
         self
     }
 

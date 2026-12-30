@@ -23,6 +23,8 @@ bytes.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# Only to hold the store's list to MediaMTX's, byte for byte.
+oxrtc-playback.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
 tempfile = "3"

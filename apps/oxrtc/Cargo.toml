@@ -43,6 +43,7 @@ oxrtc-rawnet = { path = "../../crates/rawnet" }
 # what the speaker takes: the hub's talk adapter (F12A2, D207).
 oxrtc-talk.workspace = true
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
+oxrtc-rtmp = { path = "../../crates/rtmp" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 # The slate of an always-available stream (F24P2): its picture and its silence.
 oxrtc-slate.workspace = true

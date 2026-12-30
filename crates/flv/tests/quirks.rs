@@ -280,14 +280,20 @@ fn a_tag_over_the_limit_is_passed_over_without_being_held() {
 }
 
 #[test]
-fn the_frames_held_for_the_probe_are_bounded() {
-    let limits = Limits { max_probe_bytes: 10, ..Limits::default() };
-    let mut demuxer = TagDemuxer::new(limits);
-    let (mut events, now) = (Vec::new(), Instant::now());
-    for body in [avc_header(31), avc_frame(true, 1), avc_frame(false, 2)] {
-        demuxer.push_tag(now, VIDEO, 0, Bytes::from(body), &mut events).unwrap();
+fn the_frames_held_for_the_probe_are_bounded_in_bytes_and_in_number() {
+    let bytes = Limits { max_probe_bytes: 10, ..Limits::default() };
+    let count = Limits { max_probe_frames: 1, ..Limits::default() };
+    for limits in [bytes, count] {
+        let mut demuxer = TagDemuxer::new(limits);
+        let (mut events, now) = (Vec::new(), Instant::now());
+        for body in [avc_header(31), avc_frame(true, 1)] {
+            demuxer.push_tag(now, VIDEO, 0, Bytes::from(body), &mut events).unwrap();
+        }
+        assert!(events.is_empty(), "one small frame is held");
+        demuxer.push_tag(now, VIDEO, 40, Bytes::from(avc_frame(false, 2)), &mut events).unwrap();
+        assert!(matches!(events.first(), Some(Event::Tracks(t)) if t.len() == 1), "announced before the wait was over");
+        assert_eq!(events.len(), 3);
     }
-    assert!(matches!(events.first(), Some(Event::Tracks(t)) if t.len() == 1), "announced before the wait was over");
 }
 
 #[test]

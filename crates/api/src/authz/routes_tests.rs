@@ -207,3 +207,21 @@ fn mediamtx_v3_routes_are_the_api_action_and_a_wildcard_takes_slashes() {
     assert!(matches("/v3/paths/get/{*name}", "/v3/paths/get/x"));
     assert!(!matches("/v3/paths/get/{*name}", "/v3/paths/get"));
 }
+
+#[test]
+fn a_name_with_slashes_is_checked_whole_on_mediamtxs_routes() {
+    for (method, uri, action, protocol) in [
+        ("POST", "/live/cam1/whep", Action::Read, Protocol::Webrtc),
+        ("POST", "/live/cam1/whip", Action::Publish, Protocol::Webrtc),
+        ("GET", "/live/cam1/index.m3u8", Action::Read, Protocol::Hls),
+        ("HEAD", "/live/cam1/index.m3u8", Action::Read, Protocol::Hls),
+    ] {
+        assert_eq!(checks(method, uri), [need(action, protocol, named("live/cam1"))], "{method} {uri}");
+    }
+    assert_eq!(checks("GET", "/cam/index.m3u8"), [need(Action::Read, Protocol::Hls, named("cam"))]);
+    assert_eq!(resolved("DELETE", "/live/cam1/whep/ab12"), Some(Resolved::Capability));
+    assert_eq!(resolved("OPTIONS", "/live/cam1/whep"), Some(Resolved::Grant));
+    for uri in ["/api/x/whep", "/live/%63am1/whep", "/live/../whep"] {
+        assert_eq!(resolved("POST", uri), None, "{uri}");
+    }
+}

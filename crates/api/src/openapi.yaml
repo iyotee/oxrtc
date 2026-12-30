@@ -523,6 +523,7 @@ paths:
                   host: { type: string }
                   config_path: { type: string }
                   rtsp: { type: object, properties: { listen: { type: string } } }
+                  rtmp: { type: object, properties: { listen: { type: string } } }
                   output_memory: { type: object }
                   uptime_seconds: { type: integer, description: "oxrtc only: seconds since the process first served its API (a restart from the API keeps counting)" }
                   allow:
