@@ -418,6 +418,23 @@ async fn a_jwks_file_is_read_again_when_it_changes_and_not_otherwise() {
 }
 
 #[tokio::test]
+async fn a_rewrite_of_the_same_length_and_time_is_found_when_a_token_asks_for_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("jwks.json");
+    let (a, b) = (Ed25519::generate(), Ed25519::generate());
+    std::fs::write(&path, jwks(&[("a", &a)])).expect("write");
+    let stamp = std::fs::metadata(&path).and_then(|meta| meta.modified()).expect("mtime");
+    let set = set_with(&Arc::new(Fake::default()), config(Source::File(path.clone())));
+    set.verify(&token(&a, "a"), at(0)).await.expect("from the file");
+    // the key is replaced by one of the same kid length: same length, and the
+    // modification time put back (a file system with a coarse clock)
+    std::fs::write(&path, jwks(&[("b", &b)])).expect("write");
+    std::fs::File::options().write(true).open(&path).and_then(|file| file.set_modified(stamp)).expect("mtime");
+    set.verify(&token(&b, "b"), at(2)).await.expect("the replaced key is read on a miss");
+    assert_eq!(set.state(at(2)).kids, ["b"]);
+}
+
+#[tokio::test]
 async fn a_jwks_file_may_hold_a_shared_secret() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("jwks.json");
@@ -466,4 +483,8 @@ async fn a_configuration_the_key_set_cannot_honour_is_refused_at_start() {
     short_stale.max_stale = Duration::from_secs(60);
     assert_eq!(make(short_stale), Some(KeySetConfigError::Periods));
     assert_eq!(make(config(Source::Url(URL.into()))), None);
+    // a pin beside a file means nothing: said at start, as for a plain http source
+    let mut pinned_file = config(Source::File("jwks.json".into()));
+    pinned_file.pin = Some(Pin([7; 32]));
+    assert_eq!(make(pinned_file), Some(KeySetConfigError::PinWithoutTls));
 }
