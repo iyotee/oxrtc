@@ -195,10 +195,10 @@ the RTSP server both ("RTSP tunnels" below). The client reads through it
 (`rtsp-client/src/tunnel.rs`, F13T2); the server does not yet (F13T3). Its two
 `pump` modules (feature `io`) are the only part that meets a connection.
 
-`crates/flv` (`oxrtc-flv`, F10, FMT1) is an eighth: FLV, the format RTMP
-messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
-RTMP crate and the API are to use it, so that one place knows the format ("FLV
-and RTMP" below).
+`crates/flv` (`oxrtc-flv`, F10, FMT1 and FMT2) is an eighth: FLV, the format
+RTMP messages and HTTP-FLV bodies both carry, with no I/O, on the core and on
+`crates/codec` (the MP3 frame header). The RTMP crate and the API use it, so
+that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
@@ -2115,8 +2115,8 @@ upgrade, where the tunnel is a byte stream under retina or the RTSP server
 FLV is what both of RTMP's media messages and HTTP-FLV carry (an RTMP message
 of type 8, 9 or 18 is the body of an FLV tag), so it is a format crate of its
 own, `crates/flv`, which the protocol crate of RTMP (`crates/rtmp`, the next
-section) and the API are to use. What exists of it is the first of F10's steps,
-the values both are described with (nothing reads the network through it yet):
+section) and the API use. What exists of it is the values both are described
+with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 
 | Part of `crates/flv` | What it owns |
 |---|---|
@@ -2126,6 +2126,19 @@ the values both are described with (nothing reads the network through it yet):
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
 | `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
+| `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
+| `header.rs` | the 9-byte file header and the 11-byte tag header |
+| `legacy.rs`, `enhanced.rs` | the first bytes of a video or audio tag: the codec and the kind of packet |
+| `config_record.rs`, `nal.rs` | `avcC` and `hvcC`; the NAL length prefix brought to four bytes and checked |
+| `metadata.rs`, `timeline.rs` | `onMetaData`; 32-bit millisecond timestamps turned into one increasing line |
+| `events.rs`, `error.rs` | `Event`, `Limits`, `Counters`; what ends a stream and what is refused by name |
+
+The reader is sans I/O: bytes and the clock go in, `Event`s come out
+(`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
+`Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
+arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in
 `amf/tests/bounds.rs`): nesting 8 deep, 1,024 members a container, 64 KiB a

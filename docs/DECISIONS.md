@@ -13573,3 +13573,42 @@ was checked the same way while the socket took the publisher's role. Both now as
 
 **Why.** A permission model that each protocol re-implements drifts; a table
 written once by hand, and asked on each wire, shows the drift as a test failure.
+
+## D246 - What the FLV reader reads, what it refuses by name, and how frames are dated (2026-12-30)
+
+`oxrtc_flv::{Demuxer, TagDemuxer}` (F10, FMT2) is the one place that knows FLV:
+the RTMP server and client and the HTTP routes all end in it.
+
+**Read.** H.264 (id 7), H.265 as enhanced `hvc1` and as the legacy id 12 that
+FFmpeg's reader and Chinese CDNs use, AAC, G.711 (8 kHz mono whatever the rate
+bits say), 16-bit linear PCM in both byte orders (carried as `L16`), and MP3
+(ids 2 and 14, the track described by the frame's own header). go2rtc 1.9.15
+takes H.264, H.265 and AAC (`pkg/flv/producer.go`); MediaMTX 1.21.3 takes MP3
+and G.711 over RTMP and has no HTTP-FLV. Everything else is refused by name
+(`unsupported FLV video codec: VP6`), once per kind; the other track goes on,
+and a stream with nothing but refused codecs is an error that names one.
+
+**Probe.** The tracks are announced once each kind is there, refused, or ruled
+out by the metadata (a set header flag overrules the metadata; a clear one says
+nothing, since Reolink sends none), or after 5 s, go2rtc's wait. go2rtc stops
+there for good: a track that shows up later is added here (`TracksChanged`).
+The quirks of `producer.go` `probe` (Reolink's late audio header, OpenIPC with
+neither flags nor metadata, Dahua without `videocodecid`) each have a test.
+
+**Dating.** A tag's 32-bit millisecond time is the decode time; `pts = dts +
+composition time`, on 90 kHz for video and MP3 and on the sample rate for other
+audio. `Frame` has a pts only: decode order is the order of publication, and a
+writer that needs decode times derives them as fragmented MP4 does (D38). Only a
+tag with a frame moves the clock (a sequence header is often written with time 0
+in mid-stream). The clock wraps at 2^32 ms; a step back of more than 3 s is the
+publisher restarting, and the line goes on from the furthest point reached.
+
+**Sequence headers.** Repeated ones say nothing; a different one announces
+`TracksChanged`, and video then waits for a keyframe. A codec that changes ends
+the stream (`CodecChanged`): the source reconnects.
+
+Proven against ffprobe packet by packet (data, size, pts, key flag) on the
+files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
+only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
+id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
+`/api/stream.flv` of go2rtc 1.9.15.
