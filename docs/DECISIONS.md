@@ -13905,3 +13905,23 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D251 - The MPEG and Dolby codecs over RTSP: frames checked before they are packetized (F30 MPG4, 2026-12-30)
+
+`packetize/{mpeg4v,mpeg12v,mpa,ac3}.rs` serve MPEG-4 Visual, MPEG-1/2 video, MPEG audio, AC-3 and E-AC-3 to RTSP
+readers and accept them from publishers (the depacketizers of D195).
+
+- **The types the references use.** MPEG audio is static type 14 and MPEG video static type 32, as FFmpeg and MediaMTX
+  1.21.3 send them; an `a=rtpmap` is written too (go2rtc 1.9.15 writes `96 32/0` for video, which strict clients refuse,
+  and `m= 0` for MPEG-4 and AC-3, which FFmpeg cannot open).
+- **RFC framing, not MediaMTX's.** MediaMTX cuts AC-3 at 1448 bytes whatever the frames; oxrtc puts whole syncframes in
+  a packet and cuts only a frame that does not fit, with the piece types of RFC 4184.
+- **Validation first.** A frame may come from MPEG-TS, RTMP or WHIP: each payloader reads it with the parser of
+  `oxrtc-codec` (start codes and picture header, MPEG audio headers, syncframes) and does not send what does not parse.
+  An E-AC-3 frame on an AC-3 track is refused (its description says `ac3`). The refusals are counted and logged at
+  powers of two.
+- **No aggregation across frames.** MPEG audio and Dolby packets hold the frames of one access unit: waiting for the
+  next one would add delay.
+- **Not done.** No MPEG-2 header extension (`T` = 0), which neither FFmpeg nor MediaMTX sends. The refusal count is in
+  the log only, not in `GET /api/streams`.
+
