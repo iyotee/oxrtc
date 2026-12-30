@@ -140,7 +140,7 @@ impl DeviceService {
         } else {
             "127.0.0.1".to_string()
         };
-        format!("{scheme}://{host}")
+        format!("{scheme}://{host}{}", request.prefix)
     }
 
     fn scopes(&self) -> ScopeList {

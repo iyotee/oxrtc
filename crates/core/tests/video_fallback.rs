@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use common::{FakeFactory, Script, hub_with, limits};
-use oxrtc_core::h265_fallback::{self, without_h265};
 use oxrtc_core::h265_receiver::HevcReceiver;
+use oxrtc_core::video_fallback::{self, without};
+use oxrtc_core::video_receiver::VideoReceivers;
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, MediaKind, MediaWant, Stream, TrackInfo, Want};
 
 /// libx265's SPS of a Main stream at level 4 (Main 10 compatible).
@@ -50,11 +51,11 @@ fn video(want: &[Codec]) -> Want {
     Want { video: MediaWant::OneOf(want.to_vec()), audio: MediaWant::Skip, ..Want::default() }
 }
 
-fn go2rtc_player() -> Vec<HevcReceiver> {
-    vec![HevcReceiver::from_codec_string("hvc1.1.6.L153.B0").unwrap()]
+fn go2rtc_player() -> VideoReceivers {
+    VideoReceivers::hevc(vec![HevcReceiver::from_codec_string("hvc1.1.6.L153.B0").unwrap()])
 }
 
-fn codec_of(taken: &h265_fallback::Taken) -> Codec {
+fn codec_of(taken: &video_fallback::Taken) -> Codec {
     taken.tracks.iter().find(|t| t.kind == MediaKind::Video).unwrap().codec
 }
 
@@ -63,7 +64,7 @@ async fn a_camera_the_reader_takes_is_sent_and_the_transcode_never_starts() {
     let (stream, transcode) = layout(MAIN_L4, true);
     let want = video(&[Codec::H265, Codec::H264]);
     let taken =
-        h265_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
+        video_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
     assert_eq!((codec_of(&taken), taken.passed_over), (Codec::H265, None));
     assert_eq!(transcode.runs(), 0);
 }
@@ -73,14 +74,14 @@ async fn a_main10_camera_to_a_main_reader_gets_the_transcode() {
     let (stream, transcode) = layout(MAIN10_L21, true);
     let want = video(&[Codec::H265, Codec::H264]);
     let taken =
-        h265_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
+        video_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
     assert_eq!(codec_of(&taken), Codec::H264);
-    assert_eq!(taken.passed_over.map(|c| c.profile), Some(2));
+    assert_eq!(taken.passed_over, Some(Codec::H265));
     assert!(transcode.runs() >= 1);
     // Only the transcode is held: the camera's demand was let go.
     drop(taken);
-    let main10 = [HevcReceiver::from_codec_string("hvc1.2.4.L153.B0").unwrap()];
-    let taken = h265_fallback::subscribe(&stream, &want, Some(&main10), ConsumerTag::new("mse")).await.unwrap();
+    let main10 = VideoReceivers::hevc(vec![HevcReceiver::from_codec_string("hvc1.2.4.L153.B0").unwrap()]);
+    let taken = video_fallback::subscribe(&stream, &want, Some(&main10), ConsumerTag::new("mse")).await.unwrap();
     assert_eq!((codec_of(&taken), taken.passed_over), (Codec::H265, None), "a Main 10 entry takes it");
 }
 
@@ -89,18 +90,18 @@ async fn with_nothing_else_the_camera_is_sent_anyway_and_a_reader_that_says_noth
     let (stream, _) = layout(MAIN10_L21, false);
     let want = video(&[Codec::H265, Codec::H264]);
     let taken =
-        h265_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
+        video_fallback::subscribe(&stream, &want, Some(&go2rtc_player()), ConsumerTag::new("mse")).await.unwrap();
     assert_eq!((codec_of(&taken), taken.passed_over), (Codec::H265, None));
     drop(taken);
     let (stream, transcode) = layout(MAIN10_L21, true);
-    let taken = h265_fallback::subscribe(&stream, &want, None, ConsumerTag::new("mp4")).await.unwrap();
+    let taken = video_fallback::subscribe(&stream, &want, None, ConsumerTag::new("mp4")).await.unwrap();
     assert_eq!((codec_of(&taken), taken.passed_over), (Codec::H265, None));
     assert_eq!(transcode.runs(), 0);
 }
 
 #[test]
 fn the_fallback_wish_is_the_same_without_h265() {
-    assert_eq!(without_h265(&video(&[Codec::H265, Codec::H264])), video(&[Codec::H264]));
-    assert_eq!(without_h265(&video(&[Codec::H265])).video, MediaWant::Skip);
-    assert_eq!(without_h265(&Want::all()), Want::all());
+    assert_eq!(without(&video(&[Codec::H265, Codec::H264]), Codec::H265), video(&[Codec::H264]));
+    assert_eq!(without(&video(&[Codec::H265]), Codec::H265).video, MediaWant::Skip);
+    assert_eq!(without(&Want::all(), Codec::H265), Want::all());
 }

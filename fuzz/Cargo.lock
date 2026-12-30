@@ -1868,10 +1868,11 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "memchr",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-rawfmt",
  "percent-encoding",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1990,6 +1991,7 @@ name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "memchr",
  "oxrtc-audio",
  "oxrtc-core",
  "thiserror 2.0.21",

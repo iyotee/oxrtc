@@ -18,6 +18,7 @@ pub mod auth;
 pub mod device_ops;
 pub mod digest;
 pub mod limits;
+mod nc;
 pub mod service;
 
 #[cfg(feature = "fuzzing")]

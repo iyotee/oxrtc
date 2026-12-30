@@ -624,6 +624,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mjpeg_raw"
+path = "fuzz_targets/mjpeg_raw.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "annexb_stream"
 path = "fuzz_targets/annexb_stream.rs"
 test = false
@@ -841,6 +848,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hls_segment"
+path = "fuzz_targets/hls_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "path_pattern"
 path = "fuzz_targets/path_pattern.rs"
 test = false
@@ -1053,6 +1067,13 @@ bench = false
 [[bin]]
 name = "wsd_message"
 path = "fuzz_targets/wsd_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tts_request"
+path = "fuzz_targets/tts_request.rs"
 test = false
 doc = false
 bench = false

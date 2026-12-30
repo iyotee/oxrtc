@@ -569,7 +569,15 @@ or `webrtc.max_sessions_per_ip`.
 
 **oxrtc only.** Trickled candidates for a session, `application/trickle-ice-sdpfrag`
 (`415` otherwise): `204`. `404` for an unknown or ended session, `400` past 16
-candidates a request or 64 a session, `501` for an ICE restart.
+candidates a request or 64 a session.
+
+A fragment whose `a=ice-ufrag` is not the one the session knows, with its
+`a=ice-pwd`, is an **ICE restart** (RFC 9725, D256): `200`
+`application/trickle-ice-sdpfrag` with the server's new `a=ice-ufrag`, `a=ice-pwd`
+and candidates, and `ETag: "<new ufrag>"`; `If-Match` is not required and is not
+read. `400` for new credentials without a password, shorter than RFC 8839's (4
+and 22 characters), or past 64 restarts of one session. The media of the session
+goes on. A publisher's and a viewer's session alike.
 
 ### `DELETE /api/webrtc/{id}`
 
@@ -668,7 +676,8 @@ answer, `ETag: *`, `Accept-Patch: application/trickle-ice-sdpfrag` and
 `api.base_path` as the other `Location` headers). Refusals: `400` the offer
 cannot be parsed (the parser's reason), `404 stream not found`, `406` no usable
 track, `409` the stream has a publisher and overriding it is off, `413`
-the offer is over 64 KiB, `501 publishing is not enabled`, `503` too many
+the offer is over 64 KiB, `408` its body did not arrive within
+`api.request_timeout_seconds` (`POST /api/webrtc` too), `501 publishing is not enabled`, `503` too many
 publishers (`webrtc.max_publishers`, `webrtc.max_publishers_per_ip`; with
 `Retry-After`). The permission is `Publish` on the name.
 
@@ -695,7 +704,8 @@ As `OPTIONS /{name}/whip`.
 ### `PATCH /{name}/whip/{id}`
 
 Trickled candidates for the publisher session `<id>`
-(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`. An id that is not
+(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`, or `200` with a
+fragment for an ICE restart (as `PATCH /api/webrtc/{id}`). An id that is not
 the 32 hexadecimal digits of this server's is `400 invalid secret`, one that
 names no session `404 session not found`.
 
@@ -1067,7 +1077,8 @@ no media for 15 s too. A body that is not media this build reads is `400`
 
 The same for any format this build reads, told from the first bytes (go2rtc's
 `magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
-as Annex B, ADTS AAC and WAV. FLV, YUV4MPEG2, Motion JPEG and multipart JPEG
+as Annex B, ADTS AAC, WAV, Motion JPEG (`-f mjpeg`) and multipart JPEG
+(`-f mpjpeg`, no HTTP head of its own). FLV, YUV4MPEG2 and the rest
 are told and refused `415`: no reader of them is built yet (go2rtc reads FLV
 and YUV4MPEG2 pushes). As in: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
 or `-f adts`. The answers, the bounds and `api.allow_ingest` are
@@ -1990,10 +2001,11 @@ every real ONVIF client except from loopback, where it trusts anyone (measured o
 1.9.15).
 
 Any ONE of these is accepted: WS-Security `UsernameToken` with `PasswordDigest`
-(nonce cache, `Created` within 300 s of the device's clock), `PasswordText` when
+(no nonce taken twice, `Created` within 300 s of the device's clock), `PasswordText` when
 `onvif.allow_password_text` is on (the default), HTTP Digest (RFC 7616: MD5 and
-SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, `nc`
-checked) or HTTP Basic. The operations ONVIF's Core specification lets a client
+SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, no `nc`
+taken twice, so that requests of one nonce may overtake each other within the
+newest 64) or HTTP Basic. The operations ONVIF's Core specification lets a client
 call before it has authenticated answer with no credential: `GetSystemDateAndTime`,
 `GetServices`, `GetCapabilities`, `GetWsdlUrl` and every service's
 `GetServiceCapabilities`. Everything else - `GetDeviceInformation`, `GetScopes`,
@@ -2006,6 +2018,10 @@ A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, 
 SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
 is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s
 are answered `429` with `Retry-After` for 60 s, the right credential included. A
+browser page of another server is refused with `403` when it posts here: on the
+API's port by the API's own cross-site rule (`api.origin`), on `onvif.listen`
+whenever `Origin` is not the request's `Host` (no ONVIF client sends one). Under
+`api.base_path` the routes and the advertised addresses carry it. A
 request is answered in the SOAP version it came in (1.1 `text/xml`, 1.2
 `application/soap+xml`); the body is at most 64 KiB (`413`); an unknown operation or
 service is a `ter:ActionNotSupported` SOAP fault; a `GET` says what the endpoint is

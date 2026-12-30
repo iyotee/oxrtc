@@ -37,7 +37,7 @@ fn offer(mask: u8, video: bool, audio: bool) -> String {
 /// every codec this server takes among them (on whichever line listed it);
 /// an unusable video only on a video line.
 fn well_formed(codecs: &OfferedCodecs) -> bool {
-    if codecs.h265.is_empty() == codecs.video.contains(&Codec::H265) || codecs.h265.len() > 32 {
+    if codecs.receivers.h265.is_empty() == codecs.video.contains(&Codec::H265) || codecs.receivers.h265.len() > 32 {
         return false;
     }
     let named = &codecs.named;

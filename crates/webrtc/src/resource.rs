@@ -11,13 +11,13 @@
 use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use str0m::Candidate;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::registry::Session;
+use crate::restart::{self, IceRestart, MAX_ICE_RESTARTS};
 use crate::server::Shared;
 
 /// Remote candidates one session takes by `PATCH`, in all. A browser trickles
@@ -55,10 +55,6 @@ pub enum ResourceError {
     /// bounds allow.
     #[error("bad candidate fragment: {0}")]
     BadFragment(String),
-    /// The fragment carries another ICE user name fragment than the offer's:
-    /// an ICE restart, which this server does not do.
-    #[error("ice restart is not supported")]
-    IceRestart,
 }
 
 /// A fresh resource id, `None` if the operating system has no random bytes.
@@ -82,6 +78,8 @@ pub(crate) fn offer_ufrag(sdp: &str) -> Option<String> {
 pub(crate) struct Fragment {
     /// `a=ice-ufrag`, when present.
     pub(crate) ufrag: Option<String>,
+    /// `a=ice-pwd`, when present: what a restart is answered with.
+    pub(crate) pwd: Option<String>,
     /// The candidates str0m reads (an mDNS name is left out, as in an offer).
     pub(crate) candidates: Vec<Candidate>,
     /// `a=candidate` lines that could not be read.
@@ -89,7 +87,7 @@ pub(crate) struct Fragment {
 }
 
 /// Reads an `application/trickle-ice-sdpfrag` body: its `a=ice-ufrag` and its
-/// `a=candidate` lines. Everything else (`a=ice-pwd`, `m=`, `a=mid`,
+/// `a=ice-pwd` and `a=candidate` lines. Everything else (`m=`, `a=mid`,
 /// `a=end-of-candidates`) is accepted and ignored: the candidates belong to the
 /// session whatever media line they sit under, since the answer bundles them.
 /// More than [`MAX_CANDIDATES_PER_PATCH`] candidate lines is refused.
@@ -102,6 +100,10 @@ pub(crate) fn parse_fragment(body: &str) -> Result<Fragment, ResourceError> {
         if let Some(ufrag) = attribute.strip_prefix("ice-ufrag:") {
             if fragment.ufrag.is_none() && !ufrag.trim().is_empty() {
                 fragment.ufrag = Some(ufrag.trim().to_owned());
+            }
+        } else if let Some(pwd) = attribute.strip_prefix("ice-pwd:") {
+            if fragment.pwd.is_none() && !pwd.trim().is_empty() {
+                fragment.pwd = Some(pwd.trim().to_owned());
             }
         } else if attribute.starts_with("candidate:") {
             lines += 1;
@@ -123,28 +125,13 @@ impl Shared {
         self.registry().resource(id)
     }
 
-    /// Adds the candidates of `body` to the session `id` names. The addresses
-    /// they name are returned, for the permissions a TURN relay asks for.
-    pub(crate) fn trickle(&self, id: &str, body: &str) -> Result<Vec<IpAddr>, ResourceError> {
+    /// Adds the candidates of `body` to the session `id` names, restarting its
+    /// ICE when the fragment's credentials are new ([`crate::restart`]). The
+    /// addresses the candidates name are returned, for the permissions a TURN
+    /// relay asks for.
+    pub(crate) fn trickle(&self, id: &str, body: &str) -> Result<(Vec<IpAddr>, Option<IceRestart>), ResourceError> {
         let session = self.resource(id).ok_or(ResourceError::NotFound)?;
         let fragment = parse_fragment(body)?;
-        if let (Some(sent), Some(offered)) = (&fragment.ufrag, &session.remote_ufrag)
-            && sent != offered
-        {
-            return Err(ResourceError::IceRestart);
-        }
-        let wanted = fragment.candidates.len();
-        let taken = session
-            .trickled
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                Some(held.saturating_add(wanted)).filter(|total| *total <= MAX_TRICKLED_CANDIDATES)
-            })
-            .is_ok();
-        if !taken {
-            return Err(ResourceError::BadFragment(format!(
-                "more than {MAX_TRICKLED_CANDIDATES} candidates for one session"
-            )));
-        }
         let mut ips: Vec<IpAddr> = Vec::new();
         for candidate in &fragment.candidates {
             let ip = candidate.addr().ip();
@@ -152,27 +139,78 @@ impl Shared {
                 ips.push(ip);
             }
         }
-        {
+        let wanted = fragment.candidates.len();
+        let unread = fragment.unread;
+        // Held for the whole request: two `PATCH`es of one session cannot both restart it.
+        let mut ice = session.ice();
+        let restarting = match (&fragment.ufrag, &ice.remote_ufrag) {
+            (Some(sent), Some(known)) if sent != known => {
+                let (ufrag, pwd) = restart::credentials(sent, fragment.pwd.as_deref())?;
+                if ice.restarts >= MAX_ICE_RESTARTS {
+                    return Err(ResourceError::BadFragment(format!(
+                        "more than {MAX_ICE_RESTARTS} ice restarts for one session"
+                    )));
+                }
+                let offer = ice
+                    .offer
+                    .clone()
+                    .ok_or_else(|| ResourceError::BadFragment("this session cannot restart its ice".into()))?;
+                Some((offer, ufrag.to_owned(), pwd.to_owned()))
+            }
+            _ => None,
+        };
+        // str0m drops the candidates of before with a restart: the bound counts anew.
+        let held = if restarting.is_some() { 0 } else { ice.trickled };
+        let total = held.saturating_add(wanted);
+        if total > MAX_TRICKLED_CANDIDATES {
+            return Err(ResourceError::BadFragment(format!(
+                "more than {MAX_TRICKLED_CANDIDATES} candidates for one session"
+            )));
+        }
+        let restarted = {
             let mut peer = session.peer();
             // str0m runs on input from the network here as everywhere: a
             // panic ends this session, not the request's task.
-            let added = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                for candidate in fragment.candidates {
-                    peer.rtc.add_remote_candidate(candidate);
+            let done = std::panic::catch_unwind(AssertUnwindSafe(|| match &restarting {
+                Some((offer, ufrag, pwd)) => {
+                    // The peer is given its idle time to come back.
+                    peer.last_rx = Instant::now();
+                    restart::restart(&mut peer.rtc, offer, ufrag, pwd, fragment.candidates).map(Some)
+                }
+                None => {
+                    for candidate in fragment.candidates {
+                        peer.rtc.add_remote_candidate(candidate);
+                    }
+                    Ok(None)
                 }
             }));
-            if added.is_err() {
-                warn!(session = session.id, "str0m panicked on a trickled candidate, ending the session");
+            let Ok(done) = done else {
+                warn!(session = session.id, "str0m panicked on a PATCH, ending the session");
                 drop(peer);
                 session.cancel.cancel();
                 return Err(ResourceError::BadFragment("candidate refused".into()));
+            };
+            let done = done?;
+            done.map(|restart| {
+                let local = peer.rtc.direct_api().local_ice_credentials().ufrag;
+                (restart, local)
+            })
+        };
+        ice.trickled = total;
+        let restarted = restarted.map(|(restart, local)| {
+            if let Some((_, ufrag, _)) = restarting {
+                ice.remote_ufrag = Some(ufrag);
             }
-        }
-        if fragment.unread > 0 {
-            debug!(session = session.id, unread = fragment.unread, "trickled candidates left out");
+            ice.restarts += 1;
+            self.rename(session.id, &local);
+            info!(session = session.id, "ice restarted by the peer");
+            restart
+        });
+        if unread > 0 {
+            debug!(session = session.id, unread, "trickled candidates left out");
         }
         session.wake.notify_one();
-        Ok(ips)
+        Ok((ips, restarted))
     }
 
     /// Ends the session `id` names, and returns once it has let go of its

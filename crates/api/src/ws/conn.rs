@@ -458,7 +458,8 @@ impl Socket {
         };
         match trickling.await {
             // A session that ended takes nothing more; go2rtc says nothing.
-            Ok(()) | Err(ResourceError::NotFound) => Ok(()),
+            // A candidate line names no credentials: it cannot restart.
+            Ok(_) | Err(ResourceError::NotFound) => Ok(()),
             Err(ResourceError::Bad(reason) | ResourceError::Unsupported(reason)) => {
                 self.send(Outgoing::Error { about: "webrtc/candidate", reason }).await
             }

@@ -1,8 +1,9 @@
-//! An H.265 camera's picture encoded in H.264 for a reader that cannot
-//! decode it (the owner's answer (3) of 2026-11-30, D57): a WebRTC browser
-//! that offers no H.265 (Edge, Firefox; Home Assistant's own player in them),
-//! an MSE page that lists none, or one whose H.265 does not take the camera's
-//! profile, tier or level ([`crate::h265_receiver`]).
+//! A camera's picture encoded in H.264 for a reader that cannot decode it
+//! (the owner's answer (3) of 2026-11-30 for H.265, D57; every picture codec
+//! since CDC5): a browser that offers no H.265 (Edge, Firefox; Home
+//! Assistant's own player in them), an MSE page that lists none, one whose
+//! decoder does not take the camera's profile ([`crate::video_receiver`]), and
+//! any reader of a Motion JPEG, MPEG-4 or MPEG-2 camera.
 //!
 //! The transcode is a derived stream of the camera's stream
 //! ([`crate::derived`], key [`DERIVED_KEY`]): one per stream, shared by
@@ -13,37 +14,38 @@
 //! an alias: the reader's sound is chosen among the stream's sources exactly
 //! as it would be without the transcode) and then the transcode itself,
 //! whose source the application makes ([`TranscodeSource`]: the core
-//! knows no FFmpeg). A hub with none set (`ffmpeg.h265_to_h264: false`)
+//! knows no FFmpeg). A hub with none set (`ffmpeg.video_fallback: false`)
 //! never makes one, and such a reader gets what it got before: the sound
-//! alone, or the camera's H.265 when its offer lists H.265.
+//! alone, or the camera's picture when it names its codec.
 
 use std::sync::Arc;
 
-use crate::h265_fallback::with_tracks;
-use crate::h265_receiver::{HevcCamera, camera_of};
 use crate::media::{Codec, MediaKind, TrackInfo};
 use crate::stream::{ConsumerTag, Stream};
 use crate::subscription::Subscription;
+use crate::video_fallback::with_tracks;
 use crate::want::{MediaWant, Want};
 
 /// The key a stream's H.264 transcode is kept under (`<stream>#h264`).
 pub const DERIVED_KEY: &str = "h264";
 
 /// Makes the source that encodes the picture of the stream it is given the
-/// name of in H.264 (`ffmpeg:<name>#video=h264`), given the camera's H.265
-/// picture track when it is known: its SPS says the picture's size, which
-/// sizes the encoder (a 3840x2160 camera needs more of x264's threads than a
-/// 1080p one to keep up).
-pub type TranscodeSource = fn(&str, Option<&TrackInfo>) -> String;
+/// name of in H.264 (`ffmpeg:<name>#video=h264`), given the camera's picture
+/// track when it is known: its codec, and its parameters, which say the
+/// picture's size and so size the encoder (a 3840x2160 camera needs more of
+/// x264's threads than a 1080p one to keep up). `None` when this codec cannot
+/// be transcoded here (the relay FFmpeg reads does not serve it).
+pub type TranscodeSource = fn(&str, Option<&TrackInfo>) -> Option<String>;
 
 /// The sources of `stream`'s transcode: its own sound, then the picture of
-/// `camera` (the stream's H.265 picture track, when known).
+/// `camera` (the stream's picture track, when known). `None` when `transcode`
+/// makes none for it.
 #[must_use]
-pub fn sources(stream: &str, transcode: TranscodeSource, camera: Option<&TrackInfo>) -> [String; 2] {
-    [format!("stream:{stream}?audio"), transcode(stream, camera)]
+pub fn sources(stream: &str, transcode: TranscodeSource, camera: Option<&TrackInfo>) -> Option<[String; 2]> {
+    Some([format!("stream:{stream}?audio"), transcode(stream, camera)?])
 }
 
-/// Subscribes `want` (H.265 already left out) to `stream`'s H.264
+/// Subscribes `want` (the refused codec already left out) to `stream`'s H.264
 /// transcode of `camera` and waits for its track list: the picture from the
 /// transcode, the sound from the stream's own sources. `None` when the hub makes no
 /// transcode, it cannot be made, or it gave no picture before the
@@ -57,7 +59,10 @@ pub(crate) async fn subscribe(
 ) -> Option<(Subscription, Arc<[TrackInfo]>)> {
     let hub = stream.hub()?;
     let transcode = hub.h264_transcode()?;
-    let [sound, picture] = sources(stream.name(), transcode, camera);
+    let Some([sound, picture]) = sources(stream.name(), transcode, camera) else {
+        tracing::debug!(stream = stream.name(), "no H.264 transcode: this camera's codec cannot be transcoded");
+        return None;
+    };
     let derived = match hub.derived_with(stream, DERIVED_KEY, &[sound.as_str(), picture.as_str()]) {
         Ok(derived) => derived,
         Err(error) => {
@@ -78,22 +83,16 @@ pub(crate) async fn subscribe(
     }
 }
 
-/// The stream's H.265 picture, when it has one: a subscription to it alone,
-/// held by the caller until the transcode has its tracks so that the camera
-/// is not let go in between, its track, and the camera's profile, tier and
-/// level when its SPS says them.
-pub(crate) async fn h265_picture(
+/// The stream's picture among `codecs`, when it has one: a subscription to it
+/// alone, held by the caller until the transcode has its tracks so that the
+/// camera is not let go in between, and its track.
+pub(crate) async fn picture(
     stream: &Arc<Stream>,
+    codecs: Vec<Codec>,
     tag: ConsumerTag,
-) -> Option<(Subscription, TrackInfo, Option<HevcCamera>)> {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::Skip, ..Want::default() };
+) -> Option<(Subscription, TrackInfo)> {
+    let want = Want { video: MediaWant::OneOf(codecs), audio: MediaWant::Skip, ..Want::default() };
     let (subscription, tracks) = with_tracks(stream, &want, tag).await.ok()?;
-    let track = h265_track(&tracks)?.clone();
-    let camera = camera_of(&track);
-    Some((subscription, track, camera))
-}
-
-/// The first H.265 picture track of `tracks`.
-pub(crate) fn h265_track(tracks: &[TrackInfo]) -> Option<&TrackInfo> {
-    tracks.iter().find(|t| t.kind == MediaKind::Video && t.codec == Codec::H265)
+    let track = tracks.iter().find(|t| t.kind == MediaKind::Video && want.video.accepts(t.codec))?.clone();
+    Some((subscription, track))
 }

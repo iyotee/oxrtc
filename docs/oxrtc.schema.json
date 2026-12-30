@@ -1734,7 +1734,7 @@
         },
         "request_timeout_seconds": {
           "default": 10,
-          "description": "the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one",
+          "description": "the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one, and the body of a WebRTC offer must arrive within it",
           "maximum": 300,
           "minimum": 1,
           "type": "integer"
@@ -1958,7 +1958,7 @@
         },
         "h265_to_h264": {
           "default": true,
-          "description": "an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level",
+          "description": "the earlier name of `ffmpeg.video_fallback`, which wins when both are set",
           "type": "boolean"
         },
         "max_memory_mib": {
@@ -1976,6 +1976,11 @@
         "native_audio": {
           "default": true,
           "description": "a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source",
+          "type": "boolean"
+        },
+        "video_fallback": {
+          "default": true,
+          "description": "a camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265, VP9 or AV1 it sends, an MSE page that lists none, one whose decoder does not take the camera's profile, and any reader of a Motion JPEG, MPEG-4 or MPEG-2 camera",
           "type": "boolean"
         }
       },

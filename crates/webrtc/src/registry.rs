@@ -13,7 +13,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -52,6 +51,21 @@ pub(crate) enum Via {
 /// How a datagram reached this server, and from which peer address.
 pub(crate) type Route = (Via, SocketAddr);
 
+/// What a session knows of its peer's ICE, for `PATCH`.
+#[derive(Default)]
+pub(crate) struct IceState {
+    /// The offer's `a=ice-ufrag`, or the last restart's: a trickled fragment
+    /// naming another is an ICE restart.
+    pub(crate) remote_ufrag: Option<String>,
+    /// The offer str0m answered, to be answered again by a restart.
+    pub(crate) offer: Option<Arc<str>>,
+    /// Remote candidates taken by `PATCH` since the last restart, against the
+    /// session's bound.
+    pub(crate) trickled: usize,
+    /// Restarts so far.
+    pub(crate) restarts: usize,
+}
+
 /// One session as the receive paths see it.
 pub(crate) struct Session {
     pub(crate) id: u64,
@@ -65,11 +79,8 @@ pub(crate) struct Session {
     pub(crate) ufrag: String,
     /// The id of its WHEP resource (empty for a session made without one).
     pub(crate) resource: String,
-    /// The offer's `a=ice-ufrag`: a trickled fragment naming another is an
-    /// ICE restart.
-    pub(crate) remote_ufrag: Option<String>,
-    /// Remote candidates taken by `PATCH` so far, against the session's bound.
-    pub(crate) trickled: AtomicUsize,
+    /// What a `PATCH` changes and reads of its ICE.
+    ice: Mutex<IceState>,
     /// Cancelled once the session has let go of its stream, which is what a
     /// `DELETE` waits for.
     pub(crate) ended: CancellationToken,
@@ -103,8 +114,7 @@ impl Session {
             tcp_candidates,
             ufrag,
             resource: String::new(),
-            remote_ufrag: None,
-            trickled: AtomicUsize::new(0),
+            ice: Mutex::new(IceState::default()),
             ended: CancellationToken::new(),
             unheard: None,
             publisher: false,
@@ -118,8 +128,18 @@ impl Session {
     /// the ICE user name fragment `remote_ufrag`.
     pub(crate) fn with_resource(mut self, resource: String, remote_ufrag: Option<String>) -> Self {
         self.resource = resource;
-        self.remote_ufrag = remote_ufrag;
+        self.ice().remote_ufrag = remote_ufrag;
         self
+    }
+
+    /// The session that can restart its ICE: `offer` is what str0m answered.
+    pub(crate) fn with_offer(self, offer: &str) -> Self {
+        self.ice().offer = Some(offer.into());
+        self
+    }
+
+    pub(crate) fn ice(&self) -> MutexGuard<'_, IceState> {
+        self.ice.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The session of a publisher: counted apart from the viewers.
@@ -349,6 +369,16 @@ impl Shared {
         reservation.held = false;
     }
 
+    /// Makes `ufrag`, the local user name fragment of a restarted session, the
+    /// one its peer's checks find it by.
+    pub(crate) fn rename(&self, id: u64, ufrag: &str) {
+        let mut registry = self.registry();
+        if registry.sessions.contains_key(&id) {
+            registry.by_ufrag.retain(|_, owner| *owner != id);
+            registry.by_ufrag.entry(ufrag.to_owned()).or_insert(id);
+        }
+    }
+
     /// Removes the session from every table and lets whoever waits for it
     /// (a `DELETE`) go. Done once its consumer has left the stream; its
     /// ICE-TCP connections stay for the closing messages ([`Self::unregister`]).
@@ -360,9 +390,8 @@ impl Shared {
                 if session.publisher {
                     registry.publishing = registry.publishing.saturating_sub(1);
                 }
-                if registry.by_ufrag.get(&session.ufrag) == Some(&id) {
-                    registry.by_ufrag.remove(&session.ufrag);
-                }
+                // A restart renamed it, maybe: every name that leads here goes.
+                registry.by_ufrag.retain(|_, owner| *owner != id);
                 registry.by_resource.remove(&session.resource);
             }
             for route in registry.routes.remove(&id).unwrap_or_default() {
