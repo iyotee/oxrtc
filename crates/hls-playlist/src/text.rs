@@ -43,6 +43,15 @@ impl<'a> Iterator for Lines<'a> {
     }
 }
 
+/// `value` cut to at most `max` bytes, on a character boundary.
+pub(crate) fn cut(value: &str, max: usize) -> String {
+    let mut end = value.len().min(max);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.get(..end).unwrap_or("").to_owned()
+}
+
 /// An unsigned decimal integer: digits only (no sign, no space).
 pub(crate) fn uint(text: &str) -> Option<u64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
