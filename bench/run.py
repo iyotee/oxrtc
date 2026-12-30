@@ -345,7 +345,7 @@ class Run:
             if stand_in is not None:
                 stand_in.stop()
             if self._impaired is not None:
-                record["impair"] = self._impaired.stop()
+                pull_run.finish(record, self._impaired)
             if cam_server is not None:
                 cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
