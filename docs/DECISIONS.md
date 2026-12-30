@@ -11317,6 +11317,23 @@ MediaMTX 1.21.3 on 2026-12-22** (each with only its API listening, on a port pro
 9. **Preload never waits for a camera.** Setting `preload` goes through the registry's configured retry (the file's `preload:`), not `PUT /api/preload`'s wait
    (up to 30 s, an error when the camera is down): a stream's configuration must be writable whether or not its camera answers.
 
+**A reader and sources that do not answer (added 2026-12-30).** Counting source starts around a rollback on the built binary showed that the
+"readers stay" of point 7 was false when the new sources did not answer: the reader's new choice failed at the probe deadline, or was still waiting on the
+replaced list when the rollback came, and the reader was ended. Fixed in the core (`reselect.rs`): after a replacement the choice starts again when the list
+changes once more, and is made again `backoff_max` after an attempt that found nothing while a source that may hold what is read has not shown its tracks.
+A reader still ends when the new sources' tracks are known and none is what it reads (a change of codecs), and when the stream is removed. Measured
+2026-12-30, one FFmpeg RTSP reader, the source changed to an address nothing listens on and changed back 12 s later:
+
+| Server | During the 12 s | After the change back |
+|---|---|---|
+| go2rtc 1.9.15 `PATCH /api/streams` and `PUT /api/streams` | reads on (the replaced source is still pulled for it) | reads |
+| MediaMTX 1.21.3 `PATCH /v3/config/paths/patch` | ended | ended |
+| oxrtc `PATCH /api/v1/config/streams` | stays, no picture | reads |
+
+oxrtc keeps D67: a reader follows the configuration, so a camera that was moved is read at its new address without reconnecting, which go2rtc's reader does
+not do. The price is that during a mistyped address it has no picture where go2rtc's still shows the old camera. Keeping the replaced source until the new
+one delivers would give both; it is not built (`docs/ROADMAP.md`, F21G3).
+
 **Not done here, and why.** F21G1's whole-configuration view and patch (`classify.rs`, `ConfigApplier`) have not landed, so the history covers stream
 objects only; when G1 lands, its patch adds a `Target` beside the stream in `history::Change` and a rollback of it goes through the same `Turn`. The history
 is not shared between processes or kept across a restart. `validate` of a configuration answers the parser's first error only.

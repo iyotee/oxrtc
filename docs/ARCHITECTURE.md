@@ -537,7 +537,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   each selection (a stream named before it exists is read once it does). A
   subscription watches the streams its routes were resolved through, and
   the sources of those routes: a source stopped for good (it left its
-  stream's list when `Hub::upsert` replaced the sources in place, D67) or a
+  stream's list when `Hub::upsert` replaced the sources in place, D67; the choice
+  again is `reselect.rs`: new sources that do not answer yet are waited for, a
+  further replacement restarts it, and only sources that hold nothing the reader
+  reads end it, D189) or a
   stream removed, and those routes are resolved again in the subscribed
   stream and reach what is there now (frames resume on a keyframe; a
   swapped-in source's clock goes on after what the source it replaces had
