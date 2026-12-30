@@ -491,6 +491,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_backend_reply"
+path = "fuzz_targets/auth_backend_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "auth_pattern"
 path = "fuzz_targets/auth_pattern.rs"
 test = false
