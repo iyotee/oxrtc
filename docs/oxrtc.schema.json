@@ -3828,6 +3828,72 @@
             "refuse"
           ]
         },
+        "tts": {
+          "additionalProperties": false,
+          "description": "how a phrase is spoken on a camera (`text=` of `POST /api/ffmpeg`, `ffmpeg:tts?text=`): every key is the file's, a request chooses the text, the voice and the language only",
+          "properties": {
+            "body": {
+              "description": "the JSON body of a `POST`, `{text}`, `{voice}` and `{lang}` as the content of its strings; sent as `application/json` unless the headers say otherwise",
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "engine": {
+              "description": "the engine: FFmpeg's `flite` filter or the HTTP engine of `talk.tts.url`; unset, `flite` when this FFmpeg has it, else `http` when a URL is set, else `500` saying which key to set",
+              "enum": [
+                "flite",
+                "http"
+              ]
+            },
+            "headers": {
+              "additionalProperties": {
+                "description": "the value of one header, with no control character",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "headers sent to the HTTP engine (an API key or a bearer token among them; `${VAR}` reads it from the environment); never logged",
+              "properties": {},
+              "type": "object"
+            },
+            "lang": {
+              "description": "the language of a request that names none, for the HTTP engine's `{lang}` (`flite` speaks English only)",
+              "type": "string"
+            },
+            "method": {
+              "description": "the HTTP engine's method: `GET`, or `POST` when there is a body",
+              "enum": [
+                "GET",
+                "POST"
+              ]
+            },
+            "response_url": {
+              "description": "for an engine that answers with the address of the audio (Home Assistant's `/api/tts_get_url`): the field of its JSON answer that holds it; the headers go with that request only to the same server",
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "url": {
+              "description": "the HTTP engine's address, `{text}`, `{voice}` and `{lang}` percent-encoded into its path or query (never its host); redirects are not followed",
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "voice": {
+              "description": "the voice of a request that names none (`flite`: awb, kal, kal16, rms, slt; unset, FFmpeg's own, as go2rtc)",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "volume_percent": {
           "default": 100,
           "description": "the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was",

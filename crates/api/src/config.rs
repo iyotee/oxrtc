@@ -55,6 +55,7 @@ mod schema_paths;
 mod secrets;
 mod sources;
 mod talk;
+mod talk_tts;
 mod timeouts;
 mod transports;
 mod vendors;
@@ -125,6 +126,7 @@ pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
+pub use talk_tts::{TTS_KEYS, TtsChoice, TtsSection};
 pub use talk::{
     DEFAULT_TALK_PER_IP, MAX_TALK_LEAD_MS, MAX_TALK_LINES, MAX_TALK_PER_IP, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS,
     MAX_TALK_SECONDS, MAX_TALK_VOLUME_PERCENT, TALK_KEYS, TalkSection,

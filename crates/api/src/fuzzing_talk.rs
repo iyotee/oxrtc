@@ -23,19 +23,11 @@ fn clean(what: &str, text: &str) -> Result<(), String> {
 }
 
 /// What an accepted request holds to: one clean input, a gain from 0 to 4, a
-/// duration of 1 s to a day, a phrase without go2rtc's refused characters.
+/// duration of 1 s to a day, a phrase the speech checks pass.
 fn check(wanted: &Wanted) -> Result<(), String> {
     match &wanted.input {
         Input::Address(text) | Input::Name(text) => clean("input", text)?,
-        Input::Speech { text, voice } => {
-            clean("text", text)?;
-            if text.contains(['\'', '"', '&', '%', '$']) {
-                return Err(format!("a phrase with a refused character accepted: {text:?}"));
-            }
-            if let Some(voice) = voice {
-                clean("voice", voice)?;
-            }
-        }
+        Input::Speech(request) => request.check().map_err(|why| format!("an unspeakable phrase accepted: {why}"))?,
     }
     if let Some(volume) = wanted.volume
         && (!volume.is_finite() || !(0.0..=MAX_VOLUME).contains(&volume))
@@ -64,6 +56,7 @@ pub fn talk_query(data: &[u8]) -> Result<(), String> {
             url: query.first("url"),
             text: query.first("text"),
             voice: query.first("voice"),
+            lang: query.first("lang"),
             volume: query.first("volume"),
             looped: query.first("loop"),
             duration: query.first("duration"),
@@ -102,7 +95,7 @@ mod tests {
             "dst=cam&file=beep.wav&volume=2&loop=1&duration=30",
             "dst=cam&live=rtsp%3A%2F%2Fnas%2Fx",
             "dst=cam&text=hello&voice=en",
-            "dst=cam&text=it%27s",
+            "dst=cam&text=it%27s&lang=en",
             "ffmpeg:beep.wav#audio=pcma#input=file",
             "ffmpeg:tts?text=hi#audio=auto",
             "file=%00",
