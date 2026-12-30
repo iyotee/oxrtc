@@ -14283,3 +14283,25 @@ than 64 times in a session's life.
   (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
   every listed segment and part comes exactly once, from any split of a trace
   into reloads, and the delta updates give what the full playlists give.
+
+## D263 - MediaMTX's `curl` and `wget` hook lines are sent as web requests, never run (F23 HKB3, 2026-12-30)
+
+MediaMTX 1.21.3 runs the value of a `runOn*` key: `shellquote.Split`, `os.Expand` on each word,
+`exec` (`internal/externalcmd`); its documentation's samples are `curl` lines, one process per
+event, no timeout, no retry. go2rtc 1.9.15 has no hook. Measured on the binary: `runOnRead: curl
+-s "http://h/hook?path=$MTX_PATH&type=$MTX_READER_TYPE&id=$MTX_READER_ID"` on an FFmpeg RTSP
+reader sends `GET /hook?path=cam1&type=rtspSession&id=<uuid>`.
+
+Decision: oxrtc reads such a line as MediaMTX does and sends the request it describes
+(`hooks.streams.<name>.on_*`, and `oxrtc_hooks::translate::translate_command` for an importer).
+A fixed list of options is carried over (`docs/HOOKS.md`); everything else is refused at load with
+the reason and no argument, because an option silently dropped would change what is sent or how.
+An empty line is a hook not set. No program is started, so there is no shell to abuse and no
+process per event.
+
+Same or better: a migrated line sends the same method, address, headers and data (compared with
+the real `curl` on nine lines and with MediaMTX itself, `crates/hooks/tests/translate_real.rs`),
+and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a line that starts
+a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
+is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
+

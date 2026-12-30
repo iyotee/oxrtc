@@ -287,7 +287,7 @@ pub struct Endpoint {
     pub sugar: bool,
 }
 
-fn is_env_name(name: &str) -> bool {
+pub(crate) fn is_env_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     !name.is_empty()
         && name.len() <= 128

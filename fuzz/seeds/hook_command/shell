@@ -1,0 +1,1 @@
+curl http://h/x | logger && echo `date` $(id) > /dev/null

@@ -10,11 +10,14 @@
 //! A helper crate like `oxrtc-net`: the binary and the API depend on it, no
 //! protocol crate does. The delivery engine sends web requests through
 //! `oxrtc-http-client` and nothing else: no command is ever run (a hook is a
-//! web request; command hooks are not built).
+//! web request; command hooks are not built: a MediaMTX `curl` line is
+//! translated into one, [`translate`]).
 
 #![forbid(unsafe_code)]
 
 pub mod config;
+mod curl_args;
+mod curl_line;
 pub mod deliver;
 pub mod demand;
 pub mod engine;
@@ -33,9 +36,11 @@ pub mod secret;
 pub mod section;
 pub mod select;
 pub mod sign;
+mod split;
 pub mod stats;
 pub mod sugar;
 pub mod template;
+pub mod translate;
 pub mod transport;
 pub mod url;
 pub mod watch;
