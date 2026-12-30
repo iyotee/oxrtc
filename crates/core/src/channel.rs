@@ -54,6 +54,9 @@ struct Inner {
     gop: Vec<Arc<Frame>>,
     gop_bytes: usize,
     gop_open: bool,
+    /// The operator's maintenance slate is set and has not begun: what the
+    /// source sends is for no reader ([`Channel::withhold`]).
+    withheld: bool,
     /// Bytes of the current group of pictures of the video track, and of
     /// the last whole one: a pooled reader's floor ([`crate::memory`]).
     group_bytes: usize,
@@ -268,6 +271,13 @@ impl Channel {
         let mut inner = self.lock();
         if inner.gap.is_some() {
             return self.publish_beside_gap(&mut inner, frame);
+        }
+        if inner.withheld {
+            // Alive for the watchdog and the cadence, seen by nobody.
+            let now = Instant::now();
+            inner.last_frame = Some(now);
+            inner.cadence.frame(now);
+            return Ok(());
         }
         self.publish_live(&mut inner, frame)
     }
