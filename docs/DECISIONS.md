@@ -13021,7 +13021,7 @@ for the same stream in software and for the `cuda` stream that brings pictures b
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
 
-## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers (N-HASS HASAPI3, 2026-12-28)
+## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers read (N-HASS HASAPI3, 2026-12-28)
 
 **Decision.** Mode `webrtc` of a `hass:` source (and `auto` for a camera whose `camera/capabilities` lists `web_rtc`) speaks the
 exchange of `components/camera/webrtc.py` of Home Assistant 2026.11.3: `camera/webrtc/get_client_config`, then the subscription
@@ -13032,9 +13032,13 @@ on its own UDP socket, the engine's address admission and its 64 KiB SDP bound) 
 1. *The offer goes whole and at once.* Every host candidate is already in the SDP (the engine adds them before it makes the offer); go2rtc's
    `hass://` waits for ICE gathering to finish (`CreateCompleteOffer`) before it sends anything. Candidates found later (a server
    reflexive or relayed one) go as trickle, at most 32.
-2. *Home Assistant's own ICE servers join ours.* `get_client_config` gives the STUN and TURN servers Home Assistant hands its browsers; they
-   are appended to `webrtc.ice_servers` for this session only. Only `stun:`, `stuns:`, `turn:` and `turns:` URLs are kept (8 servers of
-   8 URLs, 512 bytes each), so a hostile or confused answer cannot make this server dial anything else; a TURN credential is a `Secret`.
+2. *Home Assistant's own ICE servers are read, and handed to the engine; the engine does not use them yet.* `get_client_config` gives the STUN
+   and TURN servers Home Assistant hands its browsers; they are appended to `webrtc.ice_servers` in this session's `PeerConfig`. Only `stun:`,
+   `stuns:`, `turn:` and `turns:` URLs are kept (8 servers of 8 URLs, 512 bytes each); a TURN credential is a `Secret`. Corrected at the review
+   (2026-12-30): the client engine (C-PEER, `crates/webrtc/src/client/`) gathers host candidates only and reads `PeerConfig.ice_servers` nowhere,
+   for this source as for `whep://`, so no reflexive or relayed candidate is gathered and a camera reachable only through a relay is not read.
+   A LAN camera and a camera whose far end answers connectivity checks (Home Assistant's go2rtc, a public media server) do not need one.
+   The gap is an open item of `docs/ROADMAP.md` (F29).
 3. *A data channel when the camera needs one.* A named `dataChannel` in the configuration (Nest, Ring and Matter cameras) becomes the
    `application` line of the offer, as the browser's frontend does (the probe camera of the rig proves the offer carries it); the channel is
    opened and its messages are ignored.
@@ -13050,7 +13054,7 @@ Home Assistant stopped answering in 2024.11.0: against 2026.11.3 it fails with `
 WebRTC camera, an RTSP camera and an unknown entity alike, so it reads no camera of a current Home Assistant; it also waits for gathering,
 has no TURN from Home Assistant, no data channel for a native camera (it adds an `app` media always), no timeout and no end of
 session. MediaMTX 1.21.3 has no Home Assistant source at all. So this mode is the same where go2rtc works (the legacy window, HASAPI4) and
-better everywhere else: it works on the current protocol, sends the offer without waiting, uses Home Assistant's own relay, and leaves no
+better everywhere else: it works on the current protocol, sends the offer without waiting, and leaves no
 session behind.
 
 **Checked on the real path.** The engine on real packets: `apps/oxrtc/tests/hass_webrtc.rs` has the stand-in Home Assistant hand the offer to a second
