@@ -837,10 +837,16 @@ go2rtc's user agent), and a stream with no sound declines the source (a
 - The offer's codecs choose the source: a browser offering H.265 gets the
   camera's own stream; one offering only H.264 gets the transcode. Audio: Opus
   (PCMA/PCMU when offered and the source has them).
+- A Motion JPEG, MPEG-4 Part 2 or MPEG-2 camera to a browser (WebRTC, MSE,
+  `stream.mp4`, `stream.ts`, HLS) gets the same transcode (D253). go2rtc
+  1.9.15 answers such a WebRTC offer with the video line `a=inactive` and
+  refuses `stream.mp4` with a 5XX; MediaMTX 1.21.3 logs `skipping track 1
+  (M-JPEG)` and sends no picture. `ffmpeg.video_fallback: false` restores
+  their answer, and `stream.mjpeg` still serves a Motion JPEG camera as it is.
 - An H.265 camera to a browser that offers no H.265 (Edge 158 on this PC,
   Firefox, Chrome without a GPU decoder; Home Assistant's own player in them)
   gets the camera's H.264 transcode made on demand when the stream has no
-  H.264 source of its own (D57, `ffmpeg.h265_to_h264`, on by default): one
+  H.264 source of its own (D57, `ffmpeg.video_fallback`, on by default): one
   FFmpeg (go2rtc's `h264` template) per camera, shared by every such viewer,
   stopped after `api.transcode_idle_grace_ms` once the last has gone, its
   sound the camera's own as without it. Measured in headless Edge 158 on a
@@ -879,7 +885,7 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   camera to a Main-only offer, the High tier) it gets the stream's next
   source without H.265, openIVR's H.264 transcode; a stream with no such
   source gets its H.264 transcode made on demand (D57); with
-  `ffmpeg.h265_to_h264: false` it still sends the camera's H.265, answered
+  `ffmpeg.video_fallback: false` it still sends the camera's H.265, answered
   on the offer's first H.265 payload type (whatever the camera's profile: a
   Main 10 camera to a Main-only offer got an answer with no video at all
   until the W7 review).
@@ -1238,7 +1244,7 @@ entry takes its profile, tier and level, else the stream's next source
 without H.265 (openIVR's H.264 transcode, which does not start for a reader
 that takes the camera); with no such source, the stream's H.264 transcode
 made on demand (D57), which a list with no H.265 at all (Firefox's) gets too
-of a camera whose only picture is H.265; with `ffmpeg.h265_to_h264: false`,
+of a camera whose only picture is H.265; with `ffmpeg.video_fallback: false`,
 the camera's H.265 anyway, and the picture-less answer before. An
 entry that is no annex E string, or the family alone, names no limit; an
 entry without a level, no level ceiling. With go2rtc's player (whose list is

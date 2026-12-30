@@ -9402,6 +9402,8 @@ fixtures are grown, the bounds are not loosened).
    `tfdt`. Decided here because it is the safe default (a shifted audio track is an A/V offset a
    viewer hears; an unshifted one is at most the 1024 priming samples, 21 ms at 48 kHz); HSFM3's media
    clock may change it with the measurement of the A/V offset in hand.
+   **Changed by D255** (HSFM3): the measurement showed a late track is written there, so `SegmentReader`
+   applies the edit list; `FragmentReader` still gives the container's own times.
 4. **Audio is timed at its sample rate** (the sample entry's, else the configuration's), not at
    `mdhd`'s timescale: the core's AAC clock is the sample rate, and HSFM2 converts from the timescale
    with an exact multiply-divide. Video is at the core's 90 kHz.
@@ -13922,6 +13924,52 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
 
+## D253 - Every picture a reader cannot decode is given in H.264 (2026-12-30, F30 CDC5)
+
+The derived H.264 of D57 was made for H.265 alone. It is now made for any
+picture codec a reader cannot take: one rule (`video_fallback`,
+`video_receiver`) for WebRTC, MSE, `stream.mp4`, `stream.ts` and HLS; the same
+derived stream `h264`, one FFmpeg per stream shared by every such reader,
+counted in `ffmpeg.max_processes`, stopped after
+`api.transcode_idle_grace_ms`. RTSP readers are never transcoded for: they ask
+for what they take.
+
+Measured on this PC (FFmpeg 8.0.1 cameras published into MediaMTX 1.21.3,
+read by oxrtc, go2rtc 1.9.15 and MediaMTX 1.21.3, headless Edge 158's own
+offer, G.711 sound):
+
+| camera | go2rtc | MediaMTX | oxrtc |
+|---|---|---|---|
+| Motion JPEG, WebRTC | 201, `m=video` `a=inactive`: sound only | 201, `skipping track 1 (M-JPEG)`, no picture | H.264 decoded, 1280x720 |
+| H.265, WebRTC | 201, `m=video` `a=inactive`: sound only | 400 `codecs not supported by client` | H.264 decoded |
+| MPEG-4 Part 2 and MPEG-2, WebRTC | 201, no picture in 8 s | 201, no picture in 8 s | H.264 decoded, 1280x720 |
+| MPEG-4 Part 2 and MPEG-2, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
+| Motion JPEG, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
+
+Choices:
+
+- **A codec the reader's wish does not name is transcoded** (H.265, Motion
+  JPEG, VP8, VP9, AV1, MPEG-4 Visual, MPEG-1/2 video), when the reader takes
+  H.264. A reader that names the camera's codec is sent the camera.
+- **VP9 and AV1 are held to the profile, not to the level.** Edge 158 offers
+  VP9 `profile-id` 0 to 3 and AV1 `level-idx=5;profile=0` (level 3.1) while
+  it decodes 1080p and 4K AV1: a level ceiling would transcode every real AV1
+  camera that both references send as it is. An absent `profile-id` or
+  `profile` is 0, as the RTP specifications say. H.265 keeps D41's rule.
+- **No transcode for a codec the RTSP relay does not serve**, since FFmpeg
+  reads the camera through it: the reader gets what it got before at once
+  rather than after an FFmpeg that opens an empty stream. The set grows with
+  the relay's payloaders, and `docs/CODECS.md`'s Derived column is held to it.
+- **A camera whose last attempt failed is not asked a second time** for another
+  codec: an unreachable camera answers its readers after one deadline.
+- **`ffmpeg.video_fallback`** (default true) replaces `ffmpeg.h265_to_h264`,
+  which stays as its earlier name; the new key wins when both are set. A
+  Motion JPEG camera whose browser reader would rather have the JPEG itself
+  still has `stream.mjpeg`, which is unchanged.
+- **The encoder is sized by the picture** (D57): read from the parameters of
+  every codec that says it; Motion JPEG says it only in its frames, so it keeps
+  x264's two threads.
+
 ## D251 - The MPEG and Dolby codecs over RTSP: frames checked before they are packetized (F30 MPG4, 2026-12-30)
 
 `packetize/{mpeg4v,mpeg12v,mpa,ac3}.rs` serve MPEG-4 Visual, MPEG-1/2 video, MPEG audio, AC-3 and E-AC-3 to RTSP
@@ -13959,6 +14007,48 @@ readers and accept them from publishers (the depacketizers of D195).
 - **Bounds**: `webrtc.max_publishers` and `_per_ip` count first; the registry's
   `rtsp.max_publishers` and `_per_ip` count every protocol together, and
   `rtsp.override_publisher` says whether a newcomer replaces the publisher.
+
+## D255 - The media clock of an HLS source: the edit list applied, one axis that only goes forward (HSFM3, 2026-12-30)
+
+`SegmentReader` (`crates/hls-media`) is what the playlist engine calls for every segment and part.
+
+1. **The edit list is applied** (changes D142 point 3): an empty edit starts a track late, `media_time`
+   takes off the reordering delay or the priming, as FFmpeg dates packets. FFmpeg 8.0.1's fMP4 writer
+   puts a late track there and nowhere else (`tfdt` 0 on both): without the edit lists
+   even an in-sync encode reads -80 ms between sound and picture where FFmpeg reads -22 ms. MediaMTX 1.21.3, measured (that playlist as a path's `source`, with a flash and a beep written
+   at the same content time and the path recorded): the beep is 299 ms after the flash for FFmpeg reading
+   the source and **21 ms** after it in MediaMTX's recording, so its viewers hear the sound 278 ms early.
+   go2rtc 1.9.15 has no fMP4 HLS source (`pkg/hls` feeds its MPEG-TS producer, read, not measured).
+2. **The container is told from the bytes** (box type, three transport sync bytes, `ID3` or ADTS sync,
+   `WEBVTT`), never from the URI or `Content-Type`; anything else is a protocol error that quotes none
+   of it. The engine's hint is believed only for a part too short to tell that starts with `0x47`.
+3. **One clock for the run**: the first frame is 0, every track is shifted by the same amount (the offset
+   the stream gave stays), decode times never go back on a track, presentation times keep their distance
+   from them, none is negative.
+4. **A new epoch** starts right after the last frame given at `EXT-X-DISCONTINUITY` (once per media
+   sequence number: its parts repeat it), and unannounced at a step back of more than 1 s or a jump
+   forward of more than 10 s (the bounds of the core's own timeline, D12's constants, reused): an origin
+   restarted at the same URL, a looped playlist, an encoder reset. A frame of the old clock that arrives
+   after the first of the new one stays on the old. Either way a `Discontinuity` event is given, so the
+   driver can resync; go2rtc's MPEG-TS producer passes each packet's own time through (read in
+   `pkg/mpegts/producer.go`), and the core would then re-anchor picture and sound each at its arrival,
+   which loses their offset in a fetched burst.
+5. **Frames of a push are in clock order** (an edit list moves a track against the container's order),
+   each with `media_time`, what the driver paces by.
+6. **`EXT-X-PROGRAM-DATE-TIME`** dates the earliest first sample of its segment, carries to later frames
+   and segments until a discontinuity, and comes out as `MediaFrame::wall`; nothing exports it yet
+   (PARITY "Absolute timestamps"). MediaMTX uses it as absolute time only when a path asks
+   (`useAbsoluteTimestamp`); go2rtc ignores it.
+7. **Sound and picture more than 1 s apart** in a segment is a `Skew` event, once until it is back under.
+
+Proof on the real path (`crates/hls-media/tests/ffmpeg_reader.rs`): FFmpeg 8.0.1's `discont_start`
+playlists read by oxrtc's parser - a second encode of another size with its sound 300 ms late after the
+discontinuity, then that origin again from media sequence 0 with nothing said: one new track list, two
+discontinuities, ffprobe's offsets within 2 ms and its packet counts, the pictures 3600 ticks apart, one
+monotonic axis with no more than 50 ms between the stretches.
+
+Changes if: a packager is met whose edit list players ignore (an offset a browser would not apply), or
+the engine shows that a 10 s forward bound breaks a stream that skips more segments than that.
 
 ## D257 - ONVIF PTZ, imaging and events messages: one codec, what a client reads as "supported", and what a topic means (F18 OVA5, 2026-12-30)
 

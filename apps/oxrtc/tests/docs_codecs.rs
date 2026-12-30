@@ -47,8 +47,6 @@ enum Expect {
     Held(Carry),
     /// No crate answers yet: the cell is this lane's, and is not `done`.
     Lane(&'static str),
-    /// Nothing to hold the cell to.
-    Free,
 }
 
 fn both(first: Carry, second: Carry) -> Carry {
@@ -60,7 +58,7 @@ fn either(first: Carry, second: Carry) -> Carry {
 }
 
 fn expected(codec: Codec) -> [Expect; 16] {
-    use Expect::{Free, Held, Lane};
+    use Expect::{Held, Lane};
     let peer = oxrtc_webrtc::peer_accepts(codec);
     let ts = oxrtc_mpegts::carries(codec);
     let pass = matches!(codec, Codec::PassVideo | Codec::PassAudio | Codec::PassData);
@@ -82,14 +80,23 @@ fn expected(codec: Codec) -> [Expect; 16] {
         if containers.is_yes() { Lane("F19") } else { Held(containers) },
         if ts.is_yes() { Lane("F15") } else { Held(ts) },
         later("F36"),
-        // The H.265 to H.264 derivation (D57) is the one that exists; CDC5 and CDC6 generalise it.
+        // The derived H.264 (D57, CDC5) reads the camera over the RTSP relay, so
+        // a picture codec is derived exactly when the relay serves it; the
+        // sound's is CDC6's.
         match (codec, codec.kind()) {
-            (Codec::H265, _) => Free,
+            (Codec::H264, _) => Held(Carry::No("the derived picture is H.264 itself")),
+            (_, MediaKind::Video) if oxrtc_core::video_fallback::TRANSCODED.contains(&codec) => {
+                match oxrtc_rtsp_server::carries(codec) {
+                    Carry::Yes => Held(Carry::Yes),
+                    _ if matches!(codec, Codec::Mpeg4Video | Codec::Mpeg12Video) => Lane("MPG4"),
+                    _ => Lane("WEB4"),
+                }
+            }
             (Codec::PassVideo | Codec::PassAudio | Codec::PassData, _) => {
                 Held(Carry::No("an encoding oxrtc cannot decode"))
             }
             (_, MediaKind::Data) => Held(Carry::No("no picture or sound to derive")),
-            (_, MediaKind::Video) => Lane("CDC5"),
+            (_, MediaKind::Video) => Held(Carry::No("no derivation for this picture")),
             (_, MediaKind::Audio) => Lane("CDC6"),
         },
     ]
@@ -183,7 +190,7 @@ fn the_oxrtc_table_is_what_the_crates_answer() {
         for ((column, cell), expect) in COLUMNS.iter().zip(&cells).zip(expected(codec)) {
             let at = format!("{name} / {column}: {cell:?}");
             match (expect, cell) {
-                (Expect::Held(Carry::Yes), Cell::Done) | (Expect::Free, _) => {}
+                (Expect::Held(Carry::Yes), Cell::Done) => {}
                 (Expect::Held(Carry::Yes), _) => {
                     wrong.push(format!("{at}: the crate carries it, the document does not say done"))
                 }
@@ -248,7 +255,6 @@ fn render(expect: Expect) -> String {
             None => format!("no({why})"),
         },
         Expect::Lane(lane) => format!("lane({lane})"),
-        Expect::Free => "done".to_owned(),
     }
 }
 

@@ -36,7 +36,7 @@ pub(super) const ROWS: &[Row] = &[
         answer: Some(|mut config, enabling| {
             match crate::hevc::answered(
                 enabling.tracks.iter().find_map(oxrtc_core::h265_receiver::camera_of).as_ref(),
-                &enabling.offered.h265,
+                &enabling.offered.receivers.h265,
             ) {
                 Some(own) => {
                     let (pt, rtx) = (Pt::new_with_value(H265_PT), Some(Pt::new_with_value(H265_RTX_PT)));

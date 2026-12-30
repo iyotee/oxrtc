@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oxrtc_core::h265_fallback::{self, Untaken};
+use oxrtc_core::video_fallback::{self, Untaken};
 use oxrtc_core::{
     CancellationToken, ConsumerTag, MediaKind, PerIpLimit, Stream, SubscribeError, Subscription, TrackInfo, Unheard,
 };
@@ -557,7 +557,7 @@ async fn subscribe(
 ) -> Result<(Subscription, Arc<[TrackInfo]>, OfferedCodecs), WhepError> {
     if codecs.video_unusable() {
         let want = codecs.answer_want();
-        let (subscription, tracks) = h265_fallback::with_tracks(stream, &want, tag)
+        let (subscription, tracks) = video_fallback::with_tracks(stream, &want, tag)
             .await
             .map_err(|untaken| untaken_error(stream, codecs, untaken))?;
         if tracks.iter().any(|t| t.kind == MediaKind::Video) {
@@ -566,10 +566,13 @@ async fn subscribe(
         return Ok((subscription, tracks, codecs.clone()));
     }
     let want = codecs.want();
-    let taken = h265_fallback::subscribe(stream, &want, Some(&codecs.h265), tag)
+    let taken = video_fallback::subscribe(stream, &want, Some(&codecs.receivers), tag)
         .await
         .map_err(|untaken| untaken_error(stream, codecs, untaken))?;
-    let codecs = if taken.passed_over.is_some() || taken.transcoded { codecs.without_h265() } else { codecs.clone() };
+    let codecs = match taken.passed_over {
+        Some(codec) => codecs.without(codec),
+        None => codecs.clone(),
+    };
     Ok((taken.subscription, taken.tracks, codecs))
 }
 

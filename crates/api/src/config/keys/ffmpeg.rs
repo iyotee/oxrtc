@@ -40,13 +40,22 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source"##,
     },
     Key {
+        path: "ffmpeg.video_fallback",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"a camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265, VP9 or AV1 it sends, an MSE page that lists none, one whose decoder does not take the camera's profile, and any reader of a Motion JPEG, MPEG-4 or MPEG-2 camera"##,
+    },
+    Key {
         path: "ffmpeg.h265_to_h264",
         kind: Kind::Bool,
         default: Some(r##"true"##),
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level"##,
+        summary: r##"the earlier name of `ffmpeg.video_fallback`, which wins when both are set"##,
     },
     Key {
         path: "ffmpeg.allow_files",

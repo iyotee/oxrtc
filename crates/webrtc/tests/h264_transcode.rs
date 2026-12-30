@@ -20,8 +20,8 @@ use str0m::media::MediaKind as RtcKind;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn fake_transcode(_stream: &str, _camera: Option<&TrackInfo>) -> String {
-    "fake:transcode".to_owned()
+fn fake_transcode(_stream: &str, _camera: Option<&TrackInfo>) -> Option<String> {
+    Some("fake:transcode".to_owned())
 }
 
 /// A stream of one H.265 camera with Opus sound, and its hub (a stream
