@@ -8,7 +8,7 @@ use super::*;
 use crate::spec::redact;
 
 /// A source, its redacted listing, and what must never appear.
-const CORPUS: [(&str, &str, &[&str]); 8] = [
+const CORPUS: [(&str, &str, &[&str]); 10] = [
     (
         "webrtc:http://user:hunter2@cam.local:1984/api/webrtc?src=hall",
         "webrtc:http://***@cam.local:1984/api/webrtc?src=hall",
@@ -39,6 +39,13 @@ const CORPUS: [(&str, &str, &[&str]); 8] = [
         "webrtc:ws://cam/x#ice_servers=***#client_id=7",
         &["pw123456"],
     ),
+    // A bracket closed too early hides nothing less: all that follows goes.
+    (
+        "webrtc:ws://cam/x#ice_servers=[{}],{\"credential\":\"pw123456\"}#client_id=7",
+        "webrtc:ws://cam/x#ice_servers=***",
+        &["pw123456"],
+    ),
+    ("webrtc:ws://cam/x#ice_servers={}A", "webrtc:ws://cam/x#ice_servers=***", &[]),
     // The same keys under a scheme that has no such secret stay visible.
     (
         "http://cam/x?signature=visible1&access_token=visible2",
