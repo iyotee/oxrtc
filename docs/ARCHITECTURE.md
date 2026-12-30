@@ -202,7 +202,7 @@ that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages are OVA5's; the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages of OVA5 (D257): `ptz` with `ptz_presets`, `ptz_nodes` and `ptz_types`, `imaging` with `imaging_settings`, `events` with `notification`, `topic_set` and `wsn`, `topics` (what a topic means) and `duration` (the one `xs:duration` reader, the client crate included); the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
 own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
@@ -1354,7 +1354,7 @@ receive through `close`.
 |---|---|
 | `mod.rs` | the route: the origin check (`OriginPolicy`, `api.origin`), the upgrade with its message, frame and write-buffer caps, the socket's two slots (`crate::slots::Slots`: the total and its address's), the listener told the connection now carries frames; `WsLimits` |
 | `message.rs` | the parser of a text frame (`Incoming`: an offer in either dialect, a candidate, `mse`, `mjpeg`, `hls`, `mp4`, anything else ignored) and the messages written (`Outgoing`, the error's reason redacted); fuzzed (`fuzzing.rs`, target `ws_message`) |
-| `publish.rs` | a `?dst=` socket is a publisher's (WHIPR2, D173): `target` (the role from the query, `src` first, `dst` an existing stream), `begin` (the offer to `PublisherAnswerer::accept` or `WebRtcAnswerer::answer`), `refusal`, and `trickle` / `close` for the backend of the session's role; the binary's `NoPublishers` answers until WHIPE2 |
+| `publish.rs` | a `?dst=` socket is a publisher's (WHIPR2, D173): `target` (the role from the query, `src` first, `dst` an existing stream), `begin` (the offer to `PublisherAnswerer::accept` or `WebRtcAnswerer::answer`), `refusal`, and `trickle` / `close` for the backend of the session's role; the binary's `Publishers` (`apps/oxrtc/src/backends_publish.rs`, D252) hands the offer to `WebRtcServer::accept_publisher` through the publisher registry |
 | `conn.rs` | one task per socket: its messages in order, the offer answered beside them (a cold source takes seconds while candidates arrive), candidates held until the answer, the socket's media (`media.rs`) written as it comes, the rate bound, pings and the idle bound, the server's stop; `hls` (an fMP4 HLS session opened by `crate::hls::open` in the list's codecs, answered with its master playlist, counted with the offers) |
 | `media.rs` | what a socket streams beside its offers, one at a time and counted with them: an `mse`'s MIME type, init segment and fragments (`crate::fmp4`'s `Feed`), an `mjpeg`'s answer then one JPEG per binary frame (`crate::mjpeg`'s `Pictures`, opened beside the loop, cancel-safe), or an `mp4`'s `mse` answer then, per keyframe of the picture, the latest init segment and that keyframe's fragment as one file (the same `Feed`, its other fragments not sent; `mse::mp4_wish`, the list's video alone); an error before the player was told what follows leaves the socket, one after closes it |
 | `mse.rs` | `mse`: the codec list to a `Want` and an H.265 entry (`wish`, the family of each name, then `Want::preferred`, the order WebRTC's offer uses too); the subscription and its muxer are `crate::fmp4`'s `Feed` (below) |
@@ -3273,6 +3273,17 @@ in front of a camera server and records what it did as one JSON golden per case 
 `apps/oxrtc/tests/paths_golden.rs` holds the goldens to their shape in CI (a count, the M-facts pinned, an outcome class
 per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
 goes once PC1, PC2 and PF1 are on `main`.
+
+## The Home Assistant app harness (`scripts/addon/`, F33 PR1)
+
+A Home Assistant app run without Home Assistant, for the paths plain `docker run` cannot reach. `hassio_net.sh` makes the
+Supervisor's bridge (`hassio`, 172.30.32.0/23); `supervisor_standin.py` answers at 172.30.32.2 what an app asks
+`http://supervisor` (with the Supervisor's own access rules: no token 401, another token 403, `/network/info` only with
+`hassio_api`) and forwards `/core/websocket` to the stand-in Home Assistant `crates/hass/examples/fake_ha.rs`;
+`ingress_proxy.py` is the Ingress hop with the headers Core and the Supervisor send; `run_app.py` starts the app as the
+Supervisor does; `probe.sh` runs bashio from the Home Assistant base image against it; `edge_pages.mjs` opens every web page
+under the Ingress prefix. It is test tooling: nothing of it is in a release, and a stand-in is not the Supervisor
+(`scripts/addon/README.md` lists where they differ).
 
 ## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
 

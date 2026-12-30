@@ -644,7 +644,7 @@ impl App {
             .with_paths(live_paths.clone())
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
-            .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
+            .with_publisher(Arc::new(crate::backends_publish::Publishers(webrtc.clone(), ingest.clone())))
             .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_raw_limits(

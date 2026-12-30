@@ -625,8 +625,8 @@ exchanged the same way, and the session lives on after the socket closes. The ro
 comes from the query alone; `src` wins when both are given; `dst` names a
 stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
 `ice_servers` are never used. A `dst` socket answers `mse`, `mp4`, `hls`
-and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
-the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
+and `mjpeg` as a socket that names no stream. The offer is answered by the
+WebRTC ingest: what the caller then sends is the stream's picture and sound (D252).
 
 ## MediaMTX's WebRTC layout
 
@@ -668,8 +668,8 @@ answer, `ETag: *`, `Accept-Patch: application/trickle-ice-sdpfrag` and
 `api.base_path` as the other `Location` headers). Refusals: `400` the offer
 cannot be parsed (the parser's reason), `404 stream not found`, `406` no usable
 track, `409` the stream has a publisher and overriding it is off, `413`
-the offer is over 64 KiB, `501 publishing is not enabled` (and, until the
-ingest engine is wired, its own words), `503` too many publishers (with
+the offer is over 64 KiB, `501 publishing is not enabled`, `503` too many
+publishers (`webrtc.max_publishers`, `webrtc.max_publishers_per_ip`; with
 `Retry-After`). The permission is `Publish` on the name.
 
 ### `POST /{name}/whep`

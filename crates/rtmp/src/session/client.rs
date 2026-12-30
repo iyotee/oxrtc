@@ -163,7 +163,13 @@ impl ClientSession {
     /// A session that has said nothing yet.
     #[must_use]
     pub fn new(config: ClientConfig) -> Self {
-        Self { config, limits: Limits::default(), flow: Flow::default(), state: State::Connecting, heard: Heard::Nothing }
+        Self {
+            config,
+            limits: Limits::default(),
+            flow: Flow::default(),
+            state: State::Connecting,
+            heard: Heard::Nothing,
+        }
     }
 
     /// Whether `play` has been sent.
