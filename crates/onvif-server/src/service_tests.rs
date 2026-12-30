@@ -57,6 +57,7 @@ fn post<O: Operation>(version: Version, req: &O::Request, header: Option<String>
     Request {
         method: "POST".to_string(),
         target: "/onvif/device_service".to_string(),
+        prefix: String::new(),
         headers: vec![(
             "Content-Type".to_string(),
             match version {
@@ -395,6 +396,17 @@ fn services_are_advertised_under_the_host_the_caller_used() {
     let r = d.handle(&req);
     let list = GetServices::parse_response(&envelope(&r).body).unwrap();
     assert_eq!(list.xaddr("http://www.onvif.org/ver10/device/wsdl"), Some("http://cam.lan:8080/onvif/device_service"));
+}
+
+#[test]
+fn services_are_advertised_under_the_base_path_the_server_is_mounted_on() {
+    let (d, _) = device(Settings::default());
+    let mut req = post::<GetServices>(Version::V12, &false, None, 5);
+    req.headers.push(("Host".to_string(), "cam.lan:8080".to_string()));
+    req.prefix = "/oxrtc".to_string();
+    let list = GetServices::parse_response(&envelope(&d.handle(&req)).body).unwrap();
+    let want = "http://cam.lan:8080/oxrtc/onvif/device_service";
+    assert_eq!(list.xaddr("http://www.onvif.org/ver10/device/wsdl"), Some(want));
 }
 
 #[test]

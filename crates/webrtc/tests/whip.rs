@@ -12,8 +12,8 @@ use std::time::Duration;
 use common::publisher::connect_publisher;
 use common::whipkit::{camera, camera_units, ingest_of, publish, whip_server};
 use common::*;
-use oxrtc_core::{CodecParams, ConsumerTag, Event, Ingest, MediaKind, PublishRefusal, Stream, Want};
-use oxrtc_webrtc::{PublishConfig, PublishOfferError};
+use oxrtc_core::{CancellationToken, CodecParams, ConsumerTag, Event, Ingest, MediaKind, PublishRefusal, Stream, Want};
+use oxrtc_webrtc::{PublishConfig, PublishOfferError, WebRtcConfig, WebRtcServer};
 use str0m::RtcConfig;
 use str0m::format::Codec as RtcCodec;
 use str0m::media::MediaKind as RtcKind;
@@ -173,8 +173,12 @@ async fn a_publisher_that_never_connects_gives_the_stream_back() {
     let ingest = ingest_of(&hub, true);
     let quick = PublishConfig { handshake_timeout: Duration::from_millis(400), ..PublishConfig::default() };
     let server = whip_server(quick, 4).await;
-    let client = publish(&server, &ingest, "cam").await.unwrap();
-    client.vanish().await;
+    // An offer whose camera never says a word: one that vanishes after the answer may have
+    // connected first, and then has the silence bound of a connected session (30 s).
+    let offered = common::publisher::offerer(camera(), &[RtcKind::Video]).await;
+    let request = oxrtc_core::PublishRequest { protocol: "whip", path: "cam", peer: offered.local, credentials: None };
+    server.accept_publisher(&ingest, &request, &offered.sdp, None).await.unwrap();
+    assert_eq!(server.publisher_count(), 1);
     assert!(eventually(Duration::from_secs(5), || server.publisher_count() == 0 && hub.get("cam").is_none()).await);
     assert_eq!(server.publisher_count(), 0, "the handshake bound ended the session");
     assert!(ingest.publishers().is_empty());
@@ -198,4 +202,34 @@ async fn a_reader_that_asks_for_a_picture_makes_the_publisher_send_a_keyframe_re
         eventually(WAIT, || client.seen.keyframe_requests.load(Ordering::SeqCst) > before).await,
         "a reader's request reached the publisher: {before} requests before"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handshake_deadline_longer_than_the_silence_bound_is_not_cut_short_by_it() {
+    let hub = hub(FakeFactory::default());
+    let ingest = ingest_of(&hub, true);
+    let config = WebRtcConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        session_idle_timeout: Duration::from_millis(300),
+        publish: PublishConfig { handshake_timeout: Duration::from_secs(3), ..PublishConfig::default() },
+        ..WebRtcConfig::default()
+    };
+    let server = WebRtcServer::bind(config, CancellationToken::new()).await.unwrap();
+    // An offer whose camera never says a word.
+    let offered = common::publisher::offerer(camera(), &[RtcKind::Video]).await;
+    let request = oxrtc_core::PublishRequest { protocol: "whip", path: "cam", peer: offered.local, credentials: None };
+    server.accept_publisher(&ingest, &request, &offered.sdp, None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(server.publisher_count(), 1, "the silence bound of a connected session ended it");
+    assert!(eventually(Duration::from_secs(5), || server.publisher_count() == 0).await);
+
+    // Nor by str0m, which calls a peer it never heard disconnected after about 15 s.
+    let long = PublishConfig { handshake_timeout: Duration::from_secs(22), ..PublishConfig::default() };
+    let server = whip_server(long, 4).await;
+    let offered = common::publisher::offerer(camera(), &[RtcKind::Video]).await;
+    let request = oxrtc_core::PublishRequest { protocol: "whip", path: "cam2", peer: offered.local, credentials: None };
+    server.accept_publisher(&ingest, &request, &offered.sdp, None).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    assert_eq!(server.publisher_count(), 1, "ended before the handshake's deadline");
+    assert!(eventually(Duration::from_secs(10), || server.publisher_count() == 0).await);
 }

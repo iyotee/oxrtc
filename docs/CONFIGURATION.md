@@ -530,7 +530,7 @@ log:
 | `api.rtsp_to_web_idle_s` | seconds | `120` | 1 to 86400 | how long a stream the RTSPtoWeb routes made is kept after its last viewer (or after its last offer, when it never had one) before it is removed, to within an eighth of the time; they are never written to the configuration file |
 | `api.head_timeout_seconds` | seconds | `10` | 1 to 300 | a request's head (its line and headers) must arrive within this long of its first byte, or its connection is closed: a client that trickles bytes cannot hold a connection. MediaMTX's `readTimeout` is 10 s too; go2rtc has none |
 | `api.idle_timeout_seconds` | seconds | `75` | 6 to 3600, and over `api.slow_request_timeout_seconds` | a connection that neither reads nor writes for this long is closed; longer than the slowest request, so that a request waiting for its answer is never cut |
-| `api.request_timeout_seconds` | seconds | `10` | 1 to 300 | the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one |
+| `api.request_timeout_seconds` | seconds | `10` | 1 to 300 | the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one, and the body of a WebRTC offer must arrive within it |
 | `api.slow_request_timeout_seconds` | seconds | `60` | 5 to 600, at least `api.request_timeout_seconds`, over `hls.max_wait_seconds` | the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`) |
 
 ```yaml
@@ -1238,7 +1238,7 @@ hooks:
       on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
 ```
 
-Every error names the key and never the value: the address, a header and a secret are credentials. A command (`runOnRead: curl ...`) is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
+Every error names the key and never the value: the address, a header and a secret are credentials. A `curl` or `wget` line that only calls an address (`runOnRead: curl http://...`, MediaMTX's own) is sent as the request it describes (`docs/HOOKS.md`, "MediaMTX's command lines"); any other command is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
 
 ## `sources:` - sockets of the sources that listen
 

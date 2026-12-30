@@ -29,6 +29,9 @@ pub struct Request {
     pub method: String,
     /// The request target: path and query.
     pub target: String,
+    /// The path the whole server is mounted under (`api.base_path`), or empty:
+    /// the addresses the device advertises start there.
+    pub prefix: String,
     /// The headers, names in any case.
     pub headers: Vec<(String, String)>,
     /// The body, at most [`Limits::max_body`] bytes are read.

@@ -195,6 +195,43 @@ class NeverARealInterface(unittest.TestCase):
         self.assertEqual(calls, ["check", "up", "shape", "down"])
         self.assertFalse(lab.up)
 
+    def test_an_up_that_fails_half_way_takes_down_what_it_made(self) -> None:
+        calls = []
+
+        def fake(argv, **_):
+            calls.append(argv[2])
+            return SimpleNamespace(returncode=1 if argv[2] == "up" else 0, stdout="", stderr="address in use")
+
+        lab = netem_lab.Lab({"delay_ms": 300, "loss_pct": 2}, run=fake)
+        original = netem_lab.unavailable
+        netem_lab.unavailable = lambda *a, **k: None
+        try:
+            with self.assertRaises(netem_lab.LabError):
+                lab.start()
+        finally:
+            netem_lab.unavailable = original
+        self.assertEqual(calls, ["check", "up", "down"])
+        self.assertFalse(lab.up)
+
+    def test_a_second_browser_that_does_not_start_stops_the_first(self) -> None:
+        stopped = []
+
+        class Probe:
+            def __init__(self, name: str, fails: bool = False) -> None:
+                self.name, self.fails = name, fails
+
+            def start(self):
+                if self.fails:
+                    raise OSError("node is gone")
+                return self
+
+            def stop(self) -> None:
+                stopped.append(self.name)
+
+        with self.assertRaises(OSError):
+            netem_lab.ProbePair([Probe("inside"), Probe("outside", fails=True)], []).start()
+        self.assertEqual(stopped, ["inside"])
+
 
 class Viewers(unittest.TestCase):
     def test_exactly_the_chosen_viewer_is_shaped(self) -> None:

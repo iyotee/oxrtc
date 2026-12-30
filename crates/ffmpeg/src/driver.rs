@@ -107,6 +107,13 @@ impl FfmpegFactory {
         }
     }
 
+    /// The `flite` speech engine of this FFmpeg (F12C3), its processes
+    /// counted in the same cap, its phrases written into `dir`.
+    #[must_use]
+    pub fn flite_tts(&self, dir: Arc<crate::PrivateDir>) -> crate::FliteTts {
+        crate::FliteTts::new(self.launch.clone(), self.limiter.clone(), self.caps.clone(), dir)
+    }
+
     /// The same, reading the WAV inputs of native sound transcodes with
     /// `http` (the webcams' client, which the binary hands over).
     #[must_use]

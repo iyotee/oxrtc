@@ -292,8 +292,22 @@ class Relay:
                 line.update(ssrc=rtp_ssrc(data), seq=rtp_seq(data), pt=data[1] & 0x7F)
             self._log.write(json.dumps(line) + "\n")
 
+    def _on_loop(self, call):
+        """`call()` on the relay's loop, which alone writes the sessions and their counts: a reading taken from
+        another thread would see a count half made."""
+        if not self._thread.is_alive() or threading.current_thread() is self._thread:
+            return call()
+
+        async def run():
+            return call()
+
+        return asyncio.run_coroutine_threadsafe(run(), self._loop).result(10)
+
     def stats(self) -> dict:
         """What the run did: the totals per direction and each session apart, closed ones included."""
+        return self._on_loop(self._stats)
+
+    def _stats(self) -> dict:
         done = self.closed_stats + [s.stats() for s in self.sessions]
         return {"spec": self.spec.__dict__, "directions": self.directions, "sessions": done,
                 "up": merge([s["up"] for s in done]) if done else None,
@@ -305,8 +319,7 @@ class Relay:
             for s in list(self.sessions):
                 self._retire(s)
 
-        self._loop.call_soon_threadsafe(close_all)
-        time.sleep(0.05)
+        self._on_loop(close_all)  # waited for: the figures below are those of closed sessions, however late the loop
         out = self.stats()
         self._loop.call_soon_threadsafe(self._reaper.cancel)
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -325,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="mode", required=True)
     serve = sub.add_parser("serve", help="proxy a WHEP route: the answers' candidates go through the relay")
     serve.add_argument("--upstream", required=True, help="the camera server's signalling host:port")
-    serve.add_argument("--media-host", help="the address the relay binds (default: the answer's candidate's)")
+    serve.add_argument("--media-host", help="the address the relay binds (default: the upstream's host)")
     udp = sub.add_parser("udp", help="one relay session to a UDP address")
     udp.add_argument("--target", required=True, help="host:port")
     udp.add_argument("--host", default="127.0.0.1", help="the address the relay binds")
@@ -344,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode == "serve":
         from impair_signal import Proxy
 
-        proxy = Proxy(args.upstream, relay, args.media_host)
+        proxy = Proxy(args.upstream, relay, args.media_host or args.upstream.rpartition(":")[0])
         print(json.dumps({"signalling_port": proxy.port}), flush=True)
     else:
         host, _, port = args.target.rpartition(":")

@@ -9354,10 +9354,16 @@ at all, any caller is served.
    the user and the digest in constant time, with no short circuit between
    them, before it reads the window; accepts `Created` within 300 s either
    way; records the nonce only after the credentials passed; and refuses a
-   replayed nonce, a full cache (4096 entries: it never forgets an old nonce
-   to make room, which would let a recorded token through) and a
+   replayed nonce and a
    `PasswordText` when the device is configured for digests only. The wire
    fault names a class and never the check (`AuthFault::fault`).
+   Amended 2026-12-30 (OVC3 review): the cache was 4096 entries and refused a
+   new nonce when full, which locked every client out with `500` after 4096
+   calls in 300 s (measured on the live listener: 6000 WS-Security calls, 4094
+   answered `200`, 1906 `500`; go2rtc 1.9.15 asks no credential and refuses
+   none). It is 65536 entries; a full cache forgets the entry that expires
+   first and refuses every token as old as that one, so nothing forgotten can
+   be replayed. MediaMTX 1.21.3 has no ONVIF.
 3. *No new crate is built.* `sha1`, `base64` and `subtle` are already in the
    graph (`rtsp-tunnel`, `api`/`http-client`, `http-auth`); SHA-1 is the
    protocol's digest, not a choice, and is used for nothing else.
@@ -11685,7 +11691,7 @@ name only the address and the one port allowed; four hostile candidates of an an
 **Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
 on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
 (`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
-ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 65536 that never refuses a right password: full, it forgets the oldest entry and refuses every token as old as that one; `PasswordText`
 while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
 300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
 and `api.password`.
@@ -14236,3 +14242,71 @@ the offer's first line is left accepted: the candidates are written under it.
 
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
+
+## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
+
+- **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
+  Low-Latency tag, reloads once a second and finds its place by a byte search
+  for the last URI it read: a URI that repeats, or a token that changes on each
+  reload, loses it. MediaMTX 1.21.3's HLS source, measured on 2026-12-30
+  against its own Low-Latency output through a logging proxy (136 requests in
+  20 s for a picture and a sound): it asks the preload-hint part and reloads each
+  media playlist with `_HLS_skip=YES`, and never names `_HLS_msn` or
+  `_HLS_part`.
+- **Identity**: a segment is its media sequence number, a part is that and its
+  place in the segment. The URI is never an identity: MediaMTX 1.21.3 lists
+  `gap.mp4` six times in the first playlist after a start.
+- **Restart** (`Event::Reset`): the end of the playlist goes back and what is
+  listed is not what was held; or the same numbers carry program dates further
+  apart than the target duration (counted forward from the last written one);
+  or every overlapping name changed and some duration did (a token in a path
+  keeps the name and the duration: no reset). An older copy that agrees with
+  what is held (a cache) is ignored (`stale`) twice; the third is a restart.
+- **Missed**: a playlist that begins past what was held says how many segments
+  left unseen. A discontinuity sequence number that rose without its tag is a
+  discontinuity at the next segment.
+- **Delta updates**: the skipped segments, their map, keys and bitrate come
+  from what is held, and date ranges are merged by id. A delta that skips what
+  is not held, or leaves a byte-range offset to a skipped segment, changes
+  nothing and is refused (`CannotCover`, `DeltaRange`): the engine reloads in
+  full. `_HLS_skip` is asked only while the copy held is younger than half of
+  `CAN-SKIP-UNTIL` (RFC 8216bis); MediaMTX asks it always.
+- **The next reload**: `CAN-BLOCK-RELOAD=YES` is used as RFC 8216bis describes
+  it (`_HLS_msn`, `_HLS_part`: the part not yet listed; segment `MSN+1`, part 0,
+  once the open segment has no room for another part), and the preload hint is
+  exposed to the engine, which may request it as MediaMTX does (HSEN5).
+- **The live edge**: `HOLD-BACK`, else three target durations; with parts
+  `PART-HOLD-BACK`, else three part targets. The join point is the newest
+  independent part (or segment start) at least that far from the end; a gap is
+  never one.
+- **Bounds**: a window holds what the playlist lists, at most 100 000 segments
+  and 100 000 parts; a media sequence number above `u64::MAX / 2` is refused, so
+  numbers never repeat.
+- **Proof**: traces polled every 100 ms from MediaMTX 1.21.3 (Low-Latency fMP4
+  with its delta updates, MPEG-TS, both across a restart of the server), oxrtc's
+  own Low-Latency session, go2rtc 1.9.15 and FFmpeg 8.0.1's event playlist
+  (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
+  every listed segment and part comes exactly once, from any split of a trace
+  into reloads, and the delta updates give what the full playlists give.
+
+## D263 - MediaMTX's `curl` and `wget` hook lines are sent as web requests, never run (F23 HKB3, 2026-12-30)
+
+MediaMTX 1.21.3 runs the value of a `runOn*` key: `shellquote.Split`, `os.Expand` on each word,
+`exec` (`internal/externalcmd`); its documentation's samples are `curl` lines, one process per
+event, no timeout, no retry. go2rtc 1.9.15 has no hook. Measured on the binary: `runOnRead: curl
+-s "http://h/hook?path=$MTX_PATH&type=$MTX_READER_TYPE&id=$MTX_READER_ID"` on an FFmpeg RTSP
+reader sends `GET /hook?path=cam1&type=rtspSession&id=<uuid>`.
+
+Decision: oxrtc reads such a line as MediaMTX does and sends the request it describes
+(`hooks.streams.<name>.on_*`, and `oxrtc_hooks::translate::translate_command` for an importer).
+A fixed list of options is carried over (`docs/HOOKS.md`); everything else is refused at load with
+the reason and no argument, because an option silently dropped would change what is sent or how.
+An empty line is a hook not set. No program is started, so there is no shell to abuse and no
+process per event.
+
+Same or better: a migrated line sends the same method, address, headers and data (compared with
+the real `curl` on nine lines and with MediaMTX itself, `crates/hooks/tests/translate_real.rs`),
+and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a line that starts
+a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
+is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
+

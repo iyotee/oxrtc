@@ -1734,7 +1734,7 @@
         },
         "request_timeout_seconds": {
           "default": 10,
-          "description": "the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one",
+          "description": "the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one, and the body of a WebRTC offer must arrive within it",
           "maximum": 300,
           "minimum": 1,
           "type": "integer"

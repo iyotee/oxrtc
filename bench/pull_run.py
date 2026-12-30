@@ -19,7 +19,7 @@ import hass_keys
 import pull_keys
 from cams.mtx_server import MediamtxCameraServer
 from cams.publisher import CameraServer, stream_names
-from common import binary, binary_version, lan_address
+from common import binary, binary_version, lan_address, lan_label
 from servers.base import Camera
 
 
@@ -55,9 +55,14 @@ class Impaired:
         self.port = self.proxy.port
 
     def stop(self) -> dict:
-        """What the relay did (its `stats()`), with the signalling proxy's counts; both are down."""
+        """What the relay did (its `stats()`), with the signalling proxy's counts; both are down. A record never
+        holds the machine's address: each session's target is its network, last octet stripped, and its port."""
         self.proxy.stop()
         out = self.relay.stop()
+        for session in out["sessions"]:
+            if session["target"]:
+                host, _, port = session["target"].rpartition(":")
+                session["target"] = f"{lan_label(host)}:{port}"
         out["answers"], out["refused"] = self.proxy.answers, self.proxy.refused
         return out
 
@@ -66,6 +71,25 @@ def impaired(data: dict, cam_server, workdir: Path) -> Impaired | None:
     """The relay a run puts between the contenders and the camera server (None without `impair`)."""
     spec = pull_keys.impair(data)
     return Impaired(spec, cam_server, workdir) if spec else None
+
+
+def finish(record: dict, relay: Impaired) -> None:
+    """Put what the relay did in the run's record. A run whose media never crossed it met no loss: it is an error,
+    not the best result of the table."""
+    record["impair"] = stats = relay.stop()
+    crossed = ((stats.get("down") or {}).get("delivered_kinds") or {}).get("rtp")
+    if record.get("status") == "ok" and not crossed:
+        record["status"] = "error"
+        record["error"] = "the media did not cross the impairment relay: this run says nothing about loss"
+
+
+def read_at(data: dict, raw: dict) -> float | None:
+    """When an impaired run's readings were taken (the probe's launch plus its seconds), or None: a viewer still
+    frozen then is in its longest wait, and only the loss rows ask (other scenarios let viewers leave early)."""
+    launched, seconds = raw.get("launchedAt"), raw.get("seconds")
+    if not pull_keys.impair(data) or launched is None or seconds is None:
+        return None
+    return launched + 1000 * seconds
 
 
 def cameras(data: dict, server_cls, cam_server, count: int, port: int | None = None) -> list[Camera]:
