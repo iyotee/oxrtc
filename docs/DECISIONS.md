@@ -13325,3 +13325,23 @@ time and the error never grows). Fuzz target `cmaf_segment` with its proptest tw
 segments cut and mutated, a cut at every byte), 30000 cases of each run clean. Not proven yet: MediaMTX's
 LL-HLS parts and go2rtc's `&mp4` segments (HSPR1's origin harness; HSFM7's corpus), the frame's `dts` as a
 field of the core (TSDMX4).
+
+## D243 - A peer's candidate lines are rewritten before str0m reads them (F29 WQ3, 2026-12-30)
+
+str0m 0.25's SDP reader takes a candidate's extensions in one order only (`raddr`, `tcptype`, `generation`,
+`network-id`, `ufrag`, `network-cost`) and drops the whole line otherwise, without an error. go2rtc 1.9.15
+(pion) writes `typ host ufrag <u> generation 0`: oxrtc had never dialled a single candidate of a go2rtc answer.
+A pull from go2rtc connected because go2rtc's own checks reached oxrtc first; a camera that only answers checks,
+or one reached through a forwarded port, was never connected to (`ICE and DTLS did not connect`). Found with the
+impairment relay, whose camera server is only told the relay's address. go2rtc (pion) and MediaMTX (pion) read
+the extensions in any order, as RFC 8839 allows.
+
+Chosen: every SDP of a peer (pulled answer and offer, WHEP and WHIP offers) goes through
+`candidates::readable` first, which writes each candidate line as str0m reads it and keeps what ICE uses
+(address, `raddr`, `rport`, `tcptype`, `ufrag`). Admission (D188) runs before it, unchanged. Rejected: patching
+or forking str0m (a dependency to carry for one grammar line), and adding the candidates a second time with
+`add_remote_candidate` (two readings of the same line). Trickled lines were never affected: str0m reads those
+with another, order-free parser. A test fails if str0m comes to read the line itself, so the rewrite is removed
+then. Proof: `crates/webrtc/tests/pull_candidates.rs` (an ICE-lite camera, three orders; it timed out before),
+and on the real path a pull from go2rtc 1.9.15 through the relay: no packet crossed before, 637 RTP packets and
+a decoded picture after.

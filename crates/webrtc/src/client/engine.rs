@@ -23,6 +23,7 @@ use super::offer::{answer_config, check_sdp, host_line, offer_config, remote_lin
 use super::session::Shared;
 use super::stats::Reception;
 use super::timing::Report;
+use crate::candidates::readable;
 
 pub(crate) struct Engine {
     pub(crate) shared: Arc<Shared>,
@@ -122,7 +123,8 @@ impl Engine {
         self.count_refused();
         let sdp = sdp.as_str();
         let pending = self.pending.take().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
+        let answer =
+            SdpAnswer::from_sdp_string(&readable(sdp)).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         let rtc = self.rtc.as_mut().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
         rtc.sdp_api().accept_answer(pending, answer).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         self.handshake_at = Some(now + self.config.timeouts.handshake);
@@ -135,7 +137,8 @@ impl Engine {
         let sdp = self.admission.filter_sdp(sdp);
         self.count_refused();
         let sdp = sdp.as_str();
-        let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
+        let offer =
+            SdpOffer::from_sdp_string(&readable(sdp)).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         let rtc = self.build(answer_config())?;
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         self.handshake_at = Some(now + self.config.timeouts.handshake);

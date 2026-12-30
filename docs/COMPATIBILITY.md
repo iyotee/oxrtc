@@ -735,6 +735,8 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   both (a TCP port that cannot be bound is warned about, and only TCP is
   lost); and, from `webrtc.ice_servers`, a server-reflexive candidate per
   `stun:` server and a relayed one per `turn:` server.
+- A peer's candidates are read with their extensions in any order (RFC 8839), in an SDP as in a trickle: go2rtc
+  writes `ufrag` before `generation`, which oxrtc dropped from an SDP until 2026-12-30 (D243).
 - One `MediaStream` per session (W1, D30), as go2rtc and MediaMTX answer:
   every media line of the answer names the same stream in `a=msid:<stream>
   <track>` and in the `msid:` attribute of each `a=ssrc` (the picture's SSRC
