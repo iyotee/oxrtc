@@ -1898,7 +1898,7 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 |---|---|---|
 | `name` | `name` | same |
 | `confName` | none | oxrtc has no path patterns yet (F24) |
-| `ready`, `available`, `online` (booleans) | `state`: `ready`, `available` or `online`, the three in one word | the same three-way split |
+| `ready`, `available`, `online` (booleans) | `available`, `online` (booleans), as `GET /api/streams` | `available` is MediaMTX's (`ready` is its deprecated twin, not repeated). `online` means a source delivers its own media: a configured camera nobody reads is `online: false`, where MediaMTX (and `GET /v3/paths/get`, which follows it) says `true` |
 | `readyTime`, `availableTime`, `onlineTime` | none | **missing**: the hub does not date a stream's states (ROADMAP F21C1) |
 | `source{type,id}` (`rtspSession`, `rtspSource`...) | `source{type,index}`: the URL's scheme and its place in `sources` | no id until the sessions registry (F21O1) |
 | `tracks` (`["H264"]`) | `tracks[].codec` | |
@@ -2509,7 +2509,7 @@ and two of them match the same object). Result: no unexplained difference. Route
 | served on `apiAddress` (9997), a listener of its own; loopback `any` has the `api` action with no credential | on the API's listener, behind its credential (D7: loopback is authenticated too), `api.v3` | same routes, same answers; a script changes a port and adds a credential |
 | `/v3/info` `{version, started}` | the same two keys; `version` is oxrtc's release, `started` RFC 3339 UTC | same |
 | a list: `page` and `itemsPerPage` as `strconv.ParseUint(s, 10, 31)`, `itemsPerPage=0` is `invalid items per page`, no upper bound | the same refusals word for word; `itemsPerPage` over 1,000 is `items per page is over 1000` | oxrtc bounds a page (a million paths are a million items in one answer) |
-| `/v3/paths/list`, `get/*name`: the path item | the same item (the function behind `GET /api/paths`, PA1): `source.type` is `rtspSource` where oxrtc pulls the camera and MediaMTX has an `rtspSession` for the publisher; `readyTime`, `availableTime`, `onlineTime` are `null` until the hub dates its states (PC6) | listed, with its reason |
+| `/v3/paths/list`, `get/*name`: the path item | the same item (the function behind `GET /api/paths`, PA1): `source.type` is `rtspSource` where oxrtc pulls the camera and MediaMTX has an `rtspSession` for the publisher; `readyTime`, `availableTime`, `onlineTime` are `null` until the hub dates its states (PC6). A path whose slate plays is `available` (with the slate's tracks) and not `online`, as an `alwaysAvailable` path of MediaMTX (`path.go`, `isAvailable` and `isOnline`; measured on 1.21.3 with an unreachable source: `available: true`, `online: false`, the source named, one H.264 track); its `inboundBytes` stays the camera's bytes, where MediaMTX counts the offline segment's too | listed, with its reason |
 | `get/*name` of a name with a slash | the same (`/v3/paths/get/live/cam`, `%2F` too) | same |
 | `get/` with no name: `400 invalid name`; `get//cam`: `404 path not found` | the same two answers | same |
 | `forward-dests/list?path=`: `400 invalid path`, `404 path not found`, a list | the same; always an empty list until the forwarding lane (F25) registers destinations | waits for F25 |

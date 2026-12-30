@@ -1,7 +1,7 @@
 //! `GET /api/v1/streams` and `/{name}`, `POST /{name}/restart` and `/kick`
 //! (F21C1 WHAT (5) and (7)). The native shape, independent of go2rtc's
-//! (`GET /api/streams`, [`crate::streams`]): a stream's three-state summary
-//! (MediaMTX's `ready`/`available`/`online`, `defs/api_path.go`), its
+//! (`GET /api/streams`, [`crate::streams`]): whether a stream can be read and
+//! whether its source delivers (the same `available` and `online`), its
 //! sources and their tracks, its consumers counted by kind.
 
 use axum::extract::{Path, Request, State};
@@ -18,11 +18,13 @@ use crate::routes::Query;
 #[derive(Debug, Serialize)]
 struct StreamItem {
     name: String,
-    /// MediaMTX's three states, read off the same snapshot
-    /// (`defs/api_path.go`): `ready`, a source delivers tracks now;
-    /// `available`, it has before and may again (recoverable sources,
-    /// consumers or aliases waiting); `online`, neither, yet it exists.
-    state: &'static str,
+    /// The two words `GET /api/streams` answers, from the hub's one
+    /// definition of them (D215): `available`, the stream has tracks to
+    /// read, a slate's included; `online`, a source delivers its own media.
+    /// A camera nobody reads, or one that cannot be reached, is neither (its
+    /// `sources[].state` says which).
+    available: bool,
+    online: bool,
     sources: Vec<SourceItem>,
     tracks: Vec<super::tracks::TrackItem>,
     /// Consumers counted by kind (`webrtc`, `rtsp`, `preload`...), MediaMTX
@@ -61,19 +63,8 @@ struct SourceItem {
     last_frame_age_ms: Option<u64>,
 }
 
-fn state_of(snapshot: &StreamSnapshot) -> &'static str {
-    let running_now =
-        snapshot.sources.iter().any(|s| matches!(s.state, SourceState::Running | SourceState::Publishing));
-    if running_now {
-        return "ready";
-    }
-    let has_run_or_may_again =
-        snapshot.sources.iter().any(|s| !s.tracks.is_empty() || !matches!(s.state, SourceState::Failed { .. }));
-    if has_run_or_may_again { "available" } else { "online" }
-}
-
 fn item(snapshot: StreamSnapshot) -> StreamItem {
-    let state = state_of(&snapshot);
+    let (available, online) = (snapshot.available(), snapshot.online());
     let sources = snapshot
         .sources
         .iter()
@@ -104,7 +95,8 @@ fn item(snapshot: StreamSnapshot) -> StreamItem {
         });
     StreamItem {
         name: snapshot.name.clone(),
-        state,
+        available,
+        online,
         sources,
         tracks,
         consumers,
@@ -227,26 +219,25 @@ mod tests {
         }
     }
 
+    /// A camera that cannot be reached was answered `"state": "online"`, and
+    /// one retrying `"available"`: neither is readable and neither delivers.
     #[test]
-    fn state_follows_mediamtx_three_way_split() {
-        let ready = StreamSnapshot {
-            name: "a".into(),
-            sources: vec![source(SourceState::Running, vec![TrackInfo::video(Codec::H264)])],
-            consumers: vec![],
+    fn a_camera_that_cannot_be_reached_is_neither_available_nor_online() {
+        let words = |state: SourceState| {
+            let tracks =
+                if matches!(state, SourceState::Running) { vec![TrackInfo::video(Codec::H264)] } else { vec![] };
+            let snapshot = StreamSnapshot { name: "a".into(), sources: vec![source(state, tracks)], consumers: vec![] };
+            let json = serde_json::to_value(item(snapshot)).unwrap();
+            (json["available"].as_bool(), json["online"].as_bool())
         };
-        assert_eq!(state_of(&ready), "ready");
-        let available = StreamSnapshot {
-            name: "a".into(),
-            sources: vec![source(SourceState::Idle, vec![TrackInfo::video(Codec::H264)])],
-            consumers: vec![],
-        };
-        assert_eq!(state_of(&available), "available");
-        let online = StreamSnapshot {
-            name: "a".into(),
-            sources: vec![source(SourceState::Failed { error: "no route".into() }, vec![])],
-            consumers: vec![],
-        };
-        assert_eq!(state_of(&online), "online");
+        assert_eq!(words(SourceState::Running), (Some(true), Some(true)));
+        for down in [
+            SourceState::Idle,
+            SourceState::Retrying { attempt: 2, error: "no route".into() },
+            SourceState::Failed { error: "no route".into() },
+        ] {
+            assert_eq!(words(down.clone()), (Some(false), Some(false)), "{down:?}");
+        }
     }
 
     #[test]

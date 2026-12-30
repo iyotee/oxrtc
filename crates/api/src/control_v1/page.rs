@@ -57,7 +57,7 @@ impl Page {
     /// (`item_count`, `page_count`), MediaMTX's names.
     pub(crate) fn slice<'a, T>(&self, items: &'a [T]) -> (&'a [T], Listing) {
         let item_count = items.len();
-        let page_count = item_count.div_ceil(self.per_page).max(1);
+        let page_count = item_count.div_ceil(self.per_page);
         let start = self.page.saturating_mul(self.per_page).min(item_count);
         let end = start.saturating_add(self.per_page).min(item_count);
         (items.get(start..end).unwrap_or_default(), Listing { page_count, item_count })
@@ -106,6 +106,14 @@ mod tests {
         let (slice, listing) = page.slice(&items);
         assert!(slice.is_empty());
         assert_eq!((listing.item_count, listing.page_count), (3, 1));
+    }
+
+    /// As MediaMTX's `paginate.go` and `GET /api/paths`: no item, no page.
+    #[test]
+    fn an_empty_list_has_no_page() {
+        let (slice, listing) = Page { page: 0, per_page: 10 }.slice::<u8>(&[]);
+        assert!(slice.is_empty());
+        assert_eq!((listing.item_count, listing.page_count), (0, 0));
     }
 
     #[test]

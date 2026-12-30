@@ -8,7 +8,8 @@
 //! leaves [`item`] and its mapping where they are.
 //!
 //! The states, as `internal/core/path.go` of 1.21.3 defines them:
-//! `available` is "a stream exists" (here: a source delivers tracks now);
+//! `available` is "a stream exists" (here: a source delivers tracks now, or
+//! its slate plays, and then `online` is false while the source is away);
 //! `online` is "a source is attached" (a configured source, even one nobody
 //! has asked to start, or a publisher that holds the path) and is the reason a
 //! path nobody reads is listed `online: true, available: false`. The three
@@ -21,7 +22,13 @@ use oxrtc_core::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnap
 use crate::paths_json::{PathItem, PathReader, PathSource};
 use crate::paths_tracks;
 
-/// Whether a source delivers tracks now.
+/// Whether a source has tracks to read now: it runs, or its slate plays
+/// (MediaMTX's `alwaysAvailable` offline segment).
+fn readable(source: &SourceSnapshot) -> bool {
+    delivering(source) || source.slate_active()
+}
+
+/// Whether a source runs.
 fn delivering(source: &SourceSnapshot) -> bool {
     matches!(source.state, SourceState::Running | SourceState::Publishing)
 }
@@ -138,9 +145,16 @@ fn readers(snapshot: &StreamSnapshot) -> Vec<PathReader> {
 /// The path of a stream. `conf_name` is the entry of the file it belongs to.
 pub(crate) fn item(snapshot: &StreamSnapshot, conf_name: &str) -> PathItem {
     let source = source_of(snapshot);
-    let available = snapshot.sources.iter().any(delivering);
+    // The hub's one definition of a stream a slate stands in for (D215); a
+    // configured source that is merely idle has no tracks and no slate.
+    let available = snapshot.available();
+    // MediaMTX's `isOnline`: a path with a source is online, except that one
+    // whose offline segment plays is online only while the real source
+    // delivers.
+    let slate = snapshot.sources.iter().any(SourceSnapshot::slate_active);
+    let online = if slate { snapshot.online() } else { source.is_some() };
     let tracks: Vec<_> = if available {
-        snapshot.sources.iter().filter(|s| delivering(s)).flat_map(|s| s.tracks.iter()).collect()
+        snapshot.sources.iter().filter(|s| readable(s)).flat_map(|s| s.tracks.iter()).collect()
     } else {
         Vec::new()
     };
@@ -154,7 +168,7 @@ pub(crate) fn item(snapshot: &StreamSnapshot, conf_name: &str) -> PathItem {
         ready_time: None,
         available,
         available_time: None,
-        online: source.is_some(),
+        online,
         online_time: None,
         source,
         tracks: tracks.iter().map(|t| paths_tracks::label(t.codec).to_owned()).collect(),

@@ -93,7 +93,7 @@ async fn v1_shows_a_live_camera_with_two_real_readers_and_a_restart_leaves_them_
     let url = format!("http://{USER}:{PASS}@{api}/api/stream.mp4?src=cam");
     let mut over_http = reader(&tools, &url, 40, false);
     let live = until(api, 30, |item| {
-        item["state"] == "ready"
+        item["online"] == true
             && item["consumers"].as_object().is_some_and(|c| c.values().map(|n| n.as_u64().unwrap()).sum::<u64>() >= 2)
     })
     .await;
@@ -124,9 +124,9 @@ async fn v1_shows_a_live_camera_with_two_real_readers_and_a_restart_leaves_them_
     let reply = Request::new("POST", "/api/v1/streams/cam/restart").auth(USER, PASS).send(api).await;
     assert_eq!((reply.status, reply.json()), (200, serde_json::json!({"status": "ok"})));
     let after =
-        until(api, 30, |item| item["state"] == "ready" && frames(item) > 0 && frames(item) < frames(&grown)).await;
+        until(api, 30, |item| item["online"] == true && frames(item) > 0 && frames(item) < frames(&grown)).await;
     assert!(frames(&after) < frames(&grown), "a new run: {after}");
-    let again = until(api, 20, |item| item["state"] == "ready" && frames(item) > frames(&after) + 10).await;
+    let again = until(api, 20, |item| item["online"] == true && frames(item) > frames(&after) + 10).await;
     assert_eq!(again["name"], "cam");
     assert!(over_rtsp.try_wait().unwrap().is_none(), "the RTSP reader is still reading after the restart");
     assert!(over_http.try_wait().unwrap().is_none(), "the HTTP reader is still reading after the restart");
