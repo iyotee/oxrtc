@@ -82,6 +82,9 @@ pub(crate) struct Slot {
     /// Its tie to the gate of its stream, when the hub has one
     /// ([`crate::gate`]): set once, before the first demand.
     gate: OnceLock<GateLink>,
+    /// Its stream's demand, told to the application's observer when there is
+    /// one ([`crate::demand_events`]): set once, before the first demand.
+    demand_events: OnceLock<Arc<crate::demand_events::StreamDemand>>,
     /// What it keeps for its slate ([`gap`]).
     gap: gap::SlotGap,
 }
@@ -110,6 +113,7 @@ impl Slot {
             publisher: OnceLock::new(),
             retired: CancellationToken::new(),
             gate: OnceLock::new(),
+            demand_events: OnceLock::new(),
             gap: gap::SlotGap::default(),
         })
     }
@@ -158,6 +162,22 @@ impl Slot {
     /// Ties this source to its stream's gate (the hub, when it builds it).
     pub(crate) fn bind_gate(&self, link: GateLink) {
         let _ = self.gate.set(link);
+    }
+
+    /// Ties this source to its stream's demand clock (the hub, when it has an
+    /// observer).
+    pub(crate) fn bind_demand_events(&self, demand: Arc<crate::demand_events::StreamDemand>) {
+        let _ = self.demand_events.set(demand);
+    }
+
+    /// How long after its last consumer this source stays up: the gate's
+    /// close-after time, else the transcode's or the plain idle grace.
+    fn idle_grace(&self) -> Duration {
+        match self.gated().and_then(|(_, policy)| policy.close_after) {
+            Some(close_after) => close_after,
+            None if self.driver.transcodes() => self.limits.get().transcode_idle_grace,
+            None => self.limits.get().idle_grace,
+        }
     }
 
     /// The gate's say on this source, when its stream is gated.
@@ -347,6 +367,11 @@ impl Slot {
 
     /// Counts one more consumer, starting the source if it is not running.
     pub(crate) fn acquire(self: &Arc<Self>) -> DemandGuard {
+        // Before the lock and before the supervisor exists: the event is told
+        // before the gate is asked (MediaMTX's order).
+        if let Some(events) = self.demand_events.get() {
+            events.up();
+        }
         let mut demand = self.lock();
         demand.count += 1;
         demand.generation += 1;
@@ -385,6 +410,11 @@ impl Slot {
     }
 
     fn release(self: &Arc<Self>) {
+        // The stream's demand clock first, with the grace this source would
+        // wait: when it was the last consumer the `undemand` is armed and,
+        // below, told before this source is stopped.
+        let undemand =
+            self.demand_events.get().and_then(|events| events.down(self.idle_grace()).map(|at| (events, at)));
         let mut demand = self.lock();
         demand.count = demand.count.saturating_sub(1);
         if demand.count == 0
@@ -401,13 +431,13 @@ impl Slot {
         match Handle::try_current() {
             Ok(handle) => {
                 let slot = self.clone();
-                let grace = match self.gated().and_then(|(_, policy)| policy.close_after) {
-                    Some(close_after) => close_after,
-                    None if self.driver.transcodes() => self.limits.get().transcode_idle_grace,
-                    None => self.limits.get().idle_grace,
-                };
+                let grace = self.idle_grace();
+                let undemand = undemand.map(|(events, at)| (events.clone(), at));
                 handle.spawn(async move {
                     tokio::time::sleep(grace).await;
+                    if let Some((events, at)) = undemand {
+                        events.expire(at);
+                    }
                     slot.stop_if_idle(generation);
                 });
             }

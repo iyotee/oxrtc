@@ -145,8 +145,17 @@ pub struct Verifier {
     config: Config,
     keys: RwLock<Arc<Vec<Key>>>,
     cache: Mutex<HashMap<[u8; 32], Remembered>>,
+    /// Counts the key sets installed: a verdict reached under an older one is
+    /// never remembered.
+    generation: AtomicU64,
     checked: AtomicU64,
     hits: AtomicU64,
+}
+
+/// The keys one verification works with, and which key set they were.
+struct Snapshot {
+    generation: u64,
+    keys: Arc<Vec<Key>>,
 }
 
 impl Verifier {
@@ -163,6 +172,7 @@ impl Verifier {
             config,
             keys: RwLock::new(Arc::new(keys)),
             cache: Mutex::new(HashMap::new()),
+            generation: AtomicU64::new(0),
             checked: AtomicU64::new(0),
             hits: AtomicU64::new(0),
         })
@@ -173,7 +183,11 @@ impl Verifier {
     pub fn set_keys(&self, keys: Vec<Key>) -> Result<(), ConfigError> {
         check_keys(&self.config, &keys)?;
         *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        // the count moves with the clear, under the lock `remember` takes: a
+        // verification that started on the old keys cannot put its verdict back
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        cache.clear();
         Ok(())
     }
 
@@ -202,11 +216,29 @@ impl Verifier {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(found);
         }
+        self.verify_in(&self.snapshot(), token, digest, now)
+    }
+
+    /// The generation first, then the keys: a snapshot never pairs a new count
+    /// with old keys, so a verdict it reaches is remembered only if no key set
+    /// was installed since.
+    fn snapshot(&self) -> Snapshot {
+        let generation = self.generation.load(Ordering::SeqCst);
+        Snapshot { generation, keys: Arc::clone(&self.keys.read().unwrap_or_else(PoisonError::into_inner)) }
+    }
+
+    fn verify_in(
+        &self,
+        snapshot: &Snapshot,
+        token: &str,
+        digest: [u8; 32],
+        now: SystemTime,
+    ) -> Result<Arc<Identity>, JwtError> {
         let parts = token::split(token)?;
         let algorithm = Algorithm::parse(&parts.header.alg)
             .filter(|algorithm| self.config.algorithms.contains(algorithm))
             .ok_or(JwtError::Algorithm)?;
-        let keys = Arc::clone(&self.keys.read().unwrap_or_else(PoisonError::into_inner));
+        let keys = &snapshot.keys;
         if keys.is_empty() {
             return Err(JwtError::UnknownKey);
         }
@@ -232,7 +264,7 @@ impl Verifier {
             return Err(JwtError::Signature);
         }
         let identity = Arc::new(claims::read(&parts.payload, &self.config.policy, now)?);
-        self.remember(digest, &identity, now);
+        self.remember(digest, &identity, now, snapshot.generation);
         Ok(identity)
     }
 
@@ -241,7 +273,7 @@ impl Verifier {
         cache.get(digest).filter(|entry| now < entry.until).map(|entry| Arc::clone(&entry.identity))
     }
 
-    fn remember(&self, digest: [u8; 32], identity: &Arc<Identity>, now: SystemTime) {
+    fn remember(&self, digest: [u8; 32], identity: &Arc<Identity>, now: SystemTime, generation: u64) {
         let Some(horizon) = now.checked_add(self.config.cache_ttl).filter(|_| !self.config.cache_ttl.is_zero()) else {
             return;
         };
@@ -250,6 +282,9 @@ impl Verifier {
             return;
         }
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
         if cache.len() >= MAX_CACHE_ENTRIES {
             cache.retain(|_, entry| now < entry.until);
             if cache.len() >= MAX_CACHE_ENTRIES {
