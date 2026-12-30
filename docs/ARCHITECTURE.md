@@ -3285,12 +3285,13 @@ Supervisor does; `probe.sh` runs bashio from the Home Assistant base image again
 under the Ingress prefix. It is test tooling: nothing of it is in a release, and a stand-in is not the Supervisor
 (`scripts/addon/README.md` lists where they differ).
 
-## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
+## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 to HSFM3, D142, D239, D255)
 
 `crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
 tracks and frames of the core out, no I/O and no task; the playlist engine (HSEN3, `crates/http-client`)
 fetches and hands it bytes. It depends on `oxrtc-core` (and `oxrtc-mp4`, in tests, whose writer makes
-init segments to read back); the MPEG-TS and packed-audio arms plug in at HSFM4 and HSFM5.
+init segments to read back) and `oxrtc-hls-playlist` (the `KeyMethod` of `EXT-X-KEY`); the MPEG-TS and
+packed-audio arms plug in at HSFM4 and HSFM5.
 
 | File | Holds |
 |---|---|
@@ -3323,6 +3324,17 @@ core refuses is counted, not applied); the samples of an encrypted track come as
 raw `senc`/`saiz`/`saio` for HSFM6; a segment cut by a stall gives the whole samples before the cut and a final
 `Truncated`; what is emitted never exceeds the data of the `mdat` boxes (a `trun` that points several samples at
 the same bytes is refused), a segment is 64 MiB, a sample 16 MiB.
+
+HSFM3 adds what the engine calls, `SegmentReader::push(bytes, ctx) -> events` (`reader.rs`), one per
+rendition. `sniff.rs` tells the container from the bytes; the `EXT-X-MAP` init of the context (or the `moov`
+of a self-contained segment) makes the `FragmentReader`, and a new track list is a `Tracks` event only when
+it differs; the edit list is applied to the reader's times; `clock.rs` puts every frame on one axis that
+only goes forward (epochs at a discontinuity, announced or found, the tracks keeping their offset) and dates
+it from `EXT-X-PROGRAM-DATE-TIME`. Its contract for HSEN3: push the segments and parts of a rendition in
+playlist order with their media sequence number; `MediaFrame::track` indexes the last `Tracks`; `pts` and
+`dts` are on the core's clock for the track, `media_time` is what a driver paces by; a segment under a key,
+a transport stream, packed audio and subtitles come back as `Skipped` until HSFM4 to HSFM6 fill those arms
+(D255).
 
 ## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
 

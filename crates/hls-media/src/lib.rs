@@ -94,12 +94,18 @@ pub mod fuzzing;
 
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
+pub mod fuzzing_reader;
+
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
 pub mod fuzzing_segment;
 
 #[cfg(test)]
 mod fragment_limits_tests;
 #[cfg(test)]
 mod fragment_tests;
+#[cfg(test)]
+mod fuzzing_reader_tests;
 #[cfg(test)]
 mod fuzzing_segment_tests;
 #[cfg(test)]
