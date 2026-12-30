@@ -106,6 +106,9 @@ impl Recorder {
             tracing::debug!(%error, "rtsp: refused announce");
             answer(request, StatusCode::BadRequest)
         })?;
+        if !report.repaired.is_empty() {
+            tracing::info!(%peer, %path, repaired = ?report.repaired, "rtsp: the announced SDP was put right before it was read");
+        }
         let skipped: Vec<String> = report.skipped().into_iter().map(str::to_owned).collect();
         let tracks = tracks_of(report, limits.max_frame_bytes);
         if !tracks.iter().any(|track| track.carried.is_some()) {

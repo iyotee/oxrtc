@@ -1,0 +1,22 @@
+v=0
+o=- 1188340656180883 1 IN IP4 127.0.0.1
+s=Session streamed with GStreamer
+i=rtspclientsink
+t=0 0
+a=tool:GStreamer
+a=type:broadcast
+m=video 0 RTP/AVP 96
+c=IN IP4 0.0.0.0
+a=rtpmap:96 H264/90000
+a=framerate:30
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z/QADJGbKCg/YCIAAAMAAgAAAwAoHihTLA==,aOvjxEhE; profile-level-id=F4000C
+a=ts-refclk:local
+a=mediaclk:sender
+a=control:stream=0
+m=audio 0 RTP/AVP 97
+c=IN IP4 0.0.0.0
+a=rtpmap:97 OPUS/48000/2
+a=fmtp:97 sprop-stereo=1
+a=ts-refclk:local
+a=mediaclk:sender
+a=control:stream=1
