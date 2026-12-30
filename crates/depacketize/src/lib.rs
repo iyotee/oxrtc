@@ -13,9 +13,11 @@
 //! `doc(hidden)`, which is why the dependency is pinned to an exact version.
 
 pub mod jitter;
+mod jpeg_tables;
 pub mod own;
 pub mod reception;
 pub mod reorder;
+pub mod sdp_repair;
 
 pub use jitter::Jitter;
 pub use reception::Reception;
@@ -282,7 +284,8 @@ impl TrackDepacketizer {
             loss,
         };
         let Engine::Retina { inner, buf } = &mut self.engine else { return Ok(()) };
-        if let Err(error) = buf.push(inner, meta, payload) {
+        let widened = if self.codec == Codec::Jpeg { jpeg_tables::with_both_tables(payload) } else { None };
+        if let Err(error) = buf.push(inner, meta, widened.as_deref().unwrap_or(payload)) {
             self.reset();
             return Err(error);
         }

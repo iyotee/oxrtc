@@ -141,6 +141,20 @@ synchronous publish-or-read question of the ingest admission, still exists
 beside it and is replaced by an adapter over this trait when the listeners are
 wired (F20A5, F20P1).
 
+A worked example, the API (`crates/api/src/authz/gate.rs`): it asks
+`routes::resolve` what the request needs (an action, a stream name, a protocol),
+reads `Authorization` or the session cookie into `Credentials`, asks the
+authorizer (`identify`, or `authorize` for a request with none), checks every
+need against the grant and turns a `Denied` into `401` after its `pause`, `429`
+or `503`. RTSP follows the same shape in F20P1 (the request's URL names the
+stream, DESCRIBE, SETUP and PLAY are `Read`, ANNOUNCE and RECORD `Publish`, the
+challenge is `Authorizer::challenge(Protocol::Rtsp)`).
+
+A new listener does three things in the commit that adds it: its row in
+`LISTENERS` (`apps/oxrtc/tests/listeners.rs`), its probe in
+`apps/oxrtc/tests/auth_matrix.rs` (a `testkit::Probe` on its own wire, replacing
+its stub), and, for a route of the API, its row in `authz/table.rs`.
+
 `crates/auth` implements the contract for the internal method: `pattern.rs`
 (`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
 regular expressions in all), `permission.rs` (`{action, path, except,
@@ -181,10 +195,10 @@ the RTSP server both ("RTSP tunnels" below). The client reads through it
 (`rtsp-client/src/tunnel.rs`, F13T2); the server does not yet (F13T3). Its two
 `pump` modules (feature `io`) are the only part that meets a connection.
 
-`crates/flv` (`oxrtc-flv`, F10, FMT1) is an eighth: FLV, the format RTMP
-messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
-RTMP crate and the API are to use it, so that one place knows the format ("FLV
-and RTMP" below).
+`crates/flv` (`oxrtc-flv`, F10, FMT1 and FMT2) is an eighth: FLV, the format
+RTMP messages and HTTP-FLV bodies both carry, with no I/O, on the core and on
+`crates/codec` (the MP3 frame header). The RTMP crate and the API use it, so
+that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
@@ -301,7 +315,7 @@ client's `codec_table.rs` (rtpmap name and static payload type to codec), `crate
 trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
-`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
+`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
 `crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
 `crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and
@@ -2101,8 +2115,8 @@ upgrade, where the tunnel is a byte stream under retina or the RTSP server
 FLV is what both of RTMP's media messages and HTTP-FLV carry (an RTMP message
 of type 8, 9 or 18 is the body of an FLV tag), so it is a format crate of its
 own, `crates/flv`, which the protocol crate of RTMP (`crates/rtmp`, the next
-section) and the API are to use. What exists of it is the first of F10's steps,
-the values both are described with (nothing reads the network through it yet):
+section) and the API use. What exists of it is the values both are described
+with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 
 | Part of `crates/flv` | What it owns |
 |---|---|
@@ -2112,6 +2126,19 @@ the values both are described with (nothing reads the network through it yet):
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
 | `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
+| `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
+| `header.rs` | the 9-byte file header and the 11-byte tag header |
+| `legacy.rs`, `enhanced.rs` | the first bytes of a video or audio tag: the codec and the kind of packet |
+| `config_record.rs`, `nal.rs` | `avcC` and `hvcC`; the NAL length prefix brought to four bytes and checked |
+| `metadata.rs`, `timeline.rs` | `onMetaData`; 32-bit millisecond timestamps turned into one increasing line |
+| `events.rs`, `error.rs` | `Event`, `Limits`, `Counters`; what ends a stream and what is refused by name |
+
+The reader is sans I/O: bytes and the clock go in, `Event`s come out
+(`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
+`Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
+arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in
 `amf/tests/bounds.rs`): nesting 8 deep, 1,024 members a container, 64 KiB a
@@ -2293,6 +2320,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `relay.rs` | the TURN allocations (UDP, TCP, TLS) and STUN probes of one session, on the server side's `turn/` client (D241); the offer waits for them, `pull_stun_timeout_ms` at most |
 | `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
@@ -2302,7 +2330,7 @@ handle).
 The roles of DTLS follow str0m: an offering session is the DTLS client (the
 answerer's `a=setup:passive`), an answering one answers an `actpass` offer
 `passive` (the peer is the client). Not here yet: STUN and TURN, the address
-filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
+filters and the admission of the peer's candidates (WP3, done), ICE over TCP and TURN (WP4, done),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 

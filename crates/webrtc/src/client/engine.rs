@@ -26,6 +26,7 @@ use super::remote::Remotes;
 use super::session::Shared;
 use super::stats::Reception;
 use super::timing::Report;
+use crate::candidates::readable;
 
 pub(crate) struct Engine {
     pub(crate) shared: Arc<Shared>,
@@ -33,6 +34,9 @@ pub(crate) struct Engine {
     candidates: mpsc::Sender<LocalCandidate>,
     hosts: Vec<SocketAddr>,
     tcp_hosts: Vec<IpAddr>,
+    /// What the ICE servers gave before the SDP was made.
+    relayed: Vec<SocketAddr>,
+    reflexive: Vec<(SocketAddr, SocketAddr)>,
     config: PeerConfig,
     pub(crate) publisher: Publisher,
     rtc: Option<Rtc>,
@@ -67,6 +71,8 @@ impl Engine {
             candidates,
             hosts,
             tcp_hosts,
+            relayed: Vec::new(),
+            reflexive: Vec::new(),
             config,
             publisher,
             rtc: None,
@@ -94,6 +100,18 @@ impl Engine {
             let Some((candidate, line)) = host_line(*addr) else { continue };
             if rtc.add_local_candidate(candidate).is_some() {
                 let _ = self.candidates.try_send(LocalCandidate::Line(line));
+            }
+        }
+        let servers = self.reflexive.iter().map(|(mapped, base)| Candidate::server_reflexive(*mapped, *base, "udp"));
+        let relays = self.relayed.iter().map(|relayed| {
+            let base = self.hosts.iter().find(|h| h.is_ipv4() == relayed.is_ipv4()).copied().unwrap_or(*relayed);
+            Candidate::relayed(*relayed, base, "udp")
+        });
+        for candidate in servers.chain(relays).filter_map(Result::ok) {
+            if let Some(added) = rtc.add_local_candidate(candidate) {
+                let line = added.to_sdp_string();
+                let _ =
+                    self.candidates.try_send(LocalCandidate::Line(line.strip_prefix("a=").unwrap_or(&line).to_owned()));
             }
         }
         // The TCP active candidates are said to the peer, not given to ICE:
@@ -134,7 +152,7 @@ impl Engine {
         let sdp = sdp.as_str();
         let pending = self.pending.take().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
         self.remotes.note_sdp(sdp);
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
+        let answer = SdpAnswer::from_sdp_string(&readable(sdp)).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         let rtc = self.rtc.as_mut().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
         rtc.sdp_api().accept_answer(pending, answer).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         self.handshake_at = Some(now + self.config.timeouts.handshake);
@@ -148,7 +166,7 @@ impl Engine {
         self.count_refused();
         let sdp = sdp.as_str();
         self.remotes.note_sdp(sdp);
-        let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
+        let offer = SdpOffer::from_sdp_string(&readable(sdp)).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         let rtc = self.build(answer_config())?;
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         self.handshake_at = Some(now + self.config.timeouts.handshake);
@@ -185,6 +203,13 @@ impl Engine {
 
     fn count_refused(&self) {
         self.shared.candidates_refused.store(self.admission.refused(), Ordering::Relaxed);
+    }
+
+    /// The relayed addresses, and the reflexive ones with the socket's own,
+    /// that the SDP and the candidate stream are to carry.
+    pub(crate) fn gathered(&mut self, relayed: Vec<SocketAddr>, reflexive: Vec<(SocketAddr, SocketAddr)>) {
+        self.relayed = relayed;
+        self.reflexive = reflexive;
     }
 
     /// A TCP connection opened from `local`: a local candidate of ICE from
