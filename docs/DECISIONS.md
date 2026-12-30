@@ -13357,3 +13357,11 @@ RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the ser
 FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
 receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
 candidate is never connected to.
+
+## D244 - MediaMTX's web addresses take a name with slashes; its HLS address is a redirect (N-PATHS-REGEX PE3, 2026-12-30)
+
+**What the references do.** MediaMTX 1.21.3 reads its WebRTC routes with `^/(.+?)/(whip|whep)$` and the same with an id, so a path name holds slashes. Its HLS listener serves `GET /<path>/index.m3u8` (measured: `302` to `?cookieCheck=1`, then the multivariant playlist, H.264 and Opus; `500` for a path that is not configured). go2rtc 1.9.15 has neither layout.
+
+**Decision.** `core::paths::split_route_tail` reads a path once for both the authorization lookup and the router's fallback. The offers, the session routes and `/<name>/index.m3u8` take a name of several segments (256 bytes, no percent-decoding, no dot segment, the first segment none of another route's). The HLS address is a `307` to `/api/stream.m3u8?src=`, not a second HLS; a query that names no media asks for fMP4 with AAC and Opus. Equal for a client, and without MediaMTX's cookie round trip being required.
+
+**Not yet.** The pages `/<name>/`, `/<name>/publish` and `/<name>` of a name with slashes. The precedence of `src` over a path table's patterns (dynamic streams) waits for PC3 (`Hub::resolve`).

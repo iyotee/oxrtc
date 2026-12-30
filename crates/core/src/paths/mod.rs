@@ -25,7 +25,7 @@ pub use name::{
 pub use pattern::{
     MAX_GROUPS, MAX_PATTERN_BYTES, NEST_LIMIT, PathKey, PathPattern, PatternError, REPEAT_LIMIT, SIZE_LIMIT,
 };
-pub use route::{RtspTarget, TargetError, rtsp_target};
+pub use route::{RouteTail, RtspTarget, TargetError, rtsp_target, split_route_tail};
 pub use template::{MAX_CAPTURES, MAX_EXPANSION_LEN, MAX_QUERY_LEN, PathContext, Template, TemplateError};
 
 #[cfg(test)]

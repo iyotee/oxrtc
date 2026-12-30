@@ -55,13 +55,19 @@ pub enum Resolved {
 /// The row of `method` and `path`: the router's pattern is matched segment
 /// by segment, `{x}` standing for one non-empty segment.
 pub fn row_of(method: &str, path: &str) -> Option<&'static Row> {
-    ROWS.iter().find(|row| {
+    let direct = ROWS.iter().find(|row| {
         row.methods.contains(&method)
             && matches(row.pattern, path)
             // A row of MediaMTX's layout does not take the first segment of
             // another route (a page of the interface, `/api`, `/stream`...).
             && !(row.pattern.starts_with("/{name}")
                 && path.split('/').nth(1).is_some_and(crate::mediamtx_pages::reserved))
+    });
+    // A name with slashes in MediaMTX's layout: the row of the one-segment
+    // route it stands for.
+    direct.or_else(|| {
+        let pattern = crate::mediamtx_deep::pattern(&crate::mediamtx_deep::deep(path)?);
+        ROWS.iter().find(|row| row.pattern == pattern && row.methods.contains(&method))
     })
 }
 
@@ -128,7 +134,12 @@ fn required(check: &Check, pattern: &str, path: &str, query: &Query) -> Option<R
             (None, None) => Subject::Named(String::new()),
         },
         Name::ById(key) => Subject::ById(query.first(key).unwrap_or_default().to_owned()),
-        Name::Param(key) => Subject::Named(param(pattern, path, key).unwrap_or_default()),
+        Name::Param(key) => {
+            let deep = crate::mediamtx_deep::deep(path).filter(|_| pattern.starts_with("/{name}"));
+            Subject::Named(
+                deep.map_or_else(|| param(pattern, path, key).unwrap_or_default(), |tail| tail.name.to_owned()),
+            )
+        }
         Name::Listing => Subject::Listing,
     };
     Some(Required { action: check.action, protocol: check.protocol, subject })

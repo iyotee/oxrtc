@@ -296,7 +296,8 @@ pub fn router(state: ApiState) -> Router {
         // `GET /api/v1/profile`, when `profiling:` is on (F21D2).
         .merge(crate::debug_routes::extra(&state))
         .merge(web)
-        .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
+        // A name with slashes in MediaMTX's layout, else `404` (N-PATHS-REGEX PE3).
+        .fallback(crate::mediamtx_deep::fallback)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)

@@ -132,6 +132,7 @@ const CONFIG_STREAM_CHANGE: &[Check] = &[check(Streams, Http, Param("name"))];
 /// MediaMTX's WebRTC URL layout (F11 WHIPR3): the stream is the first segment.
 const MTX_PUBLISH: &[Check] = &[check(Publish, Webrtc, Param("name"))];
 const MTX_READ: &[Check] = &[check(Read, Webrtc, Param("name"))];
+const MTX_HLS: &[Check] = &[check(Read, Hls, Param("name"))];
 const SHIM_WEBRTC: &[Check] = &[check(Read, Webrtc, Param("id"))];
 const SHIM_HLS: &[Check] = &[check(Read, Hls, Param("id"))];
 /// The stream is named by the form's address or the batch's body, which only
@@ -203,6 +204,7 @@ pub const ROWS: &[Row] = &[
     row(&["OPTIONS"], "/{name}/whep", Need::Grant, "what the endpoint takes"),
     row(PATCH_DELETE, "/{name}/whip/{id}", Need::Capability, "the id and the creating user, or Api"),
     row(PATCH_DELETE, "/{name}/whep/{id}", Need::Capability, "the id and the creating user, or Api"),
+    row(GET, "/{name}/index.m3u8", Need::Checks(MTX_HLS), "HLS, MediaMTX's address; Read on the name"),
     row(&["GET", "HEAD"], "/{name}/publish", Need::Grant, "the page; what it does is checked on the routes it calls"),
     row(&["GET", "HEAD"], "/{name}/", Need::Grant, "the player page"),
     row(&["GET", "HEAD"], "/{name}", Need::Grant, "a redirect to the player page"),

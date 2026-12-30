@@ -58,6 +58,7 @@ mod listener;
 pub mod live;
 mod log_ring;
 mod login;
+mod mediamtx_deep;
 mod mediamtx_pages;
 mod mediamtx_paths;
 mod metrics_api;
