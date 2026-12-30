@@ -23,6 +23,13 @@ use tokio::process::Command;
 const USER: &str = "admin";
 const PASS: &str = "s3cret-api";
 const ANY: &str = "127.0.0.1:0";
+/// `quiet_ms` of the outage test: the silence after which the camera is away.
+const QUIET: Duration = Duration::from_millis(2000);
+/// What a loaded machine may add to a step of presentation time, in seconds.
+const SLACK: f64 = 0.5;
+/// The longest step anywhere else: the camera's own first pictures through go2rtc have
+/// shown 0.48 s.
+const INSIDE: f64 = 1.0;
 
 /// A picture as FFmpeg's `showinfo` filter prints it.
 #[derive(Debug, Clone, Copy)]
@@ -310,8 +317,11 @@ async fn start(tools: &Tools, always: &str) -> (FakeCamera, App, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reader_across_two_outages_of_the_camera_never_reconnects() {
     let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
-    let (camera, app, rtsp) =
-        start(&tools, "always_available:\n  streams: [cam]\n  quiet_ms: 2000\n  connect_ms: 10000\n").await;
+    let (camera, app, rtsp) = start(
+        &tools,
+        &format!("always_available:\n  streams: [cam]\n  quiet_ms: {}\n  connect_ms: 10000\n", QUIET.as_millis()),
+    )
+    .await;
 
     let Outcome { rtsp: seen, joined, frame } =
         the_camera_goes_away_twice(camera, &tools, rtsp, app.addresses().api).await;
@@ -328,13 +338,29 @@ async fn a_reader_across_two_outages_of_the_camera_never_reconnects() {
     }
     // The slate has the camera's size, and nothing else is ever shown.
     assert!(seen.pictures.iter().all(|p| (p.width, p.height) == (1280, 720)));
-    // Presentation times only rise, in the picture and in the sound, and no step is a freeze.
+    // Presentation times only rise, in the picture and in the sound. The one step a reader
+    // sees is where the camera falls silent: the slate starts after `quiet_ms` of silence, so
+    // its first picture is dated that long after the camera's last one (never less: a bound of
+    // exactly `quiet_ms` failed on CI with 2.00 s). Everywhere else, the return to the camera
+    // included, the pictures follow one another.
+    let switch = QUIET.as_secs_f64() + SLACK;
     let (longest, rising) = steps(seen.pictures.iter().map(|p| p.pts));
     assert!(rising, "the pictures' times went back");
-    assert!(longest < 2.0, "a step of {longest:.2} s between two pictures");
+    assert!(longest < switch, "a step of {longest:.2} s between two pictures");
+    for pair in seen.pictures.windows(2) {
+        let limit = if !pair[0].slate() && pair[1].slate() { switch } else { INSIDE };
+        let step = pair[1].pts - pair[0].pts;
+        assert!(
+            step < limit,
+            "a step of {step:.2} s at pts {:.2}, {} -> {}",
+            pair[1].pts,
+            pair[0].slate(),
+            pair[1].slate()
+        );
+    }
     let (longest, rising) = steps(seen.sound.iter().copied());
     assert!(rising, "the sound's times went back");
-    assert!(longest < 2.0, "a step of {longest:.2} s between two sound frames: the slate is silent, not absent");
+    assert!(longest < switch, "a step of {longest:.2} s between two sound frames: the slate is silent, not absent");
 
     // A viewer that arrives while the camera is away is shown the slate, not a refusal.
     assert!(joined.ok, "{:?}", joined.errors);
