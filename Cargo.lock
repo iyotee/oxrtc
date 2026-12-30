@@ -2353,6 +2353,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-flv",
+ "oxrtc-net",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",

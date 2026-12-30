@@ -2,6 +2,7 @@
 //! each as an error naming what broke.
 
 pub use crate::challenge::fuzzing::rejection_invariants;
+pub use crate::fuzzing_client::client_bytes;
 pub use crate::fuzzing_commands::commands_bytes;
 pub use crate::url::fuzzing::url_invariants;
 

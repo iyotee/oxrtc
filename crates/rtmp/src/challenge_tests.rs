@@ -160,3 +160,16 @@ fn client_challenges_are_eight_hex_digits_and_differ() {
     assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(a, b);
 }
+
+#[test]
+fn the_first_answer_of_a_media_server_asks_who_the_client_is() {
+    let who = Credentials { user: "alice", password: "secret", app: "live", publishing: false };
+    for scheme in ["adobe", "llnw"] {
+        let text = format!("[ AccessManager.Reject ] : [ code=403 need auth; authmod={scheme} ] : ");
+        let Rejection::NeedAuth(challenge) = parse_rejection(&text) else { panic!("{text}") };
+        let answer = challenge.answer(&who, "0123abcd").unwrap();
+        assert_eq!(answer, format!("?authmod={scheme}&user=alice"));
+    }
+    assert_eq!(parse_rejection("code=403 need auth; authmod=other"), Rejection::Unsupported);
+    assert_eq!(parse_rejection("authmod=adobe"), Rejection::Unsupported);
+}

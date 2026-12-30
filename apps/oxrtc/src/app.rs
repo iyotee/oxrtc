@@ -483,6 +483,8 @@ impl App {
         drivers.register(
             crate::hass::factory(&config.hass, peers.clone(), pull_servers.clone()).map_err(StartError::Config)?,
         );
+        // RTMP sources pulled from a camera or a server (F10 CLI3).
+        drivers.register(Arc::new(oxrtc_rtmp::RtmpFactory::new(Vec::new())));
         // Sources that listen: an encoder pushes RTP at a port (RAWNET2).
         drivers.register(Arc::new(oxrtc_rawnet::RawnetFactory::new(
             config.sources.registry(),

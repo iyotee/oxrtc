@@ -23,6 +23,7 @@ media path of each scheme is proven by the tests the table names.
 | `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
 | `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes; go2rtc's "RTSP over WebSocket" is `rtsp://...#transport=ws://...`, below), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
+| `rtmp://`, `rtmps://`, `rtmpx://` | a camera or a server that plays over RTMP (and Enhanced RTMP for H.265); `rtmpx` is TLS that is never checked (CLI3) | `crates/rtmp/tests/pull.rs` (FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 as the servers) |
 | `http://`, `https://`, `httpx://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; RTSP's `ANNOUNCE` is wired to it, D182: `rtsp.publish`; RTMP, WHIP and SRT are not yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
@@ -109,6 +110,50 @@ connected, go2rtc's `protocol` (`rtsp+tcp`) and `remote_addr` (the camera's
 address and port) on its producer, and `transport`, `rtp_packets`, `rtp_lost`,
 `rtcp_packets` and `jitter_ms` on its `sources` entry ([API.md](API.md)); none of them can
 carry a credential.
+
+## `rtmp://`, `rtmps://` and `rtmpx://`
+
+oxrtc connects to the server, asks to `play` the stream and reads its FLV tags:
+H.264 and H.265 (Enhanced RTMP `hvc1`, and the older codec id 12) pictures,
+AAC, G.711, MP3 and linear PCM sound. Anything else (AV1, VP9, Opus over
+Enhanced RTMP) is not read yet: its track is refused by name and the others
+play.
+
+The path is split at its first `/`: the first segment is the application, all
+that follows (query included) is the stream key. The key is a credential for
+most servers and is shown as `***` in every listing, log and error.
+
+| Fragment | Default | What it does |
+|---|---|---|
+| `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600 |
+| `#app=`, `#key=` | the path's split | name the application and the key when the split guesses wrong |
+| `#flashver=`, `#swfurl=`, `#pageurl=` | `FMLE/3.0 (compatible; FMSc/1.0)`, none, none | what `connect` says (some servers refuse other values) |
+| `#verify`, `#insecure`, `#fingerprint=sha256:<hex>` | see below | what `rtmps` checks of the certificate |
+
+`rtmps` checks the certificate of a host **name** and not of an IP address (a
+camera on the LAN has a certificate of its own); `#verify` checks it too,
+`#insecure` never does, `#fingerprint` pins one certificate. `rtmpx` never
+checks. The port is 1935 for `rtmp` and 443 for the others (MediaMTX's own
+`rtmps` listens on 1936: write it).
+
+A server that asks for a password (`authmod=adobe` or `llnw`, as Wowza and FMS
+do) is answered from the URL's `user:password@`, on a new connection, twice at
+most; refused credentials are an authentication error. go2rtc and MediaMTX have
+a stream missing when they close the connection at `play`: that is taken as
+"no such stream" and retried on the slow schedule, as is a
+`NetStream.Play.StreamNotFound`.
+
+go2rtc 1.9.15 does not read a `connect` that lists the Enhanced RTMP codecs
+(its AMF reader has no arrays): when a server says nothing but its chunk size
+for 150 ms, the `connect` is sent again without the list, and the next ones of
+this source go without it from the start.
+
+```yaml
+streams:
+  door: "rtmp://192.168.1.53/live/door"
+  cam: "rtmp://192.168.1.54/bcs/channel0_main.bcs?channel=0&stream=0&user=admin&password=x"
+  far: "rtmps://media.example.net/live/yard#timeout=20"
+```
 
 ## `http://` and `https://` - webcams
 
@@ -836,7 +881,7 @@ camera server and FFmpeg `-xerror` as the reader (`apps/oxrtc/tests/always.rs`):
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and
 multicast, RTSP over WebSocket or HTTP, a camera's backchannel
-(two-way audio), RTMP, SRT and HLS as inputs, a pulled WebRTC source's signalling and engine (above), ONVIF, FFmpeg's
+(two-way audio), SRT and HLS as inputs, a pulled WebRTC source's signalling and engine (above), ONVIF, FFmpeg's
 files, devices and hardware encoders, a test pattern, HomeKit, the vendor
 and cloud protocols (Tapo, DVR-IP, Nest, Ring...), and the raw HTTP and TCP
 formats (FLV, MPEG-TS, ADTS, WAV, Y4M). `exec:`, `echo:` and `expr:` stay

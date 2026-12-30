@@ -193,11 +193,13 @@ impl RtmpUrl {
         out
     }
 
-    /// The `play`/`publish` argument: the application and key joined as the
-    /// server expects to find them again (`app/key`), or `app` alone when
-    /// there is no key.
-    pub fn play_path(&self) -> String {
-        if self.key.is_empty() { self.app.clone() } else { format!("{}/{}", self.app, self.key) }
+    /// The `play`/`publish` argument: the stream key alone, the application
+    /// being in `connect` - empty when the URL has one path segment, as
+    /// go2rtc 1.9.15 sends it. A server joins the two to find the stream, so
+    /// repeating the application here names a stream it does not have
+    /// (MediaMTX 1.21.3 and go2rtc close the connection).
+    pub fn play_path(&self) -> &str {
+        &self.key
     }
 
     /// `#flashver=`, else go2rtc's own [`DEFAULT_FLASH_VER`] (some servers,

@@ -2615,3 +2615,16 @@ served by this version", which FFmpeg prints before it exits. No client publishe
 SRV4 and SRV5 add that, and this section then lists each client. go2rtc 1.9.15 and MediaMTX 1.21.3
 serve both.
 
+## RTMP pull: what the servers do (F10 CLI3)
+
+Measured with FFmpeg 8.0.1 as the camera and `crates/rtmp/tests/pull.rs`
+(2026-12-30), oxrtc the player.
+
+| Server | What it does | What oxrtc does |
+|---|---|---|
+| go2rtc 1.9.15 | drops a `connect` that holds an AMF strict array (`fourCcList`) without a word; it says only its Set Chunk Size | sends the `connect` again without the list 150 ms later, and remembers |
+| go2rtc 1.9.15 | a stream it does not have: closes at `play`, no status | declined, the slow retry |
+| MediaMTX 1.21.3 | sends H.265 only to a player whose `connect` lists `hvc1` in `fourCcList` (an ECMA array or `videoFourCcInfoMap` is not read) | lists `avc1` and `hvc1` |
+| MediaMTX 1.21.3 | writes its Enhanced RTMP H.265 frames with no frame type (`0x83` for a keyframe too) | a picture that holds an IDR or IRAP NAL unit is a keyframe |
+| MediaMTX 1.21.3 | a path it does not have: closes at `play`, no status | declined, the slow retry |
+| FFmpeg 8.0.1 `-listen 1` | plays to one client | read as any server |

@@ -19,7 +19,8 @@ bytes.workspace = true
 oxrtc-flv.workspace = true
 oxrtc-core.workspace = true
 thiserror.workspace = true
-# The listener (`server`, SRV3): sockets, deadlines, one warning per interval.
+# The listener (`server`, SRV3) and the pull source (`source`, CLI3): sockets,
+# deadlines, one warning per interval.
 tokio = { workspace = true, features = ["net", "io-util", "rt", "time", "macros", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
@@ -31,6 +32,8 @@ aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sy
 # are in the lock through the other protocol crates: no new package.
 md-5 = "0.10"
 base64 = "0.22"
+# `source.rs` (CLI3): the client's dial and TLS.
+oxrtc-net.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
