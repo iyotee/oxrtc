@@ -1,13 +1,16 @@
-//! The sink that writes fragmented MP4 files: [`FileSinks`] makes one
-//! [`FileSink`] for each recorder.
+//! The sink that writes segment files, fragmented MP4 or MPEG-TS:
+//! [`FileSinks`] makes one [`FileSink`] for each recorder.
 //!
 //! A segment is one file. Its name is the record path template's at the wall
-//! time of the segment's first sample; its content is the init segment with
-//! `udta/mtxi` in its `moov`, then each part as it is closed, so a crash loses
-//! at most the part in memory. The file is made when its first part is
+//! time of the segment's first sample, ending `.mp4` or `.ts`. A fragmented
+//! MP4 file is the init segment with `udta/mtxi` in its `moov`, then each part;
+//! an MPEG-TS file is its parts alone, the first starting with the program
+//! tables. Each part is written as it is closed, so a crash loses at most the
+//! part in memory. The file is made when its first part is
 //! written, never at `open`: a segment that held nothing leaves nothing, and
-//! the first thing on the disk is a file a reader can play. When the segment
-//! is complete the duration the `mvhd` said 0 for is written in it.
+//! the first thing on the disk is a file a reader can play. When an MP4 segment
+//! is complete the duration the `mvhd` said 0 for is written in it; a transport
+//! stream has no header to patch.
 //!
 //! Nothing here blocks the runtime: each call is one task of a blocking pool
 //! bounded to [`io_threads`] across all the recorders. A recorder reads
@@ -85,15 +88,15 @@ impl FileSinks {
 
 impl SinkFactory for FileSinks {
     fn sink(&self, stream: &str, settings: &RecordSettings) -> Box<dyn SegmentSink> {
-        let template = match settings.format {
-            Format::Fmp4 => {
-                PathTemplate::parse(&settings.path, Container::Fmp4).map_err(|e| format!("record.path: {e}"))
-            }
-            Format::MpegTs => Err("record.format mpegts is not written yet".to_owned()),
+        let container = match settings.format {
+            Format::Fmp4 => Container::Fmp4,
+            Format::MpegTs => Container::MpegTs,
         };
+        let template = PathTemplate::parse(&settings.path, container).map_err(|e| format!("record.path: {e}"));
         Box::new(FileSink {
             stream: stream.to_owned(),
             template,
+            format: settings.format,
             fsync: settings.fsync,
             zone: self.zone.clone(),
             pool: self.pool.clone(),
@@ -105,7 +108,7 @@ impl SinkFactory for FileSinks {
 
 /// The segment being written.
 struct Current {
-    /// `ftyp` and `moov` with `mtxi`: the head of the file.
+    /// `ftyp` and `moov` with `mtxi`: the head of the file. Empty for MPEG-TS.
     init: Bytes,
     /// The wall time of the first sample.
     wall: SystemTime,
@@ -129,6 +132,7 @@ struct Written {
 pub struct FileSink {
     stream: String,
     template: Result<PathTemplate, String>,
+    format: Format,
     fsync: Fsync,
     zone: TimeZone,
     pool: Arc<Semaphore>,
@@ -179,11 +183,16 @@ impl SegmentSink for FileSink {
             let wall = start.wall.duration_since(UNIX_EPOCH).map_or(0, nanos);
             let mtxi =
                 Mtxi { stream_id: start.run, segment_number: start.number, dts_ns: nanos(start.start), wall_ns: wall };
-            let init = with_mtxi(&start.init, &mtxi)
-                .ok_or_else(|| SinkError("the init segment has no moov to put the segment's number in".to_owned()))?;
+            let init = match self.format {
+                Format::Fmp4 => with_mtxi(&start.init, &mtxi).map(Bytes::from).ok_or_else(|| {
+                    SinkError("the init segment has no moov to put the segment's number in".to_owned())
+                })?,
+                // A transport stream has no place for the segment's number.
+                Format::MpegTs => start.init.clone(),
+            };
             // A segment still open here was never closed: its file is left as
             // it is (the recovery of the next start reads it).
-            self.current = Some(Current { init: Bytes::from(init), wall: start.wall, file: None });
+            self.current = Some(Current { init, wall: start.wall, file: None });
             Ok(())
         })
     }
@@ -273,7 +282,7 @@ fn put(
 /// back to the last part's, the file on the disk as `fsync` asks. The size.
 fn finish(current: &mut Current, duration: Option<Duration>, fsync: Fsync) -> io::Result<u64> {
     let Some(written) = current.file.as_mut() else { return Ok(0) };
-    if let Some(duration) = duration {
+    if let Some(duration) = duration.filter(|_| !current.init.is_empty()) {
         let mut head = current.init.to_vec();
         let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
         // A duration the header cannot hold (more than 49 days in

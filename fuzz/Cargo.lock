@@ -2019,6 +2019,7 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-mpegts",
  "oxrtc-recstore",
  "regex",
  "thiserror 2.0.21",

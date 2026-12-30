@@ -7,22 +7,22 @@ use oxrtc_mp4::reader::{ReadSample, read_fragment, read_init};
 
 use super::*;
 
-fn h264() -> TrackInfo {
+pub(super) fn h264() -> TrackInfo {
     TrackInfo::video(Codec::H264).with_params(CodecParams::H264 { sps: hex(H264_SPS), pps: hex(H264_PPS) })
 }
 
-fn aac() -> TrackInfo {
+pub(super) fn aac() -> TrackInfo {
     TrackInfo::audio(Codec::Aac, 48_000, 2).with_params(CodecParams::Aac { config: Bytes::from_static(&[0x11, 0x90]) })
 }
 
-fn picture(pts: i64, key: bool, len: usize) -> Arc<Frame> {
+pub(super) fn picture(pts: i64, key: bool, len: usize) -> Arc<Frame> {
     let mut data = u32::try_from(len + 1).unwrap().to_be_bytes().to_vec();
     data.push(if key { 0x65 } else { 0x41 });
     data.resize(len + 5, 7);
     Arc::new(Frame::new(0, pts, key, Bytes::from(data)))
 }
 
-fn sound(pts: i64) -> Arc<Frame> {
+pub(super) fn sound(pts: i64) -> Arc<Frame> {
     Arc::new(Frame::new(1, pts, true, Bytes::from(vec![0x21; 40])))
 }
 
@@ -40,10 +40,10 @@ fn segmenter(part_ms: u64, segment_ms: u64) -> Segmenter {
 
 /// A segment as a sink would have it.
 #[derive(Debug)]
-struct Segment {
-    start: SegmentStart,
-    parts: Vec<Part>,
-    end: Option<SegmentEnd>,
+pub(super) struct Segment {
+    pub(super) start: SegmentStart,
+    pub(super) parts: Vec<Part>,
+    pub(super) end: Option<SegmentEnd>,
 }
 
 impl Segment {
@@ -60,7 +60,7 @@ impl Segment {
 }
 
 /// The actions as segments, checking their order: open, parts, close.
-fn segments(actions: &[Action]) -> Vec<Segment> {
+pub(super) fn segments(actions: &[Action]) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     for action in actions {
         match action {
@@ -87,7 +87,7 @@ fn segments(actions: &[Action]) -> Vec<Segment> {
 
 /// `seconds` of a camera: 25 pictures a second with a keyframe each second,
 /// and AAC beside it, the sound arriving `lag_ms` behind the picture.
-fn camera(segmenter: &mut Segmenter, seconds: i64, lag_ms: i64, out: &mut Vec<Action>) -> (usize, usize) {
+pub(super) fn camera(segmenter: &mut Segmenter, seconds: i64, lag_ms: i64, out: &mut Vec<Action>) -> (usize, usize) {
     let mut frames: Vec<(i64, usize, Arc<Frame>)> = Vec::new();
     for i in 0..seconds * 25 {
         frames.push((i * 40, 0, picture(i * 3600, i % 25 == 0, 60)));
