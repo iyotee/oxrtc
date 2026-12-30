@@ -6,6 +6,7 @@
 pub mod hls_origin;
 pub mod http;
 pub mod launch;
+pub mod lying;
 pub mod raw;
 pub mod reader;
 pub mod webcam;
