@@ -6,8 +6,8 @@ use crate::error::ParseError;
 use crate::limits::Limits;
 use crate::master::{ContentSteering, IframeVariant, Master, Rendition, RenditionType, SessionData, Variant};
 use crate::media::{Quirks, Start};
-use crate::media_parse::key_from;
 use crate::parse::split_tag;
+use crate::tags::key_from;
 use crate::text::{self, Lines};
 
 pub(crate) fn parse(text: &str, limits: &Limits, ctx: &Context<'_>, quirks: Quirks) -> Result<Master, ParseError> {

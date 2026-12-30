@@ -15,6 +15,7 @@ pub fn limits() -> Limits {
         max_variants: 60,
         max_dateranges: 20,
         max_markers: 40,
+        max_parts: 300,
         max_bytes: 64 * 1024,
         ..Limits::default()
     }
@@ -29,6 +30,7 @@ pub fn templates() -> Vec<Vec<u8>> {
         "#EXTM3U\n#EXT-X-DEFINE:NAME=\"base\",VALUE=\"https://cdn.example/x\"\n#EXTINF:2,\n{$base}/1.ts\n#EXT-X-GAP\n#EXTINF:2,\n{$base}/2.ts\n",
         "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English, main\",LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"a/en.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Francais\",LANGUAGE=\"fr\",AUTOSELECT=YES,URI=\"a/fr.m3u8\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",NAME=\"en\",URI=\"s.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,AVERAGE-BANDWIDTH=1800000,CODECS=\"avc1.64001F,mp4a.40.2\",RESOLUTION=1280x720,FRAME-RATE=29.970,AUDIO=\"aud\",SUBTITLES=\"sub\",CLOSED-CAPTIONS=NONE\nv720.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS=\"hvc1.1.6.L93.B0,ac-3\",RESOLUTION=640x360,AUDIO=\"aud\"\nv360.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI=\"i.m3u8\"\n#EXT-X-SESSION-DATA:DATA-ID=\"com.x\",VALUE=\"1\"\n#EXT-X-CONTENT-STEERING:SERVER-URI=\"https://s/steer\",PATHWAY-ID=\"a\"\n",
         "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000\nlow-backup.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS=\"av01.0.05M.08,opus\"\nav1.m3u8\n",
+        "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:4\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=24,PART-HOLD-BACK=1.0\n#EXT-X-PART-INF:PART-TARGET=0.33334\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-SKIP:SKIPPED-SEGMENTS=2\n#EXT-X-PART:DURATION=0.33,URI=\"s9.mp4\",BYTERANGE=\"100@0\",INDEPENDENT=YES\n#EXT-X-PART:DURATION=0.33,URI=\"s9.mp4\",BYTERANGE=\"100\",GAP=YES\n#EXTINF:0.66,\ns9.mp4\n#EXT-X-DISCONTINUITY\n#EXT-X-PART:DURATION=0.33,URI=\"p10.0.mp4\"\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"p10.1.mp4\"\n#EXT-X-RENDITION-REPORT:URI=\"a.m3u8\",LAST-MSN=10,LAST-PART=0\n",
     ];
     texts.iter().map(|t| t.as_bytes().to_vec()).collect()
 }
@@ -51,6 +53,12 @@ fn check_media(media: &Media, limits: &Limits, text_has_variables: bool) -> Resu
     }
     if media.markers.iter().any(|m| m.before_segment > media.segments.len()) {
         return Err("a marker outside the segments".into());
+    }
+    let parts =
+        media.segments.iter().map(|s| s.parts.len()).sum::<usize>() + media.open.as_ref().map_or(0, |o| o.parts.len());
+    if parts > limits.max_parts || media.preload_hints.len() > 8 || media.rendition_reports.len() > limits.max_variants
+    {
+        return Err("a limit was not held".into());
     }
     if media.segments.iter().any(|s| s.uri.is_empty() || s.uri != s.uri.trim()) {
         return Err("a segment URI that is empty or not trimmed".into());

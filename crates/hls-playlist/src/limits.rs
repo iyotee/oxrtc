@@ -23,6 +23,8 @@ pub const MAX_EXPANDED_LINE_BYTES: usize = 64 * 1024;
 pub const MAX_EXPANDED_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 /// The most vendor markers (`EXT-X-CUE-OUT`, prefetch hints...) kept.
 pub const MAX_MARKERS: usize = 10_000;
+/// The most `EXT-X-PART`s of one playlist, in every segment together.
+pub const MAX_PARTS: usize = 100_000;
 
 /// The bounds one parse is held to. The defaults are the constants above;
 /// a test lowers one to hit it without building a huge input.
@@ -48,6 +50,8 @@ pub struct Limits {
     pub max_expanded_total: usize,
     /// Vendor markers kept.
     pub max_markers: usize,
+    /// `EXT-X-PART`s of a media playlist.
+    pub max_parts: usize,
 }
 
 impl Default for Limits {
@@ -63,6 +67,7 @@ impl Default for Limits {
             max_expanded_line: MAX_EXPANDED_LINE_BYTES,
             max_expanded_total: MAX_EXPANDED_TOTAL_BYTES,
             max_markers: MAX_MARKERS,
+            max_parts: MAX_PARTS,
         }
     }
 }
