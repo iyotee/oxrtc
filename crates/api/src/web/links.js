@@ -34,8 +34,8 @@
   function magic(src, api) {
     const out = el('div', { class: 'links' });
     const draw = () => {
-      const note = OXMagic.plan(media).talkLeftOut
-        ? 'the microphone is left out: two-way audio is not on this server yet'
+      const note = OXMagic.plan(media).talk
+        ? 'watch the stream and talk to its camera\'s speaker (a secure page: localhost or https)'
         : OXMagic.pageLink('', media).startsWith('webrtc.html?src') ? 'watch the stream over WebRTC, no player of this server' : 'send this browser\'s camera, microphone or screen into the stream';
       fill(out, link('webrtc.html', note, api(OXMagic.pageLink(q(src), media))));
     };

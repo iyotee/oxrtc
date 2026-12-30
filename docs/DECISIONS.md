@@ -14068,3 +14068,31 @@ another, as MediaMTX does for every request.
 
 **Not decided here.** The listeners do not ask an `Authorizer` built from the file
 yet (F20A5, H1, P1); `oxrtc auth check` does, and posts the question as they will.
+
+## D261 - The player's Talk button, two-way audio on webrtc.html, and a refused microphone that tags the bundle (F12B3, 2026-12-30)
+
+**Measured** (headless Edge 158, a file as its microphone, a speaker camera of `bench/cams/speaker.py`, `crates/api/tests/browser/talk_page.mjs`).
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A page that talks | `webrtc.html?media=video+audio+microphone`: the microphone asked for as the page loads, one connection | no two-way audio | the same page name, the same one connection; and a **Talk** button on the player |
+| 4 s of sound from the page | on the camera, 4.1 s | - | 4.1 s, A-law, 387 packets none lost (player), 412 (`webrtc.html`) |
+| Permission refused | the picture plays, nothing is said | - | the picture plays (`webrtc.html`), the page says it was refused and how to allow it |
+| A camera with no speaker | the picture plays, nothing is said | - | the reason is said and the microphone let go |
+| An insecure origin | the picture plays, nothing is said | - | said, with the addresses that work |
+
+**Chosen.**
+
+- The player's Talk opens its **own** connection (`/api/ws?src=`, one sending audio line) rather than
+  adding a line to the viewing one: the picture never restarts, it works with every mode the player
+  plays (MSE, HLS, MJPEG have no peer connection at all), and the server only asks the camera for its
+  speaker when somebody talks, not for every viewer. The one-connection shape go2rtc's clients use is
+  `webrtc.html`.
+- A click leaves the microphone open until the next one; a press held over 350 ms is push-to-talk.
+  **Space only holds**: a tap by accident must never leave a microphone open.
+- A browser's noise suppression, echo cancellation and gain control stay on (the camera's sound plays
+  on the same page). They fade a steady tone, which only matters to a test.
+- **A refused line that tags the bundle** (the offer's first, where go2rtc's page and the WebRTC Camera
+  card put the microphone) is answered `a=inactive` at its port instead of port 0: Edge refused the
+  whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
+  that page. Every other refused line keeps port 0.

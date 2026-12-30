@@ -12,6 +12,7 @@
   const $ = id => document.getElementById(id);
   const Magic = window.OXMagic;
   const Whip = window.OXWhip;
+  const Talk = window.OXTalkParts;
   const params = new URLSearchParams(location.search);
   const wanted = Magic.plan(params.get('media'));
   const part = Magic.role(params);
@@ -23,6 +24,10 @@
   let captured = [];
   let slow = null;
   let attempt = 0;
+  /** Why the microphone of `video+audio+microphone` is not sent, while the watching goes on. */
+  let silent = '';
+  /** The track of that microphone. */
+  let mic = null;
 
   function state(name) { document.body.dataset.state = name; }
 
@@ -32,7 +37,7 @@
     box.hidden = !kind;
     if (!kind) return;
     box.dataset.kind = kind;
-    $('message').textContent = (wanted.talkLeftOut ? 'Two-way audio is not available on this server yet: the microphone is left out. ' : '') + text;
+    $('message').textContent = text;
     $('again').hidden = !again;
   }
 
@@ -50,6 +55,7 @@
     if (pc) { pc.onconnectionstatechange = null; pc.onicecandidate = null; try { pc.close(); } catch (_) { /* already closed */ } pc = null; }
     for (const track of captured) track.stop();
     captured = [];
+    mic = null;
     $('video').srcObject = null;
   }
 
@@ -67,11 +73,42 @@
     }
   }
 
+  /** What the page needs of the browser before it captures, empty when it has it. */
+  function blocked(needs) {
+    const media = navigator.mediaDevices;
+    return Whip.secureNotice({
+      isSecureContext: window.isSecureContext,
+      protocol: location.protocol,
+      host: location.host,
+      userMedia: !!media && typeof media.getUserMedia === 'function',
+      displayMedia: !!media && typeof media.getDisplayMedia === 'function',
+      peerConnection: typeof window.RTCPeerConnection === 'function',
+    }, needs);
+  }
+
+  /** The microphone of two-way audio: what stops it is said, and the watching goes on. */
+  async function talkTrack() {
+    silent = blocked({ user: true });
+    if (silent) return [];
+    try {
+      const tracks = await grab('microphone', () => navigator.mediaDevices.getUserMedia(Talk.constraints()));
+      mic = tracks[0] || null;
+      return tracks;
+    } catch (error) {
+      silent = error.message;
+      return [];
+    }
+  }
+
   /** The camera, the microphone or the screen the query names, as tracks. */
   async function capture() {
     const media = navigator.mediaDevices;
     const tracks = [];
-    if (wanted.user) {
+    silent = '';
+    if (wanted.talk) {
+      if (wanted.user.video) tracks.push(...await grab('camera', () => media.getUserMedia({ video: true })));
+      tracks.push(...await talkTrack());
+    } else if (wanted.user) {
       const what = wanted.user.video && wanted.user.audio ? 'camera and microphone' : wanted.user.video ? 'camera' : 'microphone';
       tracks.push(...await grab(what, () => media.getUserMedia(wanted.user)));
     }
@@ -79,6 +116,14 @@
       tracks.push(...await grab('screen', () => media.getDisplayMedia(wanted.display)));
     }
     return tracks;
+  }
+
+  /** What the server says of the microphone: a refusal or an end is shown and lets it go. */
+  function heard(line) {
+    if (!line || !line.over) return;
+    silent = line.text;
+    if (mic) mic.stop();
+    if (pc && pc.connectionState === 'connected') say('warn', silent);
   }
 
   async function connect() {
@@ -122,7 +167,7 @@
       if (now === 'connected') {
         clearTimeout(slow);
         state('live');
-        say(wanted.talkLeftOut ? 'warn' : null, wanted.talkLeftOut ? 'Receiving.' : '');
+        say(silent ? 'warn' : null, silent);
       } else if (now === 'disconnected') {
         say('warn', 'The connection is lost; waiting for it to come back.');
       } else if (now === 'failed') {
@@ -147,6 +192,8 @@
         if (message.value) mypc.addIceCandidate({ candidate: message.value, sdpMid: '0' }).catch(() => { /* a late or foreign candidate */ });
       } else if (message.type === 'webrtc/answer') {
         try { await mypc.setRemoteDescription({ type: 'answer', sdp: message.value }); } catch (error) { fail('The answer was refused: ' + error.message); }
+      } else if (message.type === 'talk') {
+        heard(Talk.stateLine(message.value));
       } else if (message.type === 'error') {
         fail(hintFor(String(message.value || 'The server refused the request')));
       }
@@ -169,16 +216,10 @@
       return;
     }
     document.title = part.stream + ' - WebRTC - oxrtc';
-    const media = navigator.mediaDevices;
-    const why = Magic.captures(wanted)
-      ? Whip.secureNotice({
-        isSecureContext: window.isSecureContext,
-        protocol: location.protocol,
-        host: location.host,
-        userMedia: !!media && typeof media.getUserMedia === 'function',
-        displayMedia: !!media && typeof media.getDisplayMedia === 'function',
-        peerConnection: typeof window.RTCPeerConnection === 'function',
-      }, { user: !!wanted.user, display: !!wanted.display })
+    // A microphone beside a picture is not worth the picture: it is asked for in `capture`.
+    const needs = { user: !!wanted.user && (!wanted.talk || wanted.user.video), display: !!wanted.display };
+    const why = needs.user || needs.display
+      ? blocked(needs)
       : (typeof window.RTCPeerConnection === 'function' ? '' : 'This browser has no WebRTC.');
     if (why) {
       state('unavailable');
