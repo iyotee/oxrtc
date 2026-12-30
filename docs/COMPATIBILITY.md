@@ -2537,7 +2537,8 @@ adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same o
 | an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
 
 Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
-`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path and ends them, also while the new source does not answer; go2rtc leaves them
+on the replaced source; measured 2026-12-30, D189), and writes the file only with `?persist=true`.
 
 ## Playing a sound on a camera against go2rtc 1.9.15 (F12C2, D213)
 
