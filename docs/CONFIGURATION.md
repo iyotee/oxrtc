@@ -1073,8 +1073,8 @@ and `image` with both, as in MediaMTX). An error names the key and never the val
 | `always_available.clock` | true/false | `true` | | a second line with the time the source has been away, updated each second |
 | `always_available.background` | colour | `#202020` | `#rrggbb`, quoted | the picture's background |
 | `always_available.foreground` | colour | `#e0e0e0` | `#rrggbb`, quoted | the text's colour |
-| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key |
-| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file` |
+| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key. **Not played yet (F24 G6): a stream that asks for it has no slate, said once in the log** |
+| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file`. **Not shown yet (F24 G7): a stream that asks for it has no slate, said once in the log** |
 
 MediaMTX's four path keys map one to one: `alwaysAvailable: yes` is an entry of `streams`,
 `alwaysAvailableTracks` is `tracks` (its own spellings are read as they are), `alwaysAvailableFile` is
