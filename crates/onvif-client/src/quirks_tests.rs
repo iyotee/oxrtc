@@ -36,7 +36,7 @@ fn pt0s_and_what_is_not_a_duration_mean_the_address_lasts() {
 
 #[test]
 fn a_huge_duration_is_bounded() {
-    assert_eq!(lifetime("P99999999999999999999999D"), Some(MAX_LIFETIME));
+    assert_eq!(lifetime("P99999999999999999999999D"), Some(oxrtc_onvif::duration::MAX));
     assert_eq!(lifetime("PT1e9S"), None);
 }
 

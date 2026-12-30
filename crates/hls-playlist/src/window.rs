@@ -182,7 +182,8 @@ impl Window {
 
     /// Every segment both know is the same one: an older copy of this stream.
     fn same_where_both(&self, media: &Media) -> bool {
-        let mut any = media.skipped() > 0;
+        // What a delta update skips is taken for the same only when it is held.
+        let mut any = media.skipped() > 0 && self.held_at(media.media_sequence).is_some();
         for (new, old, apart) in self.overlap(media) {
             any = true;
             if file_name(&new.uri) != file_name(&old.uri)

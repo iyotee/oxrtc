@@ -204,7 +204,7 @@ that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages are OVA5's; the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages of OVA5 (D257): `ptz` with `ptz_presets`, `ptz_nodes` and `ptz_types`, `imaging` with `imaging_settings`, `events` with `notification`, `topic_set` and `wsn`, `topics` (what a topic means) and `duration` (the one `xs:duration` reader, the client crate included); the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
 own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
@@ -329,7 +329,7 @@ client's `codec_table.rs` (rtpmap name and static payload type to codec), `crate
 trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
-`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
+`opus`, `jpeg`, and since F30 MPG4 (D251) `mpeg4v`, `mpeg12v`, `mpa`, `ac3`, whose frames are checked with `oxrtc-codec` first, with what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
 `crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
 `crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and

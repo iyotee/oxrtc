@@ -28,7 +28,7 @@ pub mod latm;
 pub mod mpa;
 pub mod mpeg12v;
 pub mod mpeg4v;
-pub(crate) mod startcode;
+pub mod startcode;
 pub mod vp8;
 pub mod vp9;
 pub mod vpcc;

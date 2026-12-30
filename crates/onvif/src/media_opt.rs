@@ -72,15 +72,15 @@ pub struct VideoSourceOptions {
     pub source_tokens: Vec<String>,
 }
 
-fn range(node: &Node) -> Option<Range> {
+pub(crate) fn range(node: &Node) -> Option<Range> {
     Some(Range { min: node.kid_f64("Min")?, max: node.kid_f64("Max")? })
 }
 
-fn range_kid(node: &Node, local: &str) -> Option<Range> {
+pub(crate) fn range_kid(node: &Node, local: &str) -> Option<Range> {
     node.kid(local).and_then(range)
 }
 
-fn write_range(w: &mut Writer, local: &str, r: &Range) {
+pub(crate) fn write_range(w: &mut Writer, local: &str, r: &Range) {
     w.open("tt", local, &[]);
     w.element("tt", "Min", &[], &f64_text(r.min));
     w.element("tt", "Max", &[], &f64_text(r.max));

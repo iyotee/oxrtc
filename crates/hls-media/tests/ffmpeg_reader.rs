@@ -47,9 +47,8 @@ fn encode(ffmpeg: &Path, ffprobe: &Path, out: &Path, size: &str, late: &str) -> 
         all
     });
     std::fs::write(out.join("whole.mp4"), whole).unwrap();
-    let ask = |entries: &str| {
-        run(ffprobe, &["-v", "error", "-show_entries", entries, "-of", "csv=p=0", "whole.mp4"], out)
-    };
+    let ask =
+        |entries: &str| run(ffprobe, &["-v", "error", "-show_entries", entries, "-of", "csv=p=0", "whole.mp4"], out);
     let starts = ask("stream=codec_type,start_time");
     let start = |kind: &str| {
         let line = starts.lines().find(|l| l.starts_with(kind)).unwrap();

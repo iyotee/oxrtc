@@ -883,6 +883,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "onvif_events"
+path = "fuzz_targets/onvif_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "onvif_response"
 path = "fuzz_targets/onvif_response.rs"
 test = false
