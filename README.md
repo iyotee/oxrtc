@@ -63,7 +63,7 @@ Say so before you install, not after:
 - **No recording or playback**, and no Prometheus metrics (M7).
 - **Cameras over TCP only**: no RTSP over UDP or multicast, no RTMP, SRT,
   WebRTC or HLS inputs, no ONVIF, HomeKit or vendor protocols (M6, M8).
-- **Publishing is RTSP over TCP only** (`rtsp.publish`, off until you turn it on): no RTMP, WHIP or
+- **Publishing is RTSP only** (`rtsp.publish`, off until you turn it on): no RTMP, WHIP or
   SRT publishing, and there is no two-way audio (M6).
 - **No hardware video encoder**: a transcode uses the processor.
 - **Browsers**: measured mostly in Edge, with a few checks in Chrome and

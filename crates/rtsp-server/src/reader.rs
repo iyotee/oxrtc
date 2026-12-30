@@ -35,6 +35,8 @@ pub(crate) enum Next {
     Media(Result<Event, SubEnd>),
     /// Its back channel ended: why, for the connection's last words.
     Talk(&'static str),
+    /// A datagram of a publisher over UDP.
+    Datagram(crate::udp::Datagram),
 }
 
 /// A reading session.

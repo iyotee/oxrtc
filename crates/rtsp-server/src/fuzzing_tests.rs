@@ -233,7 +233,7 @@ fn web_video_clips_depacketize_whole() {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 10] = [
+    let harnesses: [(&str, Harness); 11] = [
         ("rtsp_request", rtsp_stream_bytes),
         ("sdp_announce", sdp_announce),
         ("sdp_describe", |data| sdp_roundtrip(&tracks_from_bytes(data))),
@@ -244,6 +244,7 @@ fn fuzz_seeds_replay() {
         ("transport_header", transport_header),
         ("udp_datagram", udp_datagram),
         ("rtsp_talk", rtsp_talk),
+        ("rtp_ingest", rtp_ingest),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {
@@ -677,5 +678,41 @@ proptest! {
         let mut data: Vec<u8> = parts.iter().flat_map(|&(k, r, s, b)| rtcp_packet(k, r, s, b)).collect();
         data.truncate(cut.max(data.len().min(8)));
         prop_assert_eq!(udp_datagram(&data), Ok(()));
+    }
+}
+
+proptest! {
+    /// Random bytes as a publisher's stream.
+    #[test]
+    fn rtp_ingest_random_bytes(data in prop::collection::vec(any::<u8>(), 0..3000)) {
+        prop_assert_eq!(rtp_ingest(&data), Ok(()));
+    }
+
+    /// A stream with the faults UDP has: swaps, repeats, gaps, a late one and a
+    /// restart, around a counter that wraps.
+    #[test]
+    fn rtp_ingest_a_faulty_stream(
+        bound in 0u8..33,
+        window in 0u8..30,
+        start in any::<u16>(),
+        faults in prop::collection::vec((0u8..6, 0u8..40), 0..300),
+    ) {
+        let mut data = vec![bound, window];
+        let mut seq = start;
+        for (fault, step) in faults {
+            seq = match fault {
+                0 => seq.wrapping_add(1),
+                1 => seq.wrapping_add(2),
+                2 => seq.wrapping_sub(1),
+                3 => seq,
+                4 => seq.wrapping_add(u16::from(step) * 100),
+                _ => seq.wrapping_add(1),
+            };
+            data.push(8);
+            data.extend_from_slice(&seq.to_be_bytes());
+            data.push(step);
+            data.extend_from_slice(&[0xd5; 5]);
+        }
+        prop_assert_eq!(rtp_ingest(&data), Ok(()));
     }
 }
