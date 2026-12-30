@@ -4,6 +4,7 @@ answer's candidates. No camera server and no browser here: bench/clients/udp_imp
 behind a go2rtc and a MediaMTX answer) is in the WR04 runs."""
 
 import http.client
+import io
 import json
 import socket
 import sys
@@ -13,6 +14,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "clients"))
 
@@ -127,6 +129,19 @@ class Kinds(unittest.TestCase):
         self.assertEqual(udp_impair.kind(b"\xff" * 30), "other")
         self.assertEqual(udp_impair.rtp_ssrc(rtp(9, ssrc=0xABCDEF)), 0xABCDEF)
         self.assertEqual(udp_impair.rtp_seq(rtp(9)), 9)
+
+
+class Proof(unittest.TestCase):
+    def test_the_comparison_with_a_clients_counters(self):
+        import impair_proof
+
+        down = {"delivered_kinds": {"rtp": 1000, "rtcp": 12}}
+        dropped = [{"ssrc": 1, "seq": 5}, {"ssrc": 1, "seq": 6}, {"ssrc": 2, "seq": 9}]
+        rows = {"video": {"packetsReceived": 800, "packetsLost": 1, "retransmittedPacketsReceived": 1, "nackCount": 3},
+                "audio": {"packetsReceived": 200, "packetsLost": 1, "nackCount": 0}}
+        got = impair_proof.compare(down, dropped, {1: {6}, 2: set()}, rows)  # seq 6 of ssrc 1 was sent again later
+        self.assertEqual((got["received_difference"], got["relay_dropped_unrepaired"], got["lost_difference"]), (0, 2, 0))
+        self.assertEqual((got["retransmitted_received"], got["nacks_sent"]), (1, 3))
 
 
 class Relay(unittest.TestCase):
@@ -260,9 +275,49 @@ class Signalling(unittest.TestCase):
         self.assertIn("a=end-of-candidates", out)
         self.assertTrue(out.endswith("\r\n"))
 
+    def test_a_host_candidate_is_kept_before_a_reflexive_one_and_the_listening_address_first(self):
+        sdp = "\r\n".join(["v=0", "m=video 9 X 96",
+                           "a=candidate:9 1 udp 1694498815 213.55.247.8 34843 typ srflx raddr 0.0.0.0 rport 0",
+                           "a=candidate:1 1 udp 2130706431 10.0.0.9 50000 typ host",
+                           "a=candidate:2 1 udp 2130706431 192.168.1.9 50000 typ host", ""])
+        seen = []
+        out, chosen = impair_signal.rewrite_sdp(sdp, lambda ip, port: seen.append(ip) or ("192.168.1.9", 1), "192.168.1.9")
+        self.assertEqual(chosen, ("192.168.1.9", 50000))
+        self.assertNotIn("srflx", out)
+        out, chosen = impair_signal.rewrite_sdp(sdp, lambda ip, port: ("x", 1))  # no preference: a host one
+        self.assertEqual(chosen, ("10.0.0.9", 50000))
+
     def test_an_answer_with_no_udp_candidate_is_left_alone(self):
         sdp = "v=0\r\na=candidate:3 1 tcp 1 192.168.1.9 50001 typ host tcptype passive\r\n"
         self.assertEqual(impair_signal.rewrite_sdp(sdp, lambda *_: self.fail("opened"))[0], sdp)
+
+
+BROWSER_OFFER = "\r\n".join([
+    "v=0", "o=- 5 2 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0 1",
+    "m=video 9 UDP/TLS/RTP/SAVPF 96", "c=IN IP4 0.0.0.0", "a=mid:0", "a=recvonly",
+    "a=candidate:11 1 udp 2113937151 192.168.1.20 61000 typ host",
+    "a=candidate:12 1 tcp 1518280447 192.168.1.20 9 typ host tcptype active",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111", "c=IN IP4 0.0.0.0", "a=mid:1", "a=recvonly",
+    "a=candidate:11 1 udp 2113937151 192.168.1.20 61000 typ host", ""])
+
+
+class Offers(unittest.TestCase):
+    def test_the_offers_candidates_become_the_relays_one_a_section(self):
+        out = impair_signal.rewrite_offer(BROWSER_OFFER, ("192.168.1.9", 40505))
+        cands = [x for x in out.split("\r\n") if x.startswith("a=candidate")]
+        self.assertEqual(cands, ["a=candidate:1 1 udp 2130706431 192.168.1.9 40505 typ host"] * 2)
+        self.assertNotIn("192.168.1.20", out)
+        self.assertLess(out.index("m=video"), out.index("40505"))
+        self.assertLess(out.index("40505"), out.index("m=audio"))  # each section's own, before the next section
+        self.assertTrue(out.endswith("typ host\r\n"))
+
+    def test_an_offer_with_no_candidate_gets_the_relays(self):  # a trickling puller
+        out = impair_signal.rewrite_offer("v=0\r\nm=video 9 X 96\r\na=mid:0\r\n", ("10.0.0.1", 7))
+        self.assertIn("a=candidate:1 1 udp 2130706431 10.0.0.1 7 typ host", out)
+
+    def test_trickled_candidates_are_dropped_and_the_rest_kept(self):
+        body = b"a=ice-ufrag:x\r\na=candidate:1 1 udp 1 192.168.1.20 61000 typ host\r\na=end-of-candidates\r\n"
+        self.assertEqual(impair_signal.strip_candidates(body), b"a=ice-ufrag:x\r\na=end-of-candidates\r\n")
 
 
 class FakeUpstream(BaseHTTPRequestHandler):
@@ -313,6 +368,18 @@ class ProxyTests(unittest.TestCase):
         conn.close()
         return resp, data
 
+    def test_a_puller_that_gave_up_is_not_reported_and_another_fault_still_is(self):
+        def reported(error: Exception) -> str:
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as out:
+                try:
+                    raise error
+                except Exception:
+                    self.proxy.server.handle_error(None, (LOCAL, 1))
+            return out.getvalue()
+
+        self.assertEqual(reported(ConnectionAbortedError("gone")), "")
+        self.assertIn("ValueError", reported(ValueError("a defect")))
+
     def test_a_whep_answer_crosses_the_relay_and_the_rest_is_forwarded_as_is(self):
         resp, data = self.post("/api/webrtc?src=cam1")
         self.assertEqual(resp.status, 201)
@@ -321,6 +388,30 @@ class ProxyTests(unittest.TestCase):
         port = self.relay.sessions[0].port
         self.assertIn(f"{LOCAL} {port} typ host", data.decode())
         self.assertEqual(self.proxy.answers, 1)
+
+    def test_the_camera_server_is_told_only_the_relays_address_for_the_puller(self):
+        self.post("/api/webrtc?src=cam1", BROWSER_OFFER.encode())
+        told = FakeUpstream.seen[-1][1].decode()
+        session = self.relay.sessions[0]
+        self.assertNotIn("192.168.1.20", told)
+        self.assertIn(f"{LOCAL} {session.back_port} typ host", told)
+        self.assertEqual(session.target, ("192.168.1.9", 50000))  # attached from the answer
+
+    def test_a_json_offer_and_answer_are_rewritten_inside(self):
+        conn = http.client.HTTPConnection(LOCAL, self.proxy.port, timeout=5)
+        conn.request("POST", "/json", body=json.dumps({"type": "offer", "sdp": BROWSER_OFFER}).encode(),
+                     headers={"Content-Type": "application/json"})
+        conn.getresponse().read()
+        conn.close()
+        told = json.loads(FakeUpstream.seen[-1][1])["sdp"]
+        self.assertNotIn("192.168.1.20", told)
+        self.assertEqual(len(self.relay.sessions), 1)  # one session for the exchange, not one for each side
+
+    def test_a_session_reserved_for_an_answer_with_no_udp_candidate_is_given_back(self):
+        self.proxy.answer(b"v=0\r\na=candidate:3 1 tcp 1 192.168.1.9 50001 typ host tcptype passive\r\n", "application/sdp",
+                          self.relay.reserve(LOCAL))
+        time.sleep(0.3)
+        self.assertEqual(self.relay.sessions, [])
 
     def test_a_json_answer_is_rewritten_inside(self):
         resp, data = self.post("/json")

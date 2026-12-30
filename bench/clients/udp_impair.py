@@ -18,85 +18,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import sys
 import threading
 import time
-from collections import Counter
-from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from impair_count import Tally, kind, merge, rtp_seq, rtp_ssrc  # noqa: E402
 from impair_model import Impairment, Link  # noqa: E402
 
 UP, DOWN = "up", "down"  # up: puller to camera server; down: camera server to puller (the media)
 DIRECTIONS = {"both": (UP, DOWN), "down": (DOWN,), "up": (UP,)}
 
 
-def kind(data: bytes) -> str:
-    """What a datagram is, by its first bytes (RFC 7983 demultiplexing)."""
-    if not data:
-        return "other"
-    first = data[0]
-    if first <= 3 and len(data) >= 20:
-        return "stun"
-    if 20 <= first <= 63:
-        return "dtls"
-    if 128 <= first <= 191 and len(data) >= 12:
-        return "rtcp" if 192 <= data[1] <= 223 else "rtp"
-    return "other"
-
-
-def rtp_ssrc(data: bytes) -> int:
-    return int.from_bytes(data[8:12], "big")
-
-
-def rtp_seq(data: bytes) -> int:
-    return int.from_bytes(data[2:4], "big")
-
-
 class RelayError(Exception):
     """A session that cannot be opened."""
-
-
-@dataclass
-class Tally:
-    """What happened to the datagrams of one direction."""
-
-    seen: int = 0
-    delivered: int = 0
-    duplicated: int = 0
-    reordered: int = 0
-    bytes: int = 0
-    dropped: Counter = field(default_factory=Counter)  # "<kind>:<why>" -> datagrams
-    kinds: Counter = field(default_factory=Counter)  # what arrived, by kind
-    ssrc_seen: Counter = field(default_factory=Counter)
-    ssrc_dropped: Counter = field(default_factory=Counter)
-
-    def as_dict(self) -> dict:
-        return {"seen": self.seen, "delivered": self.delivered, "duplicated": self.duplicated,
-                "reordered": self.reordered, "bytes": self.bytes, "dropped": dict(self.dropped),
-                "dropped_total": sum(self.dropped.values()), "kinds": dict(self.kinds),
-                "ssrc": {str(s): {"seen": n, "dropped": self.ssrc_dropped.get(s, 0)} for s, n in self.ssrc_seen.items()}}
-
-
-def merge(tallies: list[dict]) -> dict:
-    """The sum of the `Tally.as_dict` of several sessions."""
-    out = Tally()
-    ssrc: dict[str, dict] = {}
-    for t in tallies:
-        for name in ("seen", "delivered", "duplicated", "reordered", "bytes"):
-            setattr(out, name, getattr(out, name) + t[name])
-        out.dropped.update(t["dropped"])
-        out.kinds.update(t["kinds"])
-        for s, v in t["ssrc"].items():
-            cur = ssrc.setdefault(s, {"seen": 0, "dropped": 0})
-            cur["seen"] += v["seen"]
-            cur["dropped"] += v["dropped"]
-    merged = out.as_dict()
-    merged["ssrc"] = ssrc
-    return merged
 
 
 class _End(asyncio.DatagramProtocol):
@@ -131,10 +70,13 @@ def quiet_reset(sock: socket.socket) -> None:
 
 
 class Session:
-    """One relayed pair: the puller reaches `port` (on `host`), the relay talks to `target` from a socket of its own."""
+    """One relayed pair: the puller reaches `port` (on `host`), the relay talks to `target` from the socket at
+    `back_port`. The target is known once the camera server has answered, but the camera server must already be told
+    `back_port` (in the offer) so that it never sends to the puller directly: a session is reserved first."""
 
-    def __init__(self, service: Relay, target: tuple[str, int], specs: dict[str, Impairment]) -> None:
+    def __init__(self, service: Relay, target: tuple[str, int] | None, specs: dict[str, Impairment]) -> None:
         self.service, self.target = service, target
+        self.unrouted = 0  # datagrams that arrived before the puller or the target was known
         self.links = {side: Link(spec, 0 if side == UP else 1) for side, spec in specs.items()}
         self.tally = {UP: Tally(), DOWN: Tally()}
         self.client: tuple | None = None  # the puller's address, learned from its first datagram
@@ -167,6 +109,9 @@ class Session:
             return
         self.last = time.monotonic()
         if side == "front":
+            if self.target is None:
+                self.unrouted += 1
+                return
             if self.client is None:
                 self.client = addr
             elif addr != self.client:
@@ -174,9 +119,17 @@ class Session:
                 return
             direction, out = UP, self._back
         else:
+            if self.client is None:
+                self.unrouted += 1
+                return
             direction, out = DOWN, self._front
         tally = self.tally[direction]
         what = kind(data)
+        if self.service.trace is not None:
+            self.service.trace.write(f"{time.time():.3f} {direction} {what} {len(data)} {data[:2].hex()} {addr[1]}\n")
+        if what == "rtp" and direction == DOWN and self.service.held:
+            tally.held += 1
+            return
         tally.seen += 1
         tally.kinds[what] += 1
         ssrc = rtp_ssrc(data) if what == "rtp" else None
@@ -206,6 +159,9 @@ class Session:
             if dest is not None:
                 out.transport.sendto(data, dest)
                 self.tally[direction].delivered += 1
+                self.tally[direction].delivered_kinds[kind(data)] += 1
+                if self.service.track_seqs and kind(data) == "rtp":
+                    self.tally[direction].sent_seqs.setdefault(rtp_ssrc(data), set()).add(rtp_seq(data))
                 self.tally[direction].bytes += len(data)
 
         if wait <= 0:
@@ -225,24 +181,30 @@ class Session:
                 end.transport.close()
 
     def stats(self) -> dict:
-        return {"target": f"{self.target[0]}:{self.target[1]}", "port": self.port, "strays": self.strays,
-                "errors": self.errors, "up": self.tally[UP].as_dict(), "down": self.tally[DOWN].as_dict()}
+        return {"target": f"{self.target[0]}:{self.target[1]}" if self.target else None, "port": self.port,
+                "back_port": self.back_port, "strays": self.strays, "unrouted": self.unrouted, "errors": self.errors, "up": self.tally[UP].as_dict(), "down": self.tally[DOWN].as_dict()}
 
 
 class Relay:
     """The sessions of one run, on one event loop in a thread of its own (the bench is not asyncio)."""
 
     def __init__(self, spec: Impairment, directions: str = "both", log_path: Path | None = None,
-                 max_sessions: int = 64, idle_s: float = 30.0) -> None:
+                 max_sessions: int = 64, idle_s: float = 30.0, track_seqs: bool = False) -> None:
         if directions not in DIRECTIONS:
             raise ValueError(f"directions is one of {sorted(DIRECTIONS)}")
         self.spec, self.directions = spec.check(), directions
         self.max_sessions, self.idle_s = max_sessions, idle_s
         self.sessions: list[Session] = []
+        self.retired: list[Session] = []
         self.closed_stats: list[dict] = []
         self._log = log_path.open("w", encoding="utf-8", buffering=1) if log_path else None
         self._log_lock = threading.Lock()
         self._n = 0
+        self.held = False
+        self.track_seqs = track_seqs
+        #: Every datagram that arrives, one line each (time, direction, kind, size, first bytes, source port): a debugging aid
+        self.trace = open(os.environ["OXRTC_IMPAIR_TRACE"], "w", encoding="utf-8", buffering=1) if os.environ.get(
+            "OXRTC_IMPAIR_TRACE") else None
         self._ports: set[tuple[str, int]] = set()
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._run, name="udp-impair", daemon=True)
@@ -270,22 +232,55 @@ class Relay:
         self.sessions.remove(session)
         self._ports.discard((session.host, session.port))
         self._ports.discard((session.host, session.back_port))
+        self.retired.append(session)
 
-    async def _open(self, target: tuple[str, int], host: str) -> Session:
-        if (target[0], target[1]) in self._ports or (host, target[1]) in self._ports:
-            raise RelayError(f"{target[0]}:{target[1]} is a port of this relay: a loop")
+    async def _reserve(self, host: str) -> Session:
         if len(self.sessions) >= self.max_sessions:
             raise RelayError(f"{self.max_sessions} sessions are open")
-        specs = {d: self.spec for d in DIRECTIONS[self.directions]}
-        session = Session(self, target, specs)
+        session = Session(self, None, {d: self.spec for d in DIRECTIONS[self.directions]})
         await session.open(host)
         self._ports.update({(host, session.port), (host, session.back_port)})
         self.sessions.append(session)
         return session
 
+    def reserve(self, host: str) -> Session:
+        """A session with its two ports bound and no target yet: `back_port` is what the camera server is told the
+        puller's address is, `port` what the puller is told the camera server's is (`attach` sets the target)."""
+        return asyncio.run_coroutine_threadsafe(self._reserve(host), self._loop).result(10)
+
+    def attach(self, session: Session, target: tuple[str, int]) -> int:
+        """Set where the session's datagrams go; the port the puller is to be handed."""
+        if target in self._ports or (session.host, target[1]) in self._ports:
+            raise RelayError(f"{target[0]}:{target[1]} is a port of this relay: a loop")
+        session.target = target
+        return session.port
+
+    def release(self, session: Session) -> None:
+        """Give back a reserved session that no answer came for."""
+        if session in self.sessions:
+            self._loop.call_soon_threadsafe(self._retire, session)
+
     def open(self, target: tuple[str, int], host: str) -> int:
-        """Relay to `target`; the port, on `host`, to hand the puller in place of the target's."""
-        return asyncio.run_coroutine_threadsafe(self._open(target, host), self._loop).result(10).port
+        """Reserve a session and attach it to `target`; the port, on `host`, to hand the puller in place of the target's."""
+        session = self.reserve(host)
+        try:
+            return self.attach(session, target)
+        except RelayError:
+            self.release(session)
+            raise
+
+    def sent_seqs(self, direction: str = DOWN) -> dict[int, set]:
+        """The RTP sequence numbers sent on, per SSRC, over every session (needs `track_seqs`)."""
+        out: dict[int, set] = {}
+        for session in [*self.retired, *self.sessions]:
+            for ssrc, seqs in session.tally[direction].sent_seqs.items():
+                out.setdefault(ssrc, set()).update(seqs)
+        return out
+
+    def hold(self) -> None:
+        """From now on the media (RTP, camera server to puller) is neither forwarded nor counted as lost: a client's
+        own counters, read a moment later, can then be set against the relay's without a packet in flight between them."""
+        self.held = True
 
     def log_drop(self, direction: str, what: str, why: str, size: int, data: bytes) -> None:
         if self._log is None:
@@ -319,3 +314,52 @@ class Relay:
         if self._log is not None:
             self._log.close()
         return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`serve` (a signalling proxy in front of a camera server's WHEP route) or `udp` (one relay to a UDP address):
+    prints the port to give the puller, runs until interrupted, then prints what it did."""
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="mode", required=True)
+    serve = sub.add_parser("serve", help="proxy a WHEP route: the answers' candidates go through the relay")
+    serve.add_argument("--upstream", required=True, help="the camera server's signalling host:port")
+    serve.add_argument("--media-host", help="the address the relay binds (default: the answer's candidate's)")
+    udp = sub.add_parser("udp", help="one relay session to a UDP address")
+    udp.add_argument("--target", required=True, help="host:port")
+    udp.add_argument("--host", default="127.0.0.1", help="the address the relay binds")
+    for p in (serve, udp):
+        for name, default in (("loss", 0.0), ("burst", 1.0), ("duplicate", 0.0), ("reorder", 0.0), ("reorder-ms", 20.0),
+                              ("delay-ms", 0.0), ("jitter-ms", 0.0), ("rate-kbps", 0.0)):
+            p.add_argument(f"--{name}", type=float, default=default)
+        p.add_argument("--seed", type=int, default=1)
+        p.add_argument("--directions", choices=sorted(DIRECTIONS), default="both")
+        p.add_argument("--drops", type=Path, help="write one JSON line a dropped datagram here")
+    args = ap.parse_args(argv)
+    spec = Impairment(**{k.replace("-", "_"): getattr(args, k.replace("-", "_")) for k in (
+        "loss", "burst", "duplicate", "reorder", "reorder-ms", "delay-ms", "jitter-ms", "rate-kbps", "seed")})
+    relay = Relay(spec, args.directions, args.drops)
+    proxy = None
+    if args.mode == "serve":
+        from impair_signal import Proxy
+
+        proxy = Proxy(args.upstream, relay, args.media_host)
+        print(json.dumps({"signalling_port": proxy.port}), flush=True)
+    else:
+        host, _, port = args.target.rpartition(":")
+        print(json.dumps({"relay_port": relay.open((host, int(port)), args.host)}), flush=True)
+    try:
+        while True:
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if proxy is not None:
+            proxy.stop()
+        print(json.dumps(relay.stop()), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

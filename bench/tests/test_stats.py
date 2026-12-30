@@ -135,7 +135,7 @@ class Scenarios(unittest.TestCase):
                "PW1", "PW2", "PW3", "PW4", "PW4U", "AA01", "AA02", "AA03", "AA03H", "AA04", "AA05",
                "RM01", "RM01A", "RM01P", "RM02", "RM03",
                "HA01", "HA01C", "HA02", "HA02W", "HA02L", "HA02K", "HA03", "HA03M", "HA03H", "HA03S",
-               "WR01", "WR01M", "WR02S", "WR02", "WR02L", "WR03", "WR04", "WR05", "WR06", "WR07", "WR07M", "WR08",
+               "WR01", "WR01M", "WR02S", "WR02", "WR02L", "WR03", "WR04", "WR04H", "WR05", "WR06", "WR07", "WR07M", "WR08",
                "REC1", "REC1T", "REC2", "REC3", "REC4", "REC4S", "REC5", "S02",
                "OV01", "OV02", "OV03"}
         self.assertEqual(set(scenario.published_ids()), ids)
