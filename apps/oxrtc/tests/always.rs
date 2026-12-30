@@ -412,6 +412,25 @@ async fn hold_keeps_the_camera_connected_with_no_reader() {
     assert!(held, "no reader and no hold in the listing: {listing}");
     assert_eq!(listing["sources"][0]["state"], "running", "{listing}");
     assert!(listing["producers"][0]["bytes_recv"].as_u64().unwrap() > 0, "the camera is read: {listing}");
+    // Removed and made again through the API: the hold is the name's, not the object's.
+    let listed = |reply: &Reply| {
+        reply.status == 200
+            && reply.json()["consumers"].as_array().is_some_and(|all| all.iter().any(|c| c["format_name"] == "preload"))
+    };
+    let reply = Request::new("DELETE", "/api/streams?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let add = format!("/api/streams?name=cam&src={}", camera.url("with_sound"));
+    let reply = Request::new("PUT", &add).auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let asked = Instant::now();
+    loop {
+        let reply = Request::new("GET", "/api/streams?src=cam").auth(USER, PASS).send(api).await;
+        if listed(&reply) {
+            break;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(10), "the stream made again is not held: {}", reply.text());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     camera.stop().await;
     assert!(app.shutdown().await);
 }
