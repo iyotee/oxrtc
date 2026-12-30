@@ -9,6 +9,7 @@ says why), and the HTTP calls each adapter makes.
 from __future__ import annotations
 
 import sys
+import socket
 import time
 import unittest
 from pathlib import Path
@@ -170,6 +171,20 @@ class Calls(unittest.TestCase):
         config = server.config({"copy"})
         self.assertEqual(config["talk"], {"media_dirs": ["C:/media"], "max_lines": 16})
         self.assertNotIn("talk", Go2rtc(Path("."), [], options={"talk": {"media_dirs": ["x"]}}).config({"copy"}))
+
+
+class Talker(unittest.TestCase):
+    def test_describe_keeps_the_urls_query_and_the_tracks_do_not(self):
+        """go2rtc lists its back channel only when `?backchannel=1` is on DESCRIBE's request line (TW04's flood)."""
+        asked = []
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            with RtspTalker(f"rtsp://127.0.0.1:{port}/cam?backchannel=1") as client:
+                client.request = lambda method, url=None, **_: asked.append((method, url))
+                client.describe()
+                control = client.track_url("trackID=1")
+        self.assertEqual(asked, [("DESCRIBE", f"rtsp://127.0.0.1:{port}/cam?backchannel=1")])
+        self.assertEqual(control, f"rtsp://127.0.0.1:{port}/cam/trackID=1")
 
 
 class Figures(unittest.TestCase):
