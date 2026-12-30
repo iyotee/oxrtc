@@ -616,7 +616,8 @@ maxima of the whole run, which hide a slow climb; `bench/soak.py` reads the raw 
    in every sample says what the machine was doing.
 3. Node, Playwright, headless Edge and the three binaries as for any run (see "Requirements"). `OXRTC_BIN` names
    the build to judge: the tag under test, not a binary a lane is rebuilding.
-4. The lock (next section) and the quiet machine: `bash K:/LABS/CascadeProjects/oxrtc-lanes/bench-lock.sh status`
+4. The lock (next section; `bench/.bench-hook` present in this clone) and the quiet machine:
+   `bash K:/LABS/CascadeProjects/oxrtc-lanes/bench-lock.sh status`
    must show no busy marker and no compiler.
 
 ### The lock and the lanes
@@ -628,27 +629,20 @@ which it holds the lock anyway and says so). Every lane command goes through `la
 lock exists (9 min a call, then exit 75 "still held" and the lane calls again). For a 24 h run this is what is
 wanted: the lanes build and test nothing beside it.
 
-One rule breaks it. **A lock older than 90 minutes is stale**: `lane-run.sh` and `acquire` both delete it
-(`5400` s in each). The first lane command that looks after 90 minutes removes the soak's lock and starts a
-compiler beside it, for the remaining 22 hours. The hook has no verb to say "this one is long", so the soak
-holds its lock by renewing it: while the runner lives, rewrite the lock's time stamp (keeping the holder's name,
-which `release` must find again) every 30 minutes.
+**A lock older than 90 minutes is stale**: `lane-run.sh` and `acquire` both delete it (`5400` s in each). A run
+longer than that stamps its own lock again, and nothing has to be started beside it: `quiet.py` rewrites the stamp
+every 10 minutes while the run lasts (`<who> <now>`, whole or not at all), for its duration and two hours at most,
+so that a hung run's lock still goes stale. It finds the lock as `bench.lock` beside a hook script named
+`bench-lock.sh`; another hook names its file in `OXRTC_BENCH_LOCK_FILE`. The runner's log says so if the lock is
+found removed (it takes it again: something may have run beside the soak) or held by another (it leaves it: a
+second bench run takes the lock after waiting 20 minutes, holder or not).
 
-```sh
-# started once, after run.py has taken the lock (its log says "quiet machine: held after ..."), in its own shell
-LOCK=/k/LABS/CascadeProjects/oxrtc-lanes/bench.lock
-while kill -0 "$RUNNER_PID" 2>/dev/null; do
-  who=$(awk '{print $1}' "$LOCK" 2>/dev/null)
-  case "$who" in "$SESSION"/*) echo "$who $(date +%s)" > "$LOCK" ;; esac   # only the soak's own lock
-  sleep 1800
-done
-```
+Two ways to get this wrong:
 
-`RUNNER_PID` is the pid of `python bench/run.py`, `SESSION` the `--session` name. The `case` renews only a lock whose
-holder starts with the session's name: if the lock is gone or another run took it, nothing is written. Stop the
-renewal if the runner is stopped; a lock left behind is then stale 90 minutes later by itself. A proper fix is
-one more verb in `bench-lock.sh` (`keep <who>`), which belongs to the orchestrator's scripts, not to this
-repository: recorded in the ROADMAP item SK2.
+- **No hook configured.** `bench/.bench-hook` is git-ignored: a fresh clone has none, the run takes no lock at all
+  and prints no `quiet machine:` line. Look for `quiet machine: held after ... s` under `run ...` in the log.
+- **Starting the soak through `lane-run.sh`.** That marks the machine busy with the soak's own command, so
+  `acquire` waits its full 20 minutes for it before holding the lock anyway. `run.py` is started directly.
 
 ### Starting a run
 
@@ -686,7 +680,7 @@ a shorter run scales both down to a twelfth, so a smoke run exercises the same c
 | handles, threads | the peak of the closing hour is at most the baseline hour's plus the larger of 20 (handles) or 4 (threads) and 5 % or 10 % | a leak per connection or per task is a straight line; this bound is some minutes of one |
 | viewers | ten viewers, no page or browser error | |
 | delivery, per viewer (picture) | decoded frames a second at least 98 % of the camera's rate over the whole run and over the closing hour; frozen time, dropped frames and lost packets each at most 0.1 % of the whole run and of the closing hour; readings from the first two minutes to the last minute of the probe | a viewer that slowly stops, or starts to freeze late in the day, is caught by the closing window, which the whole-run ratios would average away; a session torn down reports nothing more, so its readings must reach the end |
-| sound, per viewer | when the camera has sound: at least 10 packets a second, the closing hour's rate at least 98 % of the run's; packets lost at most 0.1 % and samples concealed at most 1 % (both over the run and the closing hour); the same coverage of the run | sound that stops or breaks up leaves the picture's figures untouched; the concealment bound is ten times the loss bound, because a jitter buffer conceals a little on a busy machine with nothing lost |
+| sound, per viewer | when the camera has sound: at least 7840 samples a second that came from the network (98 % of 8 kHz), packets lost at most 0.1 % and samples concealed at most 1 %, each over the whole run and over the closing hour; the same coverage of the run | sound that stops or breaks up leaves the picture's figures untouched; samples, not packets, because go2rtc sends G.711 as 7.8 packets a second and the others as 50; the concealment bound is ten times the loss bound, because a jitter buffer conceals a little on a busy machine with nothing lost |
 
 The thresholds are constants at the top of `soak.py`, held by `tests/test_soak.py` (a flat day passes; a leak of
 3 MiB an hour, a handle every ten minutes, a thread an hour, a stalled, torn-down or late viewer, freezes or drops
@@ -699,8 +693,8 @@ is in each sample: `machine_cpu_pct`); one viewer's, or one camera's, is the ser
 
 ### After the run
 
-`bash .../bench-lock.sh status` (the soak's lock released by the runner; stop the renewal loop if it is still
-alive), restore what was changed for the day (sleep and update settings), the owner's NVR started again by whoever
+`bash .../bench-lock.sh status` (the soak's lock released by the runner; after a runner that was killed, the lock
+goes stale 90 minutes later or is released by hand: `bench-lock.sh release <session>/<run id>`), restore what was changed for the day (sleep and update settings), the owner's NVR started again by whoever
 stopped it, and the figures written into `docs/BENCHMARKS.md` and the ROADMAP row from `soak.py`'s output.
 `bench/results/` stays git-ignored: publish the lines of `soak.py`, never the run folder.
 
