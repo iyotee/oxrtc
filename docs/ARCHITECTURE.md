@@ -2125,7 +2125,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 | `amf/amf0.rs`, `amf/amf3.rs` | the two readers (AMF3 behind AMF0's switch marker `0x11`, with reference tables of its own for each switch) |
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
-| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `fuzzing.rs` | the harnesses of `fuzz/fuzz_targets/amf_values.rs` and `flv_tags.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_flv_tests.rs`) |
 | `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
 | `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
 | `header.rs` | the 9-byte file header and the 11-byte tag header |
@@ -2137,7 +2137,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 The reader is sans I/O: bytes and the clock go in, `Event`s come out
 (`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
 `Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
-arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+arrives), 5 s of probe for the second track, 8 MiB and 1,024 frames held during it, a
 header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in
