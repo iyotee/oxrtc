@@ -15,8 +15,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::{FakeFactory, Script, hub_with, limits};
 use oxrtc_core::h264_transcode::{self, DERIVED_KEY};
-use oxrtc_core::h265_fallback::{self, Taken, Untaken};
 use oxrtc_core::h265_receiver::HevcReceiver;
+use oxrtc_core::video_fallback::{self, Taken, Untaken};
+use oxrtc_core::video_receiver::VideoReceivers;
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, Hub, MediaKind, MediaWant, Stream, SubscribeError, TrackInfo, Want};
 
 /// libx265's SPS of a Main stream at level 4 (Main 10 compatible).
@@ -51,11 +52,11 @@ fn transcode_script() -> Script {
 /// The transcode, made only knowing the camera's picture: given no H.265
 /// track with its parameter sets, a source no factory knows (and no
 /// transcode), so that every test below proves the camera reaches it.
-fn fake_transcode(_stream: &str, camera: Option<&TrackInfo>) -> String {
+fn fake_transcode(_stream: &str, camera: Option<&TrackInfo>) -> Option<String> {
     let known = camera.is_some_and(|t| {
         t.codec == Codec::H265 && matches!(&t.params, CodecParams::H265 { sps, .. } if !sps.is_empty())
     });
-    if known { "fake:transcode" } else { "fake:no_camera" }.to_owned()
+    Some(if known { "fake:transcode" } else { "fake:no_camera" }.to_owned())
 }
 
 /// The camera's stream (its hub held: a stream only holds it weakly), the
@@ -95,7 +96,8 @@ fn codecs(taken: &Taken) -> Vec<(MediaKind, Codec)> {
 }
 
 async fn webrtc(stream: &Arc<Stream>, want: &Want, receivers: &[HevcReceiver]) -> Taken {
-    h265_fallback::subscribe(stream, want, Some(receivers), ConsumerTag::new("webrtc")).await.unwrap()
+    let receivers = VideoReceivers::hevc(receivers.to_vec());
+    video_fallback::subscribe(stream, want, Some(&receivers), ConsumerTag::new("webrtc")).await.unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -104,7 +106,7 @@ async fn a_reader_without_h265_gets_the_transcode_with_the_camera_s_own_sound() 
     let taken = webrtc(&stream, &no_h265(), &[]).await;
     assert_eq!(codecs(&taken), vec![(MediaKind::Video, Codec::H264), (MediaKind::Audio, Codec::Pcma)]);
     assert!(taken.transcoded);
-    assert_eq!(taken.passed_over.map(|c| c.profile), Some(1), "the camera it stands for");
+    assert_eq!(taken.passed_over, Some(Codec::H265), "the camera it stands for");
     assert_eq!((transcode.runs(), cam.runs()), (1, 1), "one camera, one transcode");
 
     // A second such reader shares it; both are listed on the camera's stream,
@@ -140,7 +142,7 @@ async fn a_camera_the_reader_does_not_take_gets_the_transcode_and_one_it_takes_n
     let taken = webrtc(&stream, &with_h265(), &main_only()).await;
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H264));
     assert!(taken.transcoded);
-    assert_eq!(taken.passed_over.map(|c| c.profile), Some(2));
+    assert_eq!(taken.passed_over, Some(Codec::H265));
     drop(taken);
 
     let ((_hub, stream), _, transcode_main) = camera(MAIN_L4, true, true);
@@ -158,7 +160,8 @@ async fn with_the_transcode_off_a_reader_gets_what_it_got_before() {
     assert_eq!(codecs(&taken), vec![(MediaKind::Audio, Codec::Pcma)], "the sound alone");
     assert!(!taken.transcoded);
     let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
-    let refused = h265_fallback::subscribe(&stream, &want, Some(&[]), ConsumerTag::new("webrtc")).await;
+    let refused =
+        video_fallback::subscribe(&stream, &want, Some(&VideoReceivers::default()), ConsumerTag::new("webrtc")).await;
     assert!(matches!(refused, Err(Untaken::Subscribe(SubscribeError::NoMatchingSource))), "{refused:?}");
     drop(taken);
 
@@ -171,7 +174,7 @@ async fn with_the_transcode_off_a_reader_gets_what_it_got_before() {
 #[tokio::test(start_paused = true)]
 async fn a_reader_that_says_nothing_or_takes_any_picture_is_not_transcoded_for() {
     let ((_hub, stream), _, transcode) = camera(MAIN10_L21, true, true);
-    let taken = h265_fallback::subscribe(&stream, &with_h265(), None, ConsumerTag::new("mp4")).await.unwrap();
+    let taken = video_fallback::subscribe(&stream, &with_h265(), None, ConsumerTag::new("mp4")).await.unwrap();
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H265));
     let any = Want { video: MediaWant::Any, audio: MediaWant::Skip, ..Want::default() };
     let taken = webrtc(&stream, &any, &main_only()).await;
@@ -184,13 +187,13 @@ async fn a_reader_that_says_nothing_but_asks_for_h264_gets_the_transcode() {
     // stream.mp4 and stream.ts name no decoder; their own video=h264 leaves out the H.265.
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, true);
     let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
-    let taken = h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.unwrap();
+    let taken = video_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.unwrap();
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H264));
     assert!(taken.transcoded);
     assert_eq!(transcode.runs(), 1);
     // With the camera's sound wanted too, the picture still comes (not the sound alone).
     let with_sound = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Any, ..Want::default() };
-    let taken = h265_fallback::subscribe(&stream, &with_sound, None, ConsumerTag::new("ts")).await.unwrap();
+    let taken = video_fallback::subscribe(&stream, &with_sound, None, ConsumerTag::new("ts")).await.unwrap();
     assert_eq!(codecs(&taken), vec![(MediaKind::Video, Codec::H264), (MediaKind::Audio, Codec::Pcma)]);
     assert_eq!(transcode.runs(), 1, "one transcode for both");
 }
@@ -199,7 +202,7 @@ async fn a_reader_that_says_nothing_but_asks_for_h264_gets_the_transcode() {
 async fn a_reader_that_says_nothing_gets_no_transcode_when_it_is_off() {
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, false);
     let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
-    assert!(h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.is_err());
+    assert!(video_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.is_err());
     assert_eq!(transcode.runs(), 0);
 }
 
@@ -236,8 +239,8 @@ async fn a_stream_with_no_h265_picture_is_not_transcoded_for() {
 fn the_transcode_reads_the_stream_s_own_sound_then_its_picture() {
     assert_eq!(
         h264_transcode::sources("camera_1", fake_transcode, camera_script(MAIN_L4, false).tracks.first()),
-        ["stream:camera_1?audio".to_owned(), "fake:transcode".to_owned()]
+        Some(["stream:camera_1?audio".to_owned(), "fake:transcode".to_owned()])
     );
-    assert_eq!(h264_transcode::sources("camera_1", fake_transcode, None)[1], "fake:no_camera");
+    assert_eq!(h264_transcode::sources("camera_1", fake_transcode, None).unwrap()[1], "fake:no_camera");
     assert_eq!(DERIVED_KEY, "h264");
 }

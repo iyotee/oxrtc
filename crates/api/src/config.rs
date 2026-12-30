@@ -681,10 +681,13 @@ pub struct FfmpegSection {
     /// D37); `None` is the default (on). go2rtc reads it as a template
     /// nothing names.
     pub native_audio: Option<bool>,
-    /// `ffmpeg.h265_to_h264` (oxrtc only): an H.265 camera's picture is
-    /// encoded in H.264, one FFmpeg per stream, for a reader that cannot
-    /// decode it (D57); `None` is the default (on). go2rtc reads it as a
-    /// template nothing names.
+    /// `ffmpeg.video_fallback` (oxrtc only): a camera's picture is encoded in
+    /// H.264, one FFmpeg per stream, for a reader that cannot decode it (D57,
+    /// CDC5); `None` is the default (on). go2rtc reads it as a template
+    /// nothing names.
+    pub video_fallback: Option<bool>,
+    /// `ffmpeg.h265_to_h264`: the earlier name of `video_fallback`, which
+    /// wins when both are set.
     pub h265_to_h264: Option<bool>,
     /// `ffmpeg.allow_files` (oxrtc only, F16 FFIN3): the absolute directories
     /// and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files`
@@ -765,6 +768,7 @@ impl fmt::Debug for FfmpegSection {
             .field("max_processes", &self.max_processes)
             .field("max_memory_mib", &self.max_memory_mib)
             .field("native_audio", &self.native_audio)
+            .field("video_fallback", &self.video_fallback)
             .field("h265_to_h264", &self.h265_to_h264)
             .field("allow_files", &self.allow_files)
             .field("allow_devices", &self.allow_devices)

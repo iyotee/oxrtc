@@ -41,14 +41,16 @@ fn the_h265_entry_follows_the_list() {
 fn each_h265_entry_says_what_the_reader_decodes() {
     let main51 = HevcReceiver { space: 0, profile: Some(1), tier: 0, level: Some(153) };
     let edge = "avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0,mp4a.40.2,mp4a.40.5,flac,opus";
-    assert_eq!(wish(edge).receivers, Some(vec![main51]), "go2rtc's player: Main at level 5.1");
-    let both = wish("hvc1.1.6.L153.B0,hvc1.2.4.L153.B0").receivers.unwrap();
+    assert_eq!(wish(edge).receivers.unwrap().h265, vec![main51], "go2rtc's player: Main at level 5.1");
+    let both = wish("hvc1.1.6.L153.B0,hvc1.2.4.L153.B0").receivers.unwrap().h265;
     assert_eq!(both.iter().map(|r| r.profile).collect::<Vec<_>>(), vec![Some(1), Some(2)]);
     // An entry that is not an annex E string names no limit; the family alone neither.
-    assert_eq!(wish("hvc1.zz").receivers, Some(vec![HevcReceiver::ANY]));
-    assert_eq!(wish("hvc1,avc1.640029").receivers, Some(vec![HevcReceiver::ANY]));
+    assert_eq!(wish("hvc1.zz").receivers.unwrap().h265, vec![HevcReceiver::ANY]);
+    assert_eq!(wish("hvc1,avc1.640029").receivers.unwrap().h265, vec![HevcReceiver::ANY]);
     // A list without H.265: nothing to take; an empty list: go2rtc's default, unchecked.
-    assert_eq!(wish("avc1.640029").receivers, Some(vec![]));
+    assert_eq!(wish("avc1.640029").receivers, Some(Default::default()));
+    let profiles = wish("avc1.640029,vp09.02.40.10,av01.0.08M.08").receivers.unwrap();
+    assert_eq!((profiles.vp9, profiles.av1), (vec![2], vec![0]));
     assert_eq!(wish("").receivers, None);
 }
 

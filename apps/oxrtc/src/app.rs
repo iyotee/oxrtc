@@ -494,9 +494,11 @@ impl App {
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);
         hub.set_output_memory(output_memory.clone());
-        // An H.265 camera encoded in H.264 for a reader that cannot decode
-        // it, one FFmpeg per stream, unless the file turns it off (D57).
-        if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
+        // A camera's picture encoded in H.264 for a reader that cannot decode
+        // it, one FFmpeg per stream, unless the file turns it off (D57, CDC5).
+        // `h265_to_h264` is the key's earlier name.
+        let fallback = config.ffmpeg.video_fallback.or(config.ffmpeg.h265_to_h264);
+        if fallback.unwrap_or(oxrtc_ffmpeg::DEFAULT_VIDEO_FALLBACK) {
             hub.set_h264_transcode(h264_transcode_source);
         }
         // What a microphone or a file sends to a speaker, turned into what the
@@ -853,10 +855,17 @@ impl App {
     }
 }
 
-/// The source of a stream's H.264 transcode (D57): go2rtc's `h264` template,
-/// x264 given threads by the camera's picture size, which its SPS says.
-pub fn h264_transcode_source(stream: &str, camera: Option<&oxrtc_core::TrackInfo>) -> String {
-    oxrtc_ffmpeg::h264_transcode_source(stream, camera.and_then(oxrtc_mp4::picture_size))
+/// The source of a stream's H.264 transcode (D57, CDC5): go2rtc's `h264`
+/// template, x264 given threads by the camera's picture size, which its
+/// parameters say. `None` for a codec the RTSP relay FFmpeg reads does not
+/// serve yet: a transcode of it would open a stream with no picture, so none
+/// is made and the reader gets what it got before.
+pub fn h264_transcode_source(stream: &str, camera: Option<&oxrtc_core::TrackInfo>) -> Option<String> {
+    if camera.is_some_and(|t| oxrtc_rtsp_server::carries(t.codec) != oxrtc_core::Carry::Yes) {
+        return None;
+    }
+    let size = camera.and_then(|t| oxrtc_mp4::picture_size(t).or_else(|| oxrtc_codec::picture::size(t)));
+    Some(oxrtc_ffmpeg::h264_transcode_source(stream, size))
 }
 
 /// Waits, `limit` at most, until `held` has no holder but the caller's.

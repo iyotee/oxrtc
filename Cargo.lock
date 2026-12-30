@@ -1833,6 +1833,7 @@ dependencies = [
  "oxrtc-api",
  "oxrtc-audio",
  "oxrtc-auth",
+ "oxrtc-codec",
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-diag",

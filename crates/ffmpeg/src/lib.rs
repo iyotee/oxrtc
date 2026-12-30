@@ -160,9 +160,9 @@ impl std::fmt::Debug for FfmpegConfig {
     }
 }
 
-/// `ffmpeg.h265_to_h264`'s default: an H.265 camera is encoded in H.264 for
-/// a reader that cannot decode it (D57).
-pub const DEFAULT_H265_TO_H264: bool = true;
+/// `ffmpeg.video_fallback`'s default: a camera's picture is encoded in H.264
+/// for a reader that cannot decode it (D57, CDC5).
+pub const DEFAULT_VIDEO_FALLBACK: bool = true;
 
 /// The source that encodes stream `stream`'s picture in H.264 for such a
 /// reader, through the `h264` template (an operator's `ffmpeg.h264`

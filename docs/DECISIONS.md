@@ -13905,3 +13905,47 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D253 - Every picture a reader cannot decode is given in H.264 (2026-12-30, F30 CDC5)
+
+The derived H.264 of D57 was made for H.265 alone. It is now made for any
+picture codec a reader cannot take: one rule (`video_fallback`,
+`video_receiver`) for WebRTC, MSE, `stream.mp4`, `stream.ts` and HLS; the same
+derived stream `h264`, one FFmpeg per stream shared by every such reader,
+counted in `ffmpeg.max_processes`, stopped after
+`api.transcode_idle_grace_ms`. RTSP readers are never transcoded for: they ask
+for what they take.
+
+Measured on this PC (FFmpeg 8.0.1 cameras published into MediaMTX 1.21.3,
+read by oxrtc, go2rtc 1.9.15 and MediaMTX 1.21.3, headless Edge 158's own
+offer, G.711 sound):
+
+| camera | go2rtc | MediaMTX | oxrtc |
+|---|---|---|---|
+| Motion JPEG, WebRTC | 201, `m=video` `a=inactive`: sound only | 201, `skipping track 1 (M-JPEG)`, no picture | H.264 decoded, 1280x720 |
+| H.265, WebRTC | 201, `m=video` `a=inactive`: sound only | 400 `codecs not supported by client` | H.264 decoded |
+| Motion JPEG, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
+
+Choices:
+
+- **A codec the reader's wish does not name is transcoded** (H.265, Motion
+  JPEG, VP8, VP9, AV1, MPEG-4 Visual, MPEG-1/2 video), when the reader takes
+  H.264. A reader that names the camera's codec is sent the camera.
+- **VP9 and AV1 are held to the profile, not to the level.** Edge 158 offers
+  VP9 `profile-id` 0 to 3 and AV1 `level-idx=5;profile=0` (level 3.1) while
+  it decodes 1080p and 4K AV1: a level ceiling would transcode every real AV1
+  camera that both references send as it is. An absent `profile-id` or
+  `profile` is 0, as the RTP specifications say. H.265 keeps D41's rule.
+- **No transcode for a codec the RTSP relay does not serve**, since FFmpeg
+  reads the camera through it: the reader gets what it got before at once
+  rather than after an FFmpeg that opens an empty stream. The set grows with
+  the relay's payloaders, and `docs/CODECS.md`'s Derived column is held to it.
+- **A camera whose last attempt failed is not asked a second time** for another
+  codec: an unreachable camera answers its readers after one deadline.
+- **`ffmpeg.video_fallback`** (default true) replaces `ffmpeg.h265_to_h264`,
+  which stays as its earlier name; the new key wins when both are set. A
+  Motion JPEG camera whose browser reader would rather have the JPEG itself
+  still has `stream.mjpeg`, which is unchanged.
+- **The encoder is sized by the picture** (D57): read from the parameters of
+  every codec that says it; Motion JPEG says it only in its frames, so it keeps
+  x264's two threads.

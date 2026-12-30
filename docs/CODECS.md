@@ -41,7 +41,7 @@ The columns, left to right (a cell is `done` only where the whole path works, no
 | Recording | fMP4 and MPEG-TS segments on disk (F19) | no crate answers yet: the cell is the lane's |
 | SRT | SRT in and out, MPEG-TS inside (F15) | no crate answers yet: the cell is the lane's |
 | MoQ | Media over QUIC (F36) | no crate answers yet: the cell is the lane's |
-| Derived | the automatic fallback: the reader lacks the codec, oxrtc makes H.264 or Opus for it with no operator configuration (D57 for H.265; CDC5 and CDC6 for the rest) | none |
+| Derived | the automatic fallback: the reader lacks the codec, oxrtc makes H.264 or Opus for it with no operator configuration (D57 for H.265 and D253 for every picture codec; CDC6 for the sound) | none |
 
 A column no crate answers for yet may not say `done` in the oxrtc table: the test refuses it. The
 lane that builds the path adds its crate's answer to `expected()` in the test in the same commit,
@@ -53,19 +53,19 @@ Held to the code. A `lane(ID)` where a crate says no is the item that will make 
 
 | Codec | RTSP in | RTSP out | RTSP publish | WebRTC out | WebRTC pull in | WHIP in | MSE, stream.mp4 | HLS fMP4 | HLS TS | TS in | TS out | RTMP, FLV | Recording | SRT | MoQ | Derived |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `h264` | done | done | done | done | done | lane(F11) | done | done | done | done | done | lane(F10) | lane(F19) | lane(F15) | lane(F36) | lane(CDC5) |
+| `h264` | done | done | done | done | done | lane(F11) | done | done | done | done | done | lane(F10) | lane(F19) | lane(F15) | lane(F36) | no(the derived picture is H.264 itself) |
 | `h265` | done | done | done | done | done | lane(F11) | done | done | done | done | done | lane(F10) | lane(F19) | lane(F15) | lane(F36) | done |
-| `jpeg` | done | done | done | no(browsers have no Motion JPEG payload on WebRTC) | no(browsers have no Motion JPEG payload on WebRTC) | no(browsers have no Motion JPEG payload on WebRTC) | no(Motion JPEG is not an fMP4 codec: go2rtc's mjpeg is `frame.jpeg` and `stream.mjpeg`) | no(Motion JPEG is not an fMP4 codec: go2rtc's mjpeg is `frame.jpeg` and `stream.mjpeg`) | no(Motion JPEG in MPEG-TS) | no(Motion JPEG in MPEG-TS: no stream type) | no(Motion JPEG in MPEG-TS) | lane(F10) | no(Motion JPEG in MPEG-TS) | no(Motion JPEG in MPEG-TS) | lane(F36) | lane(CDC5) |
+| `jpeg` | done | done | done | no(browsers have no Motion JPEG payload on WebRTC) | no(browsers have no Motion JPEG payload on WebRTC) | no(browsers have no Motion JPEG payload on WebRTC) | no(Motion JPEG is not an fMP4 codec: go2rtc's mjpeg is `frame.jpeg` and `stream.mjpeg`) | no(Motion JPEG is not an fMP4 codec: go2rtc's mjpeg is `frame.jpeg` and `stream.mjpeg`) | no(Motion JPEG in MPEG-TS) | no(Motion JPEG in MPEG-TS: no stream type) | no(Motion JPEG in MPEG-TS) | lane(F10) | no(Motion JPEG in MPEG-TS) | no(Motion JPEG in MPEG-TS) | lane(F36) | done |
 | `opus` | done | done | done | done | done | lane(F11) | done | done | no(the writer takes it; this output does not ask for it yet) | done | done | lane(F10) | lane(F19) | lane(F15) | lane(F36) | lane(CDC6) |
 | `pcma` | done | done | done | done | done | lane(F11) | done | done | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | done | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F10) | lane(F19) | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F36) | lane(CDC6) |
 | `pcmu` | done | done | done | done | done | lane(F11) | done | done | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | done | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F10) | lane(F19) | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F36) | lane(CDC6) |
 | `aac` | done | done | done | lane(CDC6) | lane(CDC6) | lane(CDC6) | done | done | done | done | done | lane(F10) | lane(F19) | lane(F15) | lane(F36) | lane(CDC6) |
 | `l16` | done | done | done | lane(CDC6) | lane(CDC6) | lane(CDC6) | done | done | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | no(16-bit PCM in MPEG-TS: no stream type) | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F10) | lane(F19) | no(no MPEG-TS stream type for G.711 or L16: go2rtc and MediaMTX have none) | lane(F36) | lane(CDC6) |
-| `vp8` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(CDC5) |
-| `vp9` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(CDC5) |
-| `av1` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(F10) | lane(WEB6) | lane(WEB6) | lane(F36) | lane(CDC5) |
-| `mpeg4v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC5) |
-| `mpeg12v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC5) |
+| `vp8` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(WEB4) |
+| `vp9` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(WEB4) |
+| `av1` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(F10) | lane(WEB6) | lane(WEB6) | lane(F36) | lane(WEB4) |
+| `mpeg4v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(MPG4) |
+| `mpeg12v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(MPG4) |
 | `g722` | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722 in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
 | `g726` | lane(AUD3) | lane(AUD3) | lane(AUD3) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(AUD3) | lane(AUD3) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.726 in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
 | `mpa` | done | lane(MPG4) | lane(MPG4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
@@ -81,8 +81,10 @@ Held to the code. A `lane(ID)` where a crate says no is the item that will make 
 
 Reading it:
 
-- **H.264 and H.265** go everywhere the code reaches today. H.265 is the one codec with an
-  automatic derivation (D57: an H.264 transcode for a viewer that cannot decode it).
+- **H.264 and H.265** go everywhere the code reaches today. A picture a viewer cannot decode
+  gets an automatic derivation (D57, D253: one H.264 transcode shared by all such viewers) for
+  every codec the RTSP relay serves, which FFmpeg reads: H.265 and Motion JPEG today, VP8, VP9
+  and AV1 with WEB4, MPEG-4 and MPEG-1/2 video with MPG4.
 - **Sound for a browser**: Opus, PCMA and PCMU go out over WebRTC as they are. AAC does not (no
   browser takes it over WebRTC): CDC6 derives Opus for such a viewer.
 - **The new codecs** (VP8, VP9, AV1, MPEG-4 Visual, MPEG-1/2 video, G.722, G.726, MPEG audio, AC-3,
