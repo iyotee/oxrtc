@@ -95,6 +95,11 @@ impl GapHub {
         let base = self.base_config(stream);
         let Some(forced) = self.forced.get(stream) else { return base };
         let mut config = base.map(|base| (*base).clone()).unwrap_or_default();
+        // The maintenance slate says the operator's words: not the stream's own
+        // file or picture, which may not be playable and would leave the camera
+        // shown.
+        config.file = None;
+        config.image = None;
         if forced.text.is_some() {
             config.text.forced = forced.text;
         }

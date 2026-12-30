@@ -373,6 +373,13 @@ impl Slot {
             events.up();
         }
         let mut demand = self.lock();
+        // Before the reader is attached: under a maintenance slate that does not
+        // run yet, it is given none of the camera's cached pictures.
+        if self.gap.forced_now() {
+            self.channel.withhold();
+        } else {
+            self.channel.release_withheld();
+        }
         demand.count += 1;
         demand.generation += 1;
         if demand.count == 1
