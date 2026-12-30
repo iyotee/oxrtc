@@ -13697,3 +13697,41 @@ files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
 only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
 id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
 `/api/stream.flv` of go2rtc 1.9.15.
+
+## D248 - The store of the recordings: MediaMTX's list rules, and no file that can fail a list (F19S3, 2026-12-30)
+
+**What the references do.** go2rtc 1.9.15 records nothing and lists nothing.
+MediaMTX 1.21.3, measured on the binary (its playback server over trees made of
+one of its own segments, `mtxi` rewritten), not read from its code:
+
+- glues two segments with `mtxi` when the run is the same and the number follows,
+  whatever their times; two without it when the tracks are the same and the
+  second starts within 1 s of the first's end, either side; never one with and
+  one without;
+- a span lasts from its first segment's start to its last segment's end;
+- `start` picks from the last segment that starts by then, `end` keeps those that
+  start by then; the first span is cut at `start` (dropped when it ends before
+  it), the last one at `end`, and a clamped start is written in the offset of the
+  request;
+- reads every header again at every request;
+- answers 500 to the whole list when one file in the range is empty, holds a
+  header and no part, or is not a recording; answers a negative duration when
+  `end` is before `start` inside a file.
+
+**Chosen.** `oxrtc-recstore`'s `concatenate` and `clamp` are those rules:
+thirty-four ranges over twelve segments answer byte for byte what MediaMTX
+answers (`crates/mp4/tests/store_mediamtx.rs`). Three differences, each in the
+reader's favour:
+
+- a file that says nothing is passed over and the rest is listed (a segment
+  cannot stand for the one before it: the range is looked for further back);
+- a range that ends before it starts holds nothing;
+- of a file cut in the middle of a part, the complete parts are listed (D156):
+  MediaMTX also counts the part whose media is missing.
+
+A header is read once per size and time of its file (100 000 kept), at most 8 at
+once; a file being written takes its duration from its parts (from the first
+decode time of any track to the last end, as MediaMTX says it). On this PC a
+list of 1000 segments takes 74 ms with no header held (the files still in the
+system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
+

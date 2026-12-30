@@ -204,7 +204,7 @@ fn hvcc(body: &[u8]) -> Result<CodecParams, ReadError> {
 
 /// The object type indication and the decoder specific info of an `esds` body
 /// (ISO/IEC 14496-1, 7.2.6): the descriptors are walked, never searched.
-fn esds(body: &[u8]) -> Option<(u8, Vec<u8>)> {
+pub(super) fn esds(body: &[u8]) -> Option<(u8, Vec<u8>)> {
     let mut c = Cur::new(body);
     c.skip(4).ok()?; // version, flags
     let (tag, length) = descriptor(&mut c)?;

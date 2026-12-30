@@ -19,8 +19,11 @@ pub struct Span {
 impl Span {
     /// How long the track lasts, in nanoseconds (0 for a timescale of 0).
     pub fn duration_ns(&self) -> u64 {
-        let ticks = u128::from(self.end_dts.saturating_sub(self.first_dts));
-        let ns = ticks.saturating_mul(1_000_000_000).checked_div(u128::from(self.timescale)).unwrap_or(0);
+        self.nanos(self.end_dts.saturating_sub(self.first_dts))
+    }
+
+    fn nanos(&self, ticks: u64) -> u64 {
+        let ns = u128::from(ticks).saturating_mul(1_000_000_000).checked_div(u128::from(self.timescale)).unwrap_or(0);
         u64::try_from(ns).unwrap_or(u64::MAX)
     }
 }
@@ -38,9 +41,9 @@ pub struct Summary {
     pub samples: u64,
     /// Each track's stretch of time.
     pub spans: Vec<Span>,
-    /// The file's duration from its parts: the longest track's, in
-    /// nanoseconds. MediaMTX's own is the same for its files, whose first
-    /// decode time is 0.
+    /// The file's duration from its parts, in nanoseconds: from the first
+    /// decode time of any track to the last end of any, as MediaMTX 1.21.3
+    /// says it (measured on a file whose sound starts after its picture).
     pub duration_ns: u64,
 }
 
@@ -69,6 +72,12 @@ pub fn summarize<R: ReadAt + ?Sized>(src: &R, init: &Init) -> Result<Summary, Re
         parts: scanner.parts(),
         samples: scanner.samples(),
         spans: scanner.spans().to_vec(),
-        duration_ns: scanner.spans().iter().map(Span::duration_ns).max().unwrap_or(0),
+        duration_ns: from_first_to_last(scanner.spans()),
     })
+}
+
+fn from_first_to_last(spans: &[Span]) -> u64 {
+    let first = spans.iter().map(|span| span.nanos(span.first_dts)).min().unwrap_or(0);
+    let end = spans.iter().map(|span| span.nanos(span.end_dts)).max().unwrap_or(0);
+    end.saturating_sub(first)
 }
