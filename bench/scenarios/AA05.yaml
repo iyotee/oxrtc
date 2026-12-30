@@ -1,13 +1,25 @@
 id: AA05
 title: A publisher's life - FFmpeg publishes for 10 s, leaves for 10 s and returns, six times, and the reader never reconnects
 measures: [always-available, ingest]
-status: not-implemented
-reason: >
-  needs the ingest lane (F13P1: an RTSP server that takes a publisher) on origin/main and oxrtc's always_available
-  section; F24B3 flips it to ready when both are there.
+status: ready
 notes: >
-  FFmpeg publishes into oxrtc's and MediaMTX's RTSP servers for 10 s, leaves for 10 s and returns, six times
-  (MediaMTX: a path with alwaysAvailable, declared tracks; its own measurement: one reader stayed connected through a
-  publisher's whole life, the slate before and after it, the longest gap between two pictures 0.04 s). One RTSP reader
-  never reconnects. A publisher whose tracks differ from the declared ones is refused by MediaMTX: oxrtc's slate
-  follows the source's shape instead (PLAN-F24-ALWAYS.md section 6, item 1).
+  FFmpeg publishes the 1920x1080 H.264 camera with A-law sound into the server's RTSP listener (ANNOUNCE/RECORD
+  over TCP) for 10 s, leaves for 10 s and returns, six times; one WebRTC viewer and one RTSP reader never
+  reconnect. The figures are AA04's. MediaMTX: a path with alwaysAvailable and declared tracks (video then sound,
+  FFmpeg's order), its own measurement being one reader connected through a publisher's whole life, the longest
+  gap between two pictures 0.04 s; a publisher whose tracks differ from the declared ones is refused. oxrtc: a
+  stream with no source, `rtsp.publish: streams`, always_available. go2rtc takes the publisher too and has no
+  slate: its freeze, or the reader it ends, is its row.
+duration_s: 135
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+ingest:
+  - {protocol: rtsp, cameras: all}
+always: {cameras: all}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: false}
+rtsp:
+  - {cameras: all, per_camera: 1}
+faults:
+  - {at_s: 10, cameras: all, down_s: 10, every_s: 20, times: 6}

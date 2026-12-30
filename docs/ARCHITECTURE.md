@@ -202,8 +202,7 @@ and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ, Events
-and WS-Discovery messages in the steps that follow), with no dependency on the core, like `crates/mp4`. It is the one
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages are OVA5's; the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
 own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
@@ -512,6 +511,17 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   `Want::preferred`, in the one order every egress shares
   (`oxrtc_core::PREFERENCE`: H.265, H.264, VP9, AV1, VP8, MPEG-4, MPEG-1/2; Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24, L16, L8, G.726; a reader still gets only what its `Want` lists). Offers come from the running connection's
   tracks, else from the driver's `declared()` output, else the slot is probed.
+  A `Want` has a third wish, `data` (`MediaKind::Data`: KLV, metadata), which is
+  `Skip` in `Want::all()` and in every query that does not name `data`
+  (`?data`, `?data=klv`), so an egress that does not ask for it never sees a
+  data track. Selection, the subscription's track list (video, audio, data) and
+  its reselection after a source swap carry the third kind; a slot offers `Yes`
+  for it only when its running or declared tracks hold one. In the channel a data
+  unit is a keyframe of its own, never part of the cached group of pictures nor of
+  the group's byte count, and larger than `Limits::max_data_unit` (64 KiB) it is
+  refused, counted (`Counters::data_refused`, and in `rejected`); in a consumer's
+  queue it counts its bytes and its age like any frame, and is not held back
+  by the picture's wait for a keyframe (D234).
   A slot that only declares, with another candidate after it, is started and
   passed over at its first failed attempt, as go2rtc falls through its sources
   (openIVR's de-duplicated sound transcode exits for audio it cannot
@@ -678,6 +688,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   read once for the MP4 sample entries (`oxrtc-mp4`) and for the WebRTC
   answer's `profile-id`, `tier-flag` and `level-id` (`oxrtc-webrtc`); the
   `mp4_writer` fuzz target checks the two readings agree.
+- **Recovery points** (`sei.rs`): whether an H.264 or H.265 SEI says a decoder
+  can start there (a stream refreshed a stripe at a time has no IDR), one rule
+  for the MPEG-TS access units (`oxrtc-mpegts`) and the bare byte streams
+  (`oxrtc-rawfmt`).
 - **The output memory budget** (`memory.rs`, `host_memory.rs`, D45): one
   `MemoryBudget` on the hub that every queue of an HTTP or WebSocket reader
   draws from (`ConsumerTag::pooled`), sized from what the host gives the
@@ -2293,6 +2307,7 @@ handle).
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
 | `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
 | `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `tcp_active.rs`, `remote.rs` | ICE over TCP as the active side (D241): the connections to the peer's `tcptype passive` candidates, framed by `../rfc4571.rs` (shared with the server's listener `../tcp.rs`); 8 a session, 5 s to connect |
 | `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
 | `frames.rs`, `params.rs` | from str0m's access units to the stream's frames: the track list is announced when every negotiated line has delivered (video: a keyframe with its parameter sets) or 2 s after the first has; one timeline; video starts at a keyframe and waits for the next after a break; what waits for the list is bounded (256 frames, 8 MiB) |
@@ -3029,7 +3044,13 @@ Where the servers listen beyond a plain port, and who a peer really is.
   chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
   never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
   is a session's half of it and `egress.rs` the packetizers and drop
-  policy both transports share.
+  policy both transports share. A publisher over UDP (F13S3, D240) uses the
+  same sockets and table: `udp/inbound.rs` takes its datagrams (source and
+  SSRC checked, counted for the receiver report, queued bounded), `udp/receive.rs`
+  sends it a report every 5 s, `recorder_udp.rs` is its session's half (the
+  registrations, the queue, one `oxrtc_depacketize::Reorder` per track) and
+  `recorder_dating.rs` places each track's first frame from the sender
+  reports of the publisher, UDP or TCP.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

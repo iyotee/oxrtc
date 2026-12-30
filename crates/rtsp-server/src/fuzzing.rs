@@ -551,6 +551,10 @@ pub use auth_harness::authorization;
 mod udp_harness;
 pub use udp_harness::udp_datagram;
 
+#[path = "fuzzing_ingest.rs"]
+mod ingest_harness;
+pub use ingest_harness::rtp_ingest;
+
 #[path = "fuzzing_transport.rs"]
 mod transport_harness;
 pub use transport_harness::transport_header;

@@ -223,7 +223,8 @@ class Run:
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
             if prepared := rec_run.prepare(self, server):  # F19B2: the tree a scenario reads, the volume it fills
                 record["rec_prepared"] = prepared
-            order = None if away or not always_keys.wanted(self.data) else always_run.camera_order(
+            # a publisher's tracks are FFmpeg's own order (video first): the profile's
+            order = None if away or fed or not always_keys.wanted(self.data) else always_run.camera_order(
                 cam_server.url(stream_names(1)[0]))
             server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
             server.start(wants)

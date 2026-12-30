@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use oxrtc_core::CancellationToken;
 
+use super::inbound::TrackIn;
 use super::rtcp::{Block, Packet};
 
 /// Most tracks registered at once, every session together. A session is a
@@ -121,9 +122,30 @@ impl Session {
 
 #[derive(Debug, Clone)]
 struct Slot {
-    session: Arc<Session>,
-    /// The SSRC the server sends this track with.
-    ssrc: u32,
+    owner: Owner,
+}
+
+/// Whose a registered port is.
+#[derive(Debug, Clone)]
+enum Owner {
+    /// A reader's: this server sends the stream with `ssrc`, the client sends
+    /// reports about it.
+    Reader { session: Arc<Session>, ssrc: u32 },
+    /// A publisher's track: its datagrams are the stream.
+    Publisher(Arc<TrackIn>),
+    /// A publisher's track this server does not carry: heard and let go.
+    Ignored,
+}
+
+/// What a datagram on the RTP socket from a registered client is to be.
+#[derive(Debug, Clone)]
+pub(crate) enum RtpTarget {
+    /// A reader's hole punch.
+    Punch,
+    /// A publisher's media.
+    Media(Arc<TrackIn>),
+    /// A publisher's media of a track nobody carries.
+    Ignored,
 }
 
 #[derive(Debug, Default)]
@@ -182,6 +204,22 @@ impl Table {
         ssrc: u32,
         session: &Arc<Session>,
     ) -> Result<Registration, Refused> {
+        self.insert(ip, ports, Owner::Reader { session: session.clone(), ssrc })
+    }
+
+    /// Registers a track of a publisher at `ip`, whose client sends from
+    /// `ports` (RTP, RTCP): `track` takes what comes from them, `None` for a
+    /// track whose data is dropped.
+    pub(crate) fn register_publisher(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        ports: (u16, u16),
+        track: Option<Arc<TrackIn>>,
+    ) -> Result<Registration, Refused> {
+        self.insert(ip, ports, track.map_or(Owner::Ignored, Owner::Publisher))
+    }
+
+    fn insert(self: &Arc<Self>, ip: IpAddr, ports: (u16, u16), owner: Owner) -> Result<Registration, Refused> {
         let (key_rtp, key_rtcp) = ((ip, ports.0), (ip, ports.1));
         let mut inner = self.lock();
         if inner.rtp.len() >= MAX_REGISTERED {
@@ -196,7 +234,7 @@ impl Table {
         {
             return Err(Refused::InUse);
         }
-        let slot = Slot { session: session.clone(), ssrc };
+        let slot = Slot { owner };
         inner.rtp.insert(key_rtp, slot.clone());
         inner.rtcp.insert(key_rtcp, slot);
         Ok(Registration { table: self.clone(), key_rtp, key_rtcp })
@@ -207,9 +245,15 @@ impl Table {
         self.lock().rtp.len()
     }
 
-    /// Whether `ip` and `port` are a registered client's RTP port.
-    pub(crate) fn knows_rtp(&self, ip: IpAddr, port: u16) -> bool {
-        self.lock().rtp.contains_key(&(ip, port))
+    /// What `ip` and `port` are to the RTP socket: a registered client's
+    /// port, or nothing.
+    pub(crate) fn rtp_target(&self, ip: IpAddr, port: u16) -> Option<RtpTarget> {
+        let inner = self.lock();
+        Some(match &inner.rtp.get(&(ip, port))?.owner {
+            Owner::Reader { .. } => RtpTarget::Punch,
+            Owner::Publisher(track) => RtpTarget::Media(track.clone()),
+            Owner::Ignored => RtpTarget::Ignored,
+        })
     }
 
     /// Whether `ip` and `port` are a registered client's RTCP port.
@@ -220,21 +264,28 @@ impl Table {
     /// A datagram of the RTCP socket from `ip` and `port`.
     pub(crate) fn take_rtcp(&self, ip: IpAddr, port: u16, packets: &[Packet]) -> Taken {
         let Some(slot) = self.lock().rtcp.get(&(ip, port)).cloned() else { return Taken::Stranger };
+        let (session, ssrc) = match slot.owner {
+            Owner::Reader { session, ssrc } => (session, ssrc),
+            Owner::Publisher(track) => return track.rtcp(packets, std::time::Instant::now()),
+            // A track nobody carries has nothing to report on.
+            Owner::Ignored => return Taken::Foreign,
+        };
         let mut taken = Taken::Foreign;
         for packet in packets {
             match packet {
                 Packet::Report { reporter, blocks } => {
-                    if let Some(block) = blocks.iter().find(|b| b.source == slot.ssrc)
-                        && slot.session.take_report(*reporter, block)
+                    if let Some(block) = blocks.iter().find(|b| b.source == ssrc)
+                        && session.take_report(*reporter, block)
                     {
                         taken = Taken::Report;
                     }
                 }
                 Packet::Bye { sources } => {
-                    if slot.session.take_goodbye(sources) {
+                    if session.take_goodbye(sources) {
                         taken = Taken::Goodbye;
                     }
                 }
+                Packet::Sender { .. } => {}
             }
         }
         taken

@@ -65,6 +65,7 @@ pub fn wish(list: &str) -> Wish {
             want: Want {
                 video: MediaWant::OneOf(vec![Codec::H264, Codec::H265]),
                 audio: MediaWant::OneOf(vec![Codec::Aac]),
+                ..Want::default()
             },
             hevc: HevcEntry::Hvc1,
             receivers: None,

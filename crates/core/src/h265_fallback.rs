@@ -82,7 +82,7 @@ pub fn without_h265(want: &Want) -> Want {
         // `Any` cannot say "but H.265": such a reader is not checked.
         other => other.clone(),
     };
-    Want { video, audio: want.audio.clone() }
+    Want { video, ..want.clone() }
 }
 
 /// Subscribes for a reader that decodes what `receivers` say (`None`: a

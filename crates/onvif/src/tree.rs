@@ -15,6 +15,10 @@ pub struct Node {
     pub name: QName,
     /// Its attributes, resolved the same way, `xmlns` declarations left out.
     pub attrs: Vec<(QName, String)>,
+    /// The namespace declarations made on this very element, `(prefix, uri)`
+    /// with `""` for the default namespace: the scope a qualified name held
+    /// in text is resolved against (see [`resolve_qname`]).
+    pub decls: Vec<(String, String)>,
     text: String,
     /// Its child elements, in document order.
     pub children: Vec<Node>,
@@ -57,6 +61,25 @@ impl Node {
     }
 }
 
+/// Resolves a qualified name held in text (`dn:NetworkVideoTransmitter`, or a
+/// bare `Device` for the default namespace) against the declarations of
+/// `chain`, outermost element first, the innermost declaration winning.
+/// `None` when its prefix is bound by none of them (a bare name with no
+/// default namespace in scope resolves to a name with no namespace).
+pub fn resolve_qname(chain: &[&Node], text: &str) -> Option<QName> {
+    let (prefix, local) = text.split_once(':').unwrap_or(("", text));
+    if local.is_empty() {
+        return None;
+    }
+    let bound = chain.iter().rev().find_map(|n| n.decls.iter().rev().find(|(p, _)| p == prefix).map(|(_, u)| u));
+    match bound {
+        Some(uri) if !uri.is_empty() => Some(QName { ns: Some(uri.clone()), local: local.to_string() }),
+        Some(_) => Some(QName { ns: None, local: local.to_string() }),
+        None if prefix.is_empty() => Some(QName { ns: None, local: local.to_string() }),
+        None => None,
+    }
+}
+
 /// Reads the whole of `data` into one [`Node`] tree: its single root
 /// element and everything below it, bounded by `limits` (bytes, depth,
 /// attributes, name and text length, event count) and by `max_nodes`
@@ -70,12 +93,12 @@ pub fn tree(data: &[u8], limits: Limits, max_nodes: usize) -> Result<Node, Error
     let mut stack: Vec<Node> = Vec::new();
     while let Some(event) = reader.next()? {
         match event {
-            Event::Start { name, attrs } => {
+            Event::Start { name, attrs, decls } => {
                 node_count += 1;
                 if node_count > max_nodes {
                     return Err(Error::TooManyNodes(max_nodes));
                 }
-                stack.push(Node { name, attrs, text: String::new(), children: Vec::new() });
+                stack.push(Node { name, attrs, decls, text: String::new(), children: Vec::new() });
             }
             Event::End { .. } => {
                 let node = stack.pop().ok_or(Error::Unbalanced)?;
