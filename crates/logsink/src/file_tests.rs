@@ -176,3 +176,15 @@ fn keep_is_capped() {
     let sink = FileSink::open(&path, 10, 1_000_000).unwrap();
     assert_eq!(sink.keep, MAX_KEEP);
 }
+
+/// Docker images set `log.file: /dev/stdout` and `/dev/null`: as root a
+/// rotation would rename the device away.
+#[cfg(unix)]
+#[test]
+fn a_device_is_written_to_and_never_rotated() {
+    let mut sink = FileSink::open(Path::new("/dev/null"), 1, 1).unwrap();
+    for _ in 0..3 {
+        sink.write_line(b"a line\n").unwrap();
+    }
+    assert_eq!(sink.take_notice(), None);
+}
