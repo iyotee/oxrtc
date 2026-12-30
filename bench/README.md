@@ -685,11 +685,12 @@ a shorter run scales both down to a twelfth, so a smoke run exercises the same c
 | RSS growth | mean RSS of the closing hour minus that of the baseline hour is at most the larger of 10 MiB and 10 % of the baseline | the allocator's plateau and a slow climb are told apart by two windows, not by the whole-run mean; the slope (MiB/h) is printed beside it for the reader |
 | handles, threads | the peak of the closing hour is at most the baseline hour's plus the larger of 20 (handles) or 4 (threads) and 5 % or 10 % | a leak per connection or per task is a straight line; this bound is some minutes of one |
 | viewers | ten viewers, no page or browser error | |
-| delivery, per viewer | decoded frames a second at least 98 % of the camera's rate over the whole run and over the closing hour; frozen time, dropped frames and lost packets each at most 0.1 % | a viewer that slowly stops is caught by the closing window, which the whole-run rate would hide |
+| delivery, per viewer (picture) | decoded frames a second at least 98 % of the camera's rate over the whole run and over the closing hour; frozen time, dropped frames and lost packets each at most 0.1 % of the whole run and of the closing hour; readings from the first two minutes to the last minute of the probe | a viewer that slowly stops, or starts to freeze late in the day, is caught by the closing window, which the whole-run ratios would average away; a session torn down reports nothing more, so its readings must reach the end |
+| sound, per viewer | when the camera has sound: at least 10 packets a second, the closing hour's rate at least 98 % of the run's; packets lost at most 0.1 % and samples concealed at most 1 % (both over the run and the closing hour); the same coverage of the run | sound that stops or breaks up leaves the picture's figures untouched; the concealment bound is ten times the loss bound, because a jitter buffer conceals a little on a busy machine with nothing lost |
 
 The thresholds are constants at the top of `soak.py`, held by `tests/test_soak.py` (a flat day passes; a leak of
-3 MiB an hour, a handle every ten minutes, a thread an hour, a stalled viewer, freezes, drops and a holed sampler
-each fail). Read them with the references' runs beside oxrtc's: a failing check on a reference is reported as
+3 MiB an hour, a handle every ten minutes, a thread an hour, a stalled, torn-down or late viewer, freezes or drops
+in the closing hour only, sound that stops and a holed sampler each fail). Read them with the references' runs beside oxrtc's: a failing check on a reference is reported as
 theirs, and oxrtc's figures are "no worse" when each of its growth and peak figures is at most the reference's
 (one run each has no interval: a difference inside the thresholds above is called a tie, never a win).
 
