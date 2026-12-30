@@ -119,7 +119,7 @@ pub async fn ffmpeg_h264() -> Option<(CodecParams, Vec<ScriptFrame>)> {
         ));
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("oxrtc-webrtc-{}-{}", std::process::id(), fastrand_u64()));
+    let dir = std::env::temp_dir().join(format!("oxrtc-webrtc-{}-{}", std::process::id(), unique()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("clip.h264");
     let status = tokio::process::Command::new(&ffmpeg)
@@ -160,8 +160,11 @@ pub async fn ffmpeg_h264() -> Option<(CodecParams, Vec<ScriptFrame>)> {
     Some((params, frames))
 }
 
-fn fastrand_u64() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+/// A number no other test of this process has: two tests that read the clock in the same tick
+/// shared a directory, and the first to end removed the clip of the other.
+fn unique() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Opus silence, 20 ms frames.
