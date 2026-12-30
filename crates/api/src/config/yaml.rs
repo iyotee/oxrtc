@@ -546,6 +546,13 @@ impl Walker {
                         _ => return Err(invalid("ffmpeg.native_audio", "true or false")),
                     }
                 }
+                "video_fallback" => {
+                    ffmpeg.video_fallback = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.video_fallback", "true or false")),
+                    }
+                }
                 "h265_to_h264" => {
                     ffmpeg.h265_to_h264 = match value {
                         Value::Bool(b) => Some(*b),

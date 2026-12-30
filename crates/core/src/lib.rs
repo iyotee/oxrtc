@@ -42,7 +42,6 @@ mod gap_force;
 pub mod gate;
 pub mod h264_transcode;
 pub mod h265;
-pub mod h265_fallback;
 pub mod h265_receiver;
 pub mod host_memory;
 pub mod hub;
@@ -101,6 +100,8 @@ pub mod tasks;
 pub mod timeline;
 pub mod token_store;
 pub mod tts;
+pub mod video_fallback;
+pub mod video_receiver;
 pub mod want;
 
 pub use accounts::{Holding, StreamMemory};

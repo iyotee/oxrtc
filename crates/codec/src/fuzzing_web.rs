@@ -91,6 +91,8 @@ fn vp9_packet(data: &[u8]) -> Result<(), String> {
 }
 
 fn av1_obus(data: &[u8]) -> Result<(), String> {
+    // The core reads the profile alone from a camera's sequence header (D253).
+    let _ = oxrtc_core::video_receiver::av1_profile(data);
     if let Ok(obus) = av1::parse_obus(data) {
         check(obus.len() <= av1::MAX_OBUS, "av1: more OBUs than the bound")?;
         check(
@@ -101,6 +103,14 @@ fn av1_obus(data: &[u8]) -> Result<(), String> {
         for obu in &obus {
             check(obu.offset == at && obu.raw.len() > usize::from(obu.extension), "av1: an OBU out of place")?;
             check(obu.payload.len() <= obu.raw.len(), "av1: a payload longer than its OBU")?;
+            if obu.kind == av1::obu::SEQUENCE_HEADER
+                && let Ok(header) = av1::parse_sequence_header(obu.payload)
+            {
+                check(
+                    oxrtc_core::video_receiver::av1_profile(obu.raw) == Some(header.profile),
+                    "av1: the core reads another profile",
+                )?;
+            }
             at += obu.raw.len();
             let sized = obu.sized();
             let again = av1::obu::read_obu(&sized, 0).map_err(|e| format!("av1: {e}"))?;

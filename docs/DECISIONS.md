@@ -9354,10 +9354,16 @@ at all, any caller is served.
    the user and the digest in constant time, with no short circuit between
    them, before it reads the window; accepts `Created` within 300 s either
    way; records the nonce only after the credentials passed; and refuses a
-   replayed nonce, a full cache (4096 entries: it never forgets an old nonce
-   to make room, which would let a recorded token through) and a
+   replayed nonce and a
    `PasswordText` when the device is configured for digests only. The wire
    fault names a class and never the check (`AuthFault::fault`).
+   Amended 2026-12-30 (OVC3 review): the cache was 4096 entries and refused a
+   new nonce when full, which locked every client out with `500` after 4096
+   calls in 300 s (measured on the live listener: 6000 WS-Security calls, 4094
+   answered `200`, 1906 `500`; go2rtc 1.9.15 asks no credential and refuses
+   none). It is 65536 entries; a full cache forgets the entry that expires
+   first and refuses every token as old as that one, so nothing forgotten can
+   be replayed. MediaMTX 1.21.3 has no ONVIF.
 3. *No new crate is built.* `sha1`, `base64` and `subtle` are already in the
    graph (`rtsp-tunnel`, `api`/`http-client`, `http-auth`); SHA-1 is the
    protocol's digest, not a choice, and is used for nothing else.
@@ -11685,7 +11691,7 @@ name only the address and the one port allowed; four hostile candidates of an an
 **Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
 on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
 (`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
-ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 65536 that never refuses a right password: full, it forgets the oldest entry and refuses every token as old as that one; `PasswordText`
 while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
 300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
 and `api.password`.
@@ -13917,6 +13923,52 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D253 - Every picture a reader cannot decode is given in H.264 (2026-12-30, F30 CDC5)
+
+The derived H.264 of D57 was made for H.265 alone. It is now made for any
+picture codec a reader cannot take: one rule (`video_fallback`,
+`video_receiver`) for WebRTC, MSE, `stream.mp4`, `stream.ts` and HLS; the same
+derived stream `h264`, one FFmpeg per stream shared by every such reader,
+counted in `ffmpeg.max_processes`, stopped after
+`api.transcode_idle_grace_ms`. RTSP readers are never transcoded for: they ask
+for what they take.
+
+Measured on this PC (FFmpeg 8.0.1 cameras published into MediaMTX 1.21.3,
+read by oxrtc, go2rtc 1.9.15 and MediaMTX 1.21.3, headless Edge 158's own
+offer, G.711 sound):
+
+| camera | go2rtc | MediaMTX | oxrtc |
+|---|---|---|---|
+| Motion JPEG, WebRTC | 201, `m=video` `a=inactive`: sound only | 201, `skipping track 1 (M-JPEG)`, no picture | H.264 decoded, 1280x720 |
+| H.265, WebRTC | 201, `m=video` `a=inactive`: sound only | 400 `codecs not supported by client` | H.264 decoded |
+| MPEG-4 Part 2 and MPEG-2, WebRTC | 201, no picture in 8 s | 201, no picture in 8 s | H.264 decoded, 1280x720 |
+| MPEG-4 Part 2 and MPEG-2, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
+| Motion JPEG, `stream.mp4`, `stream.ts` | 5XX | not served | `ffprobe` reads H.264 1280x720 |
+
+Choices:
+
+- **A codec the reader's wish does not name is transcoded** (H.265, Motion
+  JPEG, VP8, VP9, AV1, MPEG-4 Visual, MPEG-1/2 video), when the reader takes
+  H.264. A reader that names the camera's codec is sent the camera.
+- **VP9 and AV1 are held to the profile, not to the level.** Edge 158 offers
+  VP9 `profile-id` 0 to 3 and AV1 `level-idx=5;profile=0` (level 3.1) while
+  it decodes 1080p and 4K AV1: a level ceiling would transcode every real AV1
+  camera that both references send as it is. An absent `profile-id` or
+  `profile` is 0, as the RTP specifications say. H.265 keeps D41's rule.
+- **No transcode for a codec the RTSP relay does not serve**, since FFmpeg
+  reads the camera through it: the reader gets what it got before at once
+  rather than after an FFmpeg that opens an empty stream. The set grows with
+  the relay's payloaders, and `docs/CODECS.md`'s Derived column is held to it.
+- **A camera whose last attempt failed is not asked a second time** for another
+  codec: an unreachable camera answers its readers after one deadline.
+- **`ffmpeg.video_fallback`** (default true) replaces `ffmpeg.h265_to_h264`,
+  which stays as its earlier name; the new key wins when both are set. A
+  Motion JPEG camera whose browser reader would rather have the JPEG itself
+  still has `stream.mjpeg`, which is unchanged.
+- **The encoder is sized by the picture** (D57): read from the parameters of
+  every codec that says it; Motion JPEG says it only in its frames, so it keeps
+  x264's two threads.
 
 ## D251 - The MPEG and Dolby codecs over RTSP: frames checked before they are packetized (F30 MPG4, 2026-12-30)
 

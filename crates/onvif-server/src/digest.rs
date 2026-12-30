@@ -1,6 +1,6 @@
 //! HTTP Digest authentication of the device (RFC 7616; F18 OVC3): MD5 and
-//! SHA-256, `qop=auth`, server nonces bound to the peer and aged, the `nc`
-//! replay check, a bounded nonce table.
+//! SHA-256, `qop=auth`, server nonces bound to the peer and aged, no `nc`
+//! taken twice, a bounded nonce table.
 //!
 //! A device offers both algorithms in one `401` (two `WWW-Authenticate`
 //! headers, the stronger first, as RFC 7616 section 3.7 lets a server do);
@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use md5::Md5;
@@ -19,6 +20,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::limits::Limits;
+use crate::nc::Taken;
 
 /// The longest `Authorization` header read; anything longer is refused.
 pub const MAX_AUTHORIZATION: usize = 1024;
@@ -86,10 +88,12 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy)]
 struct Issued {
     at: i64,
+    /// The order the nonces were made in: what "the oldest" means within one
+    /// second.
+    seq: u64,
     group: IpAddr,
-    /// The last `nc` accepted (`u32::MAX`: a nonce used once, for a client
-    /// that sends no `qop`).
-    last_nc: u32,
+    /// The `nc`s taken.
+    taken: Taken,
 }
 
 /// The request a Digest header is checked for.
@@ -115,6 +119,7 @@ pub struct DigestTable {
     max: usize,
     per_address: usize,
     nonces: Mutex<HashMap<String, Issued>>,
+    made: AtomicU64,
 }
 
 fn group(peer: Option<IpAddr>) -> IpAddr {
@@ -141,6 +146,7 @@ impl DigestTable {
             max: limits.max_digest_nonces.max(1),
             per_address: limits.max_digest_nonces_per_address.max(1),
             nonces: Mutex::new(HashMap::new()),
+            made: AtomicU64::new(0),
         }
     }
 
@@ -174,23 +180,29 @@ impl DigestTable {
             let mut table = self.lock();
             let ttl = self.ttl;
             table.retain(|_, n| now - n.at < ttl);
-            // One address holds a few: the oldest of its own goes first, so
-            // a flood of challenges from one place never evicts anyone else's.
-            let mut mine: Vec<(i64, String)> =
-                table.iter().filter(|(_, n)| n.group == g).map(|(k, n)| (n.at, k.clone())).collect();
+            // One address holds its share: of its own the unanswered ones go
+            // first and the oldest of those, so a flood of challenges from one
+            // place never evicts anyone else's, nor (behind a NAT or a proxy,
+            // where many clients are one address) a session in use.
+            let mut mine: Vec<(bool, u64, String)> = table
+                .iter()
+                .filter(|(_, n)| n.group == g)
+                .map(|(k, n)| (!n.taken.unused(), n.seq, k.clone()))
+                .collect();
             if mine.len() >= self.per_address {
                 mine.sort();
-                for (_, k) in mine.iter().take(mine.len() + 1 - self.per_address) {
+                for (_, _, k) in mine.iter().take(mine.len() + 1 - self.per_address) {
                     table.remove(k);
                 }
             }
             if table.len() >= self.max {
-                let oldest = table.iter().min_by_key(|(_, n)| n.at).map(|(k, _)| k.clone());
+                let oldest = table.iter().min_by_key(|(_, n)| n.seq).map(|(k, _)| k.clone());
                 if let Some(k) = oldest {
                     table.remove(&k);
                 }
             }
-            table.insert(nonce.clone(), Issued { at: now, group: g, last_nc: 0 });
+            let seq = self.made.fetch_add(1, Ordering::Relaxed);
+            table.insert(nonce.clone(), Issued { at: now, seq, group: g, taken: Taken::default() });
         }
         let stale = if stale { ", stale=true" } else { "" };
         [Algorithm::Md5, Algorithm::Sha256]
@@ -263,16 +275,12 @@ impl DigestTable {
             return Outcome::Rejected;
         }
         match nc {
-            Some(n) if n > issued.last_nc => {
-                issued.last_nc = n;
+            Some(n) if issued.taken.take(n) => Outcome::Granted,
+            None if issued.taken.unused() => {
+                issued.taken.spend();
                 Outcome::Granted
             }
-            Some(_) => Outcome::Rejected,
-            None if issued.last_nc == 0 => {
-                issued.last_nc = u32::MAX;
-                Outcome::Granted
-            }
-            None => Outcome::Rejected,
+            _ => Outcome::Rejected,
         }
     }
 }

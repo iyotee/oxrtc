@@ -24,13 +24,14 @@ struct Echo {
 
 impl OnvifDevice for Echo {
     fn handle(&self, request: OnvifRequest) -> OnvifResponse {
-        let OnvifRequest { method, target, headers, body, context } = request;
+        let OnvifRequest { method, target, prefix, headers, body, context } = request;
         self.seen.lock().unwrap().push((method, target.clone(), body.len(), context));
         let has_api_credential = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization"));
+        let under = if prefix.is_empty() { String::new() } else { format!(" under {prefix}") };
         OnvifResponse {
             status: 200,
             headers: vec![("Content-Type".to_owned(), "application/soap+xml".to_owned())],
-            body: Bytes::from(format!("device {target} {} {has_api_credential}", body.len())),
+            body: Bytes::from(format!("device {target} {} {has_api_credential}{under}", body.len())),
         }
     }
 }
@@ -75,6 +76,49 @@ async fn a_device_credential_in_authorization_is_handed_to_the_device_not_checke
     let reply = api.send(Method::POST, "/onvif/device_service", Vec::new(), Some(&wrong_for_the_api)).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.text(), "device /onvif/device_service 0 true");
+}
+
+/// A browser names the page that sends a request: another site's page does
+/// not get to write to the device with the credential the browser keeps, or
+/// to an open one. No ONVIF client sends `Origin`.
+#[tokio::test]
+async fn another_sites_page_may_not_post_to_the_device() {
+    let device = Arc::new(Echo::default());
+    let api = api(device.clone());
+    let cached = basic(USER, PASS);
+    let host = (header::HOST, b"cam.lan:1984".as_slice());
+    let evil = [host.clone(), (header::ORIGIN, b"http://evil.example".as_slice())];
+    let reply = api.send_with(Method::POST, "/onvif/device_service", Vec::new(), Some(&cached), &evil).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(device.seen.lock().unwrap().is_empty(), "the device is not told");
+    let own = [host, (header::ORIGIN, b"http://cam.lan:1984".as_slice())];
+    let reply = api.send_with(Method::POST, "/onvif/device_service", Vec::new(), None, &own).await;
+    assert_eq!(reply.status, StatusCode::OK);
+
+    let (addr, cancel, device) = standalone(oxrtc_api::onvif::listener_limits()).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = post("/onvif/device_service", "<x/>").replacen("\r\n", "\r\nOrigin: http://evil.example\r\n", 1);
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let answer = read_some(&mut stream).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(device.seen.lock().unwrap().is_empty());
+    cancel.cancel();
+}
+
+/// HTTP Digest signs the request target as the client wrote it: under
+/// `api.base_path` the device is told the whole of it, not what is left after
+/// the base path is taken off (a right password was then refused, and counted
+/// as a guess).
+#[tokio::test]
+async fn under_a_base_path_the_device_is_told_the_target_the_client_wrote() {
+    let device = Arc::new(Echo::default());
+    let api = Api::build({
+        let device = device.clone();
+        |s| s.with_base_path("/oxrtc").with_onvif(device)
+    });
+    let reply = api.send(Method::POST, "/oxrtc/onvif/device_service?a=1", b"<x/>".to_vec(), None).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.text(), "device /oxrtc/onvif/device_service?a=1 4 false under /oxrtc");
 }
 
 #[tokio::test]

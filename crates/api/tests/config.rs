@@ -279,6 +279,17 @@ fn the_pull_timeouts_are_bounded_and_name_their_key() {
     }
 }
 
+/// CDC5: `ffmpeg.video_fallback`, a switch like the name it replaces.
+#[test]
+fn video_fallback_is_a_switch() {
+    let read = |text: &str| config::parse(text).map(|(cfg, _)| cfg.ffmpeg);
+    let off = read("ffmpeg:\n  video_fallback: false\n").unwrap();
+    assert_eq!((off.video_fallback, off.h265_to_h264), (Some(false), None));
+    assert!(off.templates.is_empty(), "not a template named so");
+    let error = read("ffmpeg:\n  video_fallback: often\n").unwrap_err();
+    assert!(matches!(error, ConfigError::Invalid(ref why) if why.contains("ffmpeg.video_fallback")), "{error}");
+}
+
 /// H265T: `ffmpeg.h265_to_h264`, a switch, not a template named so (D57).
 #[test]
 fn h265_to_h264_is_a_switch() {

@@ -17,6 +17,7 @@
 //! the stream loses frames and resumes at a keyframe.
 
 use oxrtc_core::h265_receiver::HevcReceiver;
+use oxrtc_core::video_receiver::VideoReceivers;
 use oxrtc_core::{Codec, MediaWant, Want};
 use oxrtc_mp4::HevcEntry;
 
@@ -41,12 +42,14 @@ pub const CONSUMER_KIND: &str = "mse/fmp4";
 /// known asks for nothing.
 pub fn wish(list: &str) -> Wish {
     let mut listed = Vec::new();
-    let mut receivers = Vec::new();
+    let mut receivers = VideoReceivers::default();
     let (mut hvc1, mut hev1, mut named) = (false, false, false);
     for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()).take(MAX_CODECS) {
         named = true;
         let (family, rest) = name.split_once('.').unwrap_or((name, ""));
         let family = family.to_ascii_lowercase();
+        // VP9 and AV1 entries name the profile the browser plays.
+        receivers.add_codec_string(name);
         for codec in crate::codecs::from_mse(&family, rest) {
             listed.push(codec);
             // An H.265 entry also says which profile the browser plays.
@@ -56,7 +59,7 @@ pub fn wish(list: &str) -> Wish {
                 } else {
                     hev1 = true;
                 }
-                receivers.push(HevcReceiver::from_codec_string(name).unwrap_or(HevcReceiver::ANY));
+                receivers.h265.push(HevcReceiver::from_codec_string(name).unwrap_or(HevcReceiver::ANY));
             }
         }
     }
