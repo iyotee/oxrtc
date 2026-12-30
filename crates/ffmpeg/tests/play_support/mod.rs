@@ -305,6 +305,8 @@ pub async fn ffmpeg_running(marker: &str) -> usize {
 
 /// A name no other test of this run uses.
 pub fn unique(prefix: &str) -> String {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    format!("{prefix}{}x{nanos}", std::process::id())
+    // A counter, not the clock: two tests can read the clock in the same tick.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{prefix}{}x{number}", std::process::id())
 }

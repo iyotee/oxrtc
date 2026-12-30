@@ -14233,6 +14233,52 @@ the offer's first line is left accepted: the candidates are written under it.
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
 
+## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
+
+- **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
+  Low-Latency tag, reloads once a second and finds its place by a byte search
+  for the last URI it read: a URI that repeats, or a token that changes on each
+  reload, loses it. MediaMTX 1.21.3's HLS source, measured on 2026-12-30
+  against its own Low-Latency output through a logging proxy (136 requests in
+  20 s for a picture and a sound): it asks the preload-hint part and reloads each
+  media playlist with `_HLS_skip=YES`, and never names `_HLS_msn` or
+  `_HLS_part`.
+- **Identity**: a segment is its media sequence number, a part is that and its
+  place in the segment. The URI is never an identity: MediaMTX 1.21.3 lists
+  `gap.mp4` six times in the first playlist after a start.
+- **Restart** (`Event::Reset`): the end of the playlist goes back and what is
+  listed is not what was held; or the same numbers carry program dates further
+  apart than the target duration (counted forward from the last written one);
+  or every overlapping name changed and some duration did (a token in a path
+  keeps the name and the duration: no reset). An older copy that agrees with
+  what is held (a cache) is ignored (`stale`) twice; the third is a restart.
+- **Missed**: a playlist that begins past what was held says how many segments
+  left unseen. A discontinuity sequence number that rose without its tag is a
+  discontinuity at the next segment.
+- **Delta updates**: the skipped segments, their map, keys and bitrate come
+  from what is held, and date ranges are merged by id. A delta that skips what
+  is not held, or leaves a byte-range offset to a skipped segment, changes
+  nothing and is refused (`CannotCover`, `DeltaRange`): the engine reloads in
+  full. `_HLS_skip` is asked only while the copy held is younger than half of
+  `CAN-SKIP-UNTIL` (RFC 8216bis); MediaMTX asks it always.
+- **The next reload**: `CAN-BLOCK-RELOAD=YES` is used as RFC 8216bis describes
+  it (`_HLS_msn`, `_HLS_part`: the part not yet listed; segment `MSN+1`, part 0,
+  once the open segment has no room for another part), and the preload hint is
+  exposed to the engine, which may request it as MediaMTX does (HSEN5).
+- **The live edge**: `HOLD-BACK`, else three target durations; with parts
+  `PART-HOLD-BACK`, else three part targets. The join point is the newest
+  independent part (or segment start) at least that far from the end; a gap is
+  never one.
+- **Bounds**: a window holds what the playlist lists, at most 100 000 segments
+  and 100 000 parts; a media sequence number above `u64::MAX / 2` is refused, so
+  numbers never repeat.
+- **Proof**: traces polled every 100 ms from MediaMTX 1.21.3 (Low-Latency fMP4
+  with its delta updates, MPEG-TS, both across a restart of the server), oxrtc's
+  own Low-Latency session, go2rtc 1.9.15 and FFmpeg 8.0.1's event playlist
+  (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
+  every listed segment and part comes exactly once, from any split of a trace
+  into reloads, and the delta updates give what the full playlists give.
+
 ## D263 - MediaMTX's `curl` and `wget` hook lines are sent as web requests, never run (F23 HKB3, 2026-12-30)
 
 MediaMTX 1.21.3 runs the value of a `runOn*` key: `shellquote.Split`, `os.Expand` on each word,

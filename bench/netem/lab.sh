@@ -11,7 +11,7 @@
 #   lab.sh down             remove everything this script created
 #
 # Everything it creates carries the prefix oxn- (namespace oxn-viewer, links
-# oxn-s and oxn-v, nft table oxn_lab) and sits on 10.77.0.0/30. It never
+# oxn-s and oxn-v) and sits on 10.77.0.0/30. It never
 # touches another interface, namespace, table or process, and binds no port.
 set -euo pipefail
 

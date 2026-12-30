@@ -3362,7 +3362,7 @@ playlist order with their media sequence number; `MediaFrame::track` indexes the
 a transport stream, packed audio and subtitles come back as `Skipped` until HSFM4 to HSFM6 fill those arms
 (D255).
 
-## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
+## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 to HSPL3, D160, D258)
 
 `crates/hls-playlist` (`oxrtc-hls-playlist`) is the playlist layer of HLS **as a source**: the bytes of a
 playlist in, plain data out, no I/O, no clock, no task. The engine (HSEN3, `crates/http-client`) fetches,
@@ -3375,9 +3375,14 @@ this crate reads and answers. It depends on `oxrtc-core` (the `Codec` of the sup
 | `master_parse.rs`, `master.rs` | the multivariant playlist: variants, renditions, keyframe variants, session data and keys, content steering; `Master::single` makes the one-variant master of a media playlist given where a master was expected |
 | `attr.rs`, `text.rs`, `time.rs` | the one attribute-list parser (quoted strings with commas, hex, decimal, `WxH`), line splitting, decimal seconds as microseconds, ISO 8601 dates |
 | `define.rs` | `EXT-X-DEFINE` (`NAME`/`VALUE`, `IMPORT`, `QUERYPARAM`) substituted in both kinds; `Context` carries what a media playlist imports from its master and its own URL's query |
+| `ll.rs`, `ll_parse.rs` | the Low-Latency tags: parts (with their byte ranges resolved), the open segment (parts and no `EXTINF` yet), preload hints, rendition reports, server control, `PART-TARGET`, `EXT-X-SKIP` |
+| `tags.rs` | keys and date ranges, shared by both parsers |
+| `window.rs`, `window_types.rs` | `Window`: the reloads of a live playlist merged, each segment and part once, by number (D258) |
+| `reload.rs` | the query of the next reload (`_HLS_msn`, `_HLS_part`, `_HLS_skip`), the hold-backs, the join point |
+| `trace.rs`, `fuzzing_window.rs` | recorded playlist traces read back, and the `hls_window` harness (tests and fuzzing only) |
 | `codecs.rs` | `CODECS` read into families, and `codec_support`: the one table of what an HLS source carries |
 | `select.rs` | `select`: the variant, the demuxed audio rendition, the redundant-stream backups and the failover list; `Overrides::from_options` reads `#variant`, `#bandwidth`, `#resolution`, `#audio`, `#video` |
-| `write.rs` | `to_text` of both kinds: the canonical text, which reads back equal (the fuzz harness holds that) |
+| `write.rs`, `write_ll.rs` | `to_text` of both kinds: the canonical text, which reads back equal (the fuzz harness holds that) |
 | `limits.rs` | every bound, as constants and as `Limits` |
 | `fuzzing.rs` | the `hls_playlist` fuzz harness (feature `fuzzing` and tests only) |
 
@@ -3388,6 +3393,14 @@ needs; URIs are kept as written (HSPL4 resolves and redacts them); `Quirks` is w
 Limits: 8 MiB a body, 100 000 segments, 16 KiB a line, 64 attributes a tag, 1000 date ranges, 1000 variants
 and 1000 renditions, 256 variables, 64 KiB a line once variables are expanded and 32 MiB of expansion in all.
 D160 says what is read, tolerated and refused, and how a variant is chosen.
+
+**The live window** (HSPL3, D258) is the engine's only view of a live playlist. It calls `Window::update` with each
+reload and gets `Event`s in order: `Reset` (the origin restarted), `Missed(n)`, `Discontinuity`, `Part` as parts
+are listed, `Segment` once it is whole (`complete_in_parts` says whether its parts were all given or the segment
+itself is to be fetched), `Ended`. `Delta::changed` restarts the engine's stall clock; `stale` is an older copy
+that was ignored. A refused reload (`CannotCover`, `DeltaRange`, `TooLarge`, `Sequence`) leaves the window as it
+was: the engine reloads in full. It then asks `skip_request(age)` and `reload_query` for the next request,
+`preload_hints` and `rendition_reports` for HSEN5 and HSEN6, and `join_point` where to start a live source.
 
 ## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
 
