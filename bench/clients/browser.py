@@ -258,6 +258,10 @@ def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: floa
     if frames:
         span = (frames[-1][0] - frames[0][0]) / 1000
         out["presented_fps"] = (len(frames) - 1) / span if span > 0 else None
+        # What loss costs the viewer (WR04): the longest wait between two presented pictures, and the waits over 1 s.
+        waits = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
+        out["longest_gap_ms"] = max(waits) if waits else None
+        out["freezes_1s"] = sum(1 for w in waits if w > 1000)
         codes = [f[1] for f in frames]
         decoded = [c for c in codes if c >= 0]
         if decoded:
