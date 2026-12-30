@@ -388,20 +388,6 @@ jobs:
           python3 scripts/release_local.py --platform linux-amd64 --out dist
           docker build --target ffmpeg -t oxrtc:ffmpeg-local .
           docker build --build-arg OXRTC_IMAGE=oxrtc:ffmpeg-local -t oxrtc-app:ci packaging/home-assistant-addon/oxrtc
-          docker run --rm --entrypoint /bin/sh oxrtc-app:ci -ec 'oxrtc -version; ffmpeg -hide_banner -version | head -n 1'
-      # Behind the stand-in Supervisor, a camera of scripts/smoke_camera.py: the
-      # app answers through Ingress and takes a still from the camera.
-      - name: The app behind the stand-in Supervisor
-        if: steps.app.outputs.run == 'true' && hashFiles('scripts/addon/run_app.py') != ''
-        run: |
-          if ! grep -q ingress_allow_from packaging/home-assistant-addon/oxrtc/config.yaml; then
-            echo "::warning::the app does not wire the Ingress listener (F33 HA3): the harness is not run"
-            exit 0
-          fi
-          trap 'python3 scripts/addon/run_app.py down' EXIT
-          python3 scripts/addon/run_app.py up --image oxrtc-app:ci \
-            --app-config packaging/home-assistant-addon/oxrtc/config.yaml --result "$RUNNER_TEMP/app.json"
-          python3 scripts/addon/run_app.py probe
-          url=$(python3 -c 'import json,sys; run = json.load(open(sys.argv[1])); print(run["base_url"] + run["prefix"])' "$RUNNER_TEMP/app.json")
-          curl --fail --silent --show-error --max-time 60 -o "$RUNNER_TEMP/frame.jpg" "$url/api/frame.jpeg?src=cam"
-          test -s "$RUNNER_TEMP/frame.jpg"
+      - name: Run it
+        if: steps.app.outputs.run == 'true'
+        run: bash scripts/addon_smoke.sh oxrtc-app:ci

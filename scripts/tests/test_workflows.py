@@ -41,9 +41,12 @@ class Fuzz(unittest.TestCase):
         self.assertEqual(len(fuzz_matrix()), len(set(fuzz_matrix())))
 
     def test_every_target_has_the_seeds_the_job_starts_from(self):
-        for target in fuzz_matrix():
+        # All of them at once: stopping at the first hid a second one (2026-12-30).
+        def seeded(target: str) -> bool:
             seeds = ROOT / "fuzz/seeds" / target
-            self.assertTrue(seeds.is_dir() and any(seeds.iterdir()), f"no seed for {target}")
+            return seeds.is_dir() and any(seeds.iterdir())
+
+        self.assertEqual([target for target in fuzz_matrix() if not seeded(target)], [], "targets with no seed")
 
 
 class Tests(unittest.TestCase):
@@ -143,8 +146,9 @@ class Tests(unittest.TestCase):
     def test_a_skip_is_a_failure_in_ci_and_every_skip_goes_through_the_check(self):
         # A skipped test passes and its SKIP line is not shown: CI sets
         # OXRTC_NO_SKIP, and every place a test skips itself asks `skip`, which
-        # fails the test there. The one exception is an ignored test (the
-        # owner's cameras), which no job runs.
+        # fails the test there. Two exceptions: an ignored test (the owner's
+        # cameras), which no job runs, and the AV1 row that an FFmpeg before 8.0
+        # cannot publish, whose own check fails it on 8.0 (the Windows job).
         workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r'(?m)^  OXRTC_NO_SKIP: "1"$')
         printed, checked = [], 0
@@ -155,9 +159,12 @@ class Tests(unittest.TestCase):
                 for line in text.splitlines():
                     if "skip" in line.lower() and "eprintln!" in line and 'eprintln!("SKIP: {why}");' not in line:
                         printed.append(f"{source.relative_to(ROOT).as_posix()}: {line.strip()}")
-        ignored = 'apps/oxrtc/tests/real_cameras.rs: eprintln!("SKIP: OXRTC_REAL_CONFIG is not set");'
-        self.assertEqual(printed, [ignored])
-        self.assertEqual(checked, 19, "one `skip` per test harness")
+        allowed = [
+            'apps/oxrtc/tests/real_cameras.rs: eprintln!("SKIP: OXRTC_REAL_CONFIG is not set");',
+            'crates/rtsp-client/tests/web_video.rs: eprintln!("SKIP: FFmpeg before 8.0 has no AV1 packetizer");',
+        ]
+        self.assertEqual(printed, allowed)
+        self.assertEqual(checked, 21, "one `skip` per test harness")
         # The same for the one check a kernel without Landlock leaves out.
         confinement = (ROOT / "apps/oxrtc-exec/tests/linux.rs").read_text(encoding="utf-8")
         branch = confinement.split("Landlock::None => {", 1)[1].split("_ =>", 1)[0]

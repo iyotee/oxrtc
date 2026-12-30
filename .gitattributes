@@ -10,3 +10,5 @@ fuzz/seeds/codec_web_video/* binary
 fuzz/seeds/mp4_scan/* binary
 *.rtp binary
 fuzz/seeds/depacketize/* binary
+fuzz/seeds/rfc4571_stream/* binary
+fuzz/seeds/hls_target/* binary
