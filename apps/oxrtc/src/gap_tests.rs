@@ -91,4 +91,10 @@ async fn install_gives_the_hub_the_sections_answer_and_a_removed_section_takes_i
 
     assert!(!install(&hub, &loaded("always_available:\n")), "the section is off");
     assert!(hub.gap_config("garden").is_none(), "its answers went with it");
+
+    // With no section at all, the operator's maintenance slate still has its maker.
+    let plain = Hub::new(Drivers::new(), Limits::default());
+    assert!(!install(&plain, &loaded("")));
+    assert!(plain.gap_maker().is_some(), "POST /api/slate would answer 501");
+    assert!(plain.gap_config("garden").is_none(), "and no stream has a slate of its own");
 }
