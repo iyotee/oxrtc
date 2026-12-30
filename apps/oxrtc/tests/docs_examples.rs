@@ -176,6 +176,22 @@ fn anchor(heading: &str) -> String {
         .collect()
 }
 
+/// A merge that keeps both sides of a section leaves two copies, one of them stale.
+#[test]
+fn no_document_says_a_section_twice() {
+    for entry in std::fs::read_dir(root().join("docs")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut seen = BTreeSet::new();
+        for heading in text.lines().filter(|l| l.starts_with("## ")) {
+            assert!(seen.insert(heading), "{}: {heading}", path.display());
+        }
+    }
+}
+
 /// MediaMTX's documents have a linter for their links (`internal/linters/docslinks`):
 /// every relative link of README.md and `docs/`, and its anchor, exists.
 #[test]
