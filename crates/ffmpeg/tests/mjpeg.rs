@@ -17,7 +17,7 @@ use oxrtc_core::{Codec, ConsumerTag, Event, MediaWant, Want};
 use oxrtc_rtsp_server::ReadAuth;
 
 fn jpeg() -> Want {
-    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip }
+    Want { video: MediaWant::OneOf(vec![Codec::Jpeg]), audio: MediaWant::Skip, ..Want::default() }
 }
 
 /// The first `wanted` pictures of `stream`: every one a keyframe.

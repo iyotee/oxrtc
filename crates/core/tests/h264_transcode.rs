@@ -128,7 +128,7 @@ async fn a_reader_of_the_picture_alone_without_h265_gets_the_transcode() {
     // Nothing the reader takes, not even a sound: the stream refuses the wish
     // itself, and the transcode still answers.
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, false, true);
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
     let taken = webrtc(&stream, &want, &[]).await;
     assert_eq!(codecs(&taken), vec![(MediaKind::Video, Codec::H264)]);
     assert_eq!(transcode.runs(), 1);
@@ -157,7 +157,7 @@ async fn with_the_transcode_off_a_reader_gets_what_it_got_before() {
     let taken = webrtc(&stream, &no_h265(), &[]).await;
     assert_eq!(codecs(&taken), vec![(MediaKind::Audio, Codec::Pcma)], "the sound alone");
     assert!(!taken.transcoded);
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
     let refused = h265_fallback::subscribe(&stream, &want, Some(&[]), ConsumerTag::new("webrtc")).await;
     assert!(matches!(refused, Err(Untaken::Subscribe(SubscribeError::NoMatchingSource))), "{refused:?}");
     drop(taken);
@@ -173,7 +173,7 @@ async fn a_reader_that_says_nothing_or_takes_any_picture_is_not_transcoded_for()
     let ((_hub, stream), _, transcode) = camera(MAIN10_L21, true, true);
     let taken = h265_fallback::subscribe(&stream, &with_h265(), None, ConsumerTag::new("mp4")).await.unwrap();
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H265));
-    let any = Want { video: MediaWant::Any, audio: MediaWant::Skip };
+    let any = Want { video: MediaWant::Any, audio: MediaWant::Skip, ..Want::default() };
     let taken = webrtc(&stream, &any, &main_only()).await;
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H265));
     assert_eq!(transcode.runs(), 0);
@@ -183,13 +183,13 @@ async fn a_reader_that_says_nothing_or_takes_any_picture_is_not_transcoded_for()
 async fn a_reader_that_says_nothing_but_asks_for_h264_gets_the_transcode() {
     // stream.mp4 and stream.ts name no decoder; their own video=h264 leaves out the H.265.
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, true);
-    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
     let taken = h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.unwrap();
     assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H264));
     assert!(taken.transcoded);
     assert_eq!(transcode.runs(), 1);
     // With the camera's sound wanted too, the picture still comes (not the sound alone).
-    let with_sound = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Any };
+    let with_sound = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Any, ..Want::default() };
     let taken = h265_fallback::subscribe(&stream, &with_sound, None, ConsumerTag::new("ts")).await.unwrap();
     assert_eq!(codecs(&taken), vec![(MediaKind::Video, Codec::H264), (MediaKind::Audio, Codec::Pcma)]);
     assert_eq!(transcode.runs(), 1, "one transcode for both");
@@ -198,7 +198,7 @@ async fn a_reader_that_says_nothing_but_asks_for_h264_gets_the_transcode() {
 #[tokio::test(start_paused = true)]
 async fn a_reader_that_says_nothing_gets_no_transcode_when_it_is_off() {
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, false);
-    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
     assert!(h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.is_err());
     assert_eq!(transcode.runs(), 0);
 }

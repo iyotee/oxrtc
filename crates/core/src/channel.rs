@@ -37,6 +37,9 @@ pub(crate) struct Counters {
     pub(crate) frames: AtomicU64,
     pub(crate) bytes: AtomicU64,
     pub(crate) rejected: AtomicU64,
+    /// Data units refused for their size ([`crate::Limits::max_data_unit`]);
+    /// also counted in `rejected`.
+    pub(crate) data_refused: AtomicU64,
     /// What the slate published (never in `frames`/`bytes`: those are the
     /// source's): its frames, their bytes, the runs of the slate.
     pub(crate) gap_frames: AtomicU64,
@@ -126,6 +129,7 @@ pub(crate) struct Channel {
     tracks_tx: watch::Sender<Option<Arc<[TrackInfo]>>>,
     pub(crate) counters: Counters,
     max_frame_bytes: usize,
+    max_data_unit: usize,
     max_tracks: usize,
     /// `api.gop_cache_mib` in bytes, changeable while the source runs ([`Channel::set_gop_cache_bytes`]).
     gop_cache_bytes: AtomicUsize,
@@ -166,6 +170,7 @@ impl Channel {
             tracks_tx,
             counters: Counters::default(),
             max_frame_bytes: limits.max_frame_bytes,
+            max_data_unit: limits.max_data_unit,
             max_tracks: limits.max_tracks_per_source,
             gop_cache_bytes: AtomicUsize::new(limits.gop_cache_bytes),
             epoch,
@@ -316,8 +321,24 @@ impl Channel {
         if codec.is_nal_based() {
             validate_avcc(&frame.data)?;
         }
+        let data = track.kind == MediaKind::Data;
+        if data {
+            // A data unit stands alone, is never decoded here and is bounded
+            // by its own, smaller limit (F30 CDC4, D234).
+            if size > self.max_data_unit {
+                self.counters.data_refused.fetch_add(1, Ordering::Relaxed);
+                return Err(PublishError::TooLarge { size, limit: self.max_data_unit });
+            }
+            frame.keyframe = true;
+        }
         frame.pts = inner.timelines.map(usize::from(frame.track), frame.pts, frame.received, self.epoch);
         let frame = Arc::new(frame);
+        if data {
+            // No group of pictures for a data track: every unit is
+            // independent, and a consumer that attaches later is not handed
+            // the units of the video's last group (they would be stale).
+            return Ok((frame, clock_rate));
+        }
         if inner.gop_track == Some(frame.track) && frame.keyframe {
             inner.last_group_bytes = inner.group_bytes;
             inner.group_bytes = 0;

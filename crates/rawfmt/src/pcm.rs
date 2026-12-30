@@ -1,5 +1,6 @@
-//! Sound with no header: G.711 and linear 16-bit PCM named by a hint (`#format=pcmu`,
-//! `l16/16000/2`) or a Content-Type (`audio/basic` is mu-law, 8 kHz, mono), and
+//! Sound with no header: G.711 and linear 16-bit PCM named by a hint
+//! (`#format=pcmu`, `l16/16000/2`; an HTTP source that maps a Content-Type such
+//! as `audio/basic`, mu-law, 8 kHz, mono, to a hint is RAWNET6's), and
 //! the 20 ms framing the WAV reader shares.
 //!
 //! go2rtc's `pkg/pcm/producer.go` cuts packets of 1024 bytes and dates them with

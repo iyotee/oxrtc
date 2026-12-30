@@ -241,14 +241,18 @@ class Mediamtx(Server):
                     ),
                     "runOnDemandRestart": True,
                 }
-        self._always(paths)
         if self.ingest:
             # A published stream has no source path of its own: MediaMTX's catch-all takes the publisher
-            # (and the camera's substream is not pulled either).
+            # (and the camera's substream is not pulled either). One that stays available while its
+            # publisher is away (AA05) is a path of its own, with no source, for `alwaysAvailable`.
+            kept = set(self.always["streams"]) if self.always else set()
             for name in self.ingest:
                 paths.pop(name, None)
                 paths.pop(f"{name}_sub", None)
+                if name in kept:
+                    paths[name] = {}
             paths["all_others"] = {}
+        self._always(paths)
         return paths
 
     def _always(self, paths: dict[str, dict]) -> None:

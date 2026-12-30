@@ -23,6 +23,9 @@
 //!   the surgery on the addresses they carry.
 //! - [`clock`]: the device's clock (`GetSystemDateAndTime`, POSIX `TZ`) and
 //!   the offset a client applies to the `Created` time of its tokens.
+//! - [`wsd`], [`wsd_device`], [`scope`], [`match_rules`]: the WS-Discovery
+//!   datagrams, what they say about a device, ONVIF's scopes and the matching
+//!   rules of a Probe.
 
 pub mod clock;
 pub mod config;
@@ -32,6 +35,7 @@ pub mod device_sys;
 pub mod device_time;
 pub mod encoder;
 pub mod fault;
+pub mod match_rules;
 pub mod media;
 pub mod media2;
 pub mod media2_cfg;
@@ -40,15 +44,22 @@ pub mod media_opt;
 mod media_opt_ops;
 pub mod op;
 pub mod profile;
+pub mod scope;
 pub mod soap;
 pub mod svc_caps;
 pub mod tree;
 pub mod uri;
 pub mod value;
 pub mod writer;
+pub mod wsd;
+mod wsd_build;
+pub mod wsd_device;
+mod wsd_parse;
 pub mod wsse;
 mod wsse_verify;
 pub mod xml;
 
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
+#[cfg(feature = "fuzzing")]
+mod fuzzing_wsd;

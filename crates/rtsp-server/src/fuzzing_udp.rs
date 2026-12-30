@@ -20,13 +20,16 @@ const OURS: u32 = 0xA1B2_C3D4;
 /// the cutting of a send item gives packets that lie inside it.
 pub fn udp_datagram(data: &[u8]) -> Result<(), String> {
     let found = parse_rtcp(data);
-    if found.len() > 8 {
-        return Err(format!("{} packets read, the cap is 8", found.len()));
+    // A sender report gives two entries (its blocks, then its sender info).
+    let senders = found.iter().filter(|p| matches!(p, Packet::Sender { .. })).count();
+    if found.len() - senders > 8 || senders > 8 {
+        return Err(format!("{} packets read, the cap is 8", found.len() - senders));
     }
     for packet in &found {
         let count = match packet {
             Packet::Report { blocks, .. } => blocks.len(),
             Packet::Bye { sources } => sources.len(),
+            Packet::Sender { .. } => 0,
         };
         if count > 31 {
             return Err(format!("{count} entries in one packet, a count has five bits"));
@@ -60,6 +63,7 @@ pub fn udp_datagram(data: &[u8]) -> Result<(), String> {
     if (taken == Taken::Report) != session.last_report().is_some() && taken != Taken::Goodbye {
         return Err(format!("{taken:?} and a last report of {:?}", session.last_report()));
     }
+    publisher(data, &found)?;
     // The send queue's framing, on the same bytes.
     let mut used = 0usize;
     for (_, packet) in packets(data) {
@@ -67,6 +71,59 @@ pub fn udp_datagram(data: &[u8]) -> Result<(), String> {
     }
     if used > data.len() {
         return Err(format!("{used} bytes of packets cut from {} bytes", data.len()));
+    }
+    Ok(())
+}
+
+/// A publisher's track on the same bytes: a datagram is queued only when it is
+/// an RTP packet and carries the SSRC the stream began with, the queue holds
+/// its bound, and a sender report or goodbye is believed only when it names
+/// that SSRC.
+fn publisher(data: &[u8], found: &[Packet]) -> Result<(), String> {
+    use std::num::NonZeroU32;
+    use std::time::Instant;
+
+    use crate::udp::fuzzing::{Taking, TrackIn, Uplink, rtp_header};
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let uplink = Uplink::new();
+    let track = TrackIn::new(uplink.clone(), 0, tx, NonZeroU32::MIN);
+    let at = Instant::now();
+    let first = track.rtp(data, at);
+    let header = rtp_header(data);
+    match (first, header) {
+        (Taking::Queued, Some(_)) | (Taking::Malformed, None) => {}
+        (taking, header) => return Err(format!("{taking:?} for a datagram whose header reads as {header:?}")),
+    }
+    let ssrc = header.map(|(_, _, ssrc)| ssrc);
+    if let Some(ssrc) = ssrc {
+        let mut other = data.to_vec();
+        if let Some(byte) = other.get_mut(8) {
+            *byte ^= 0xff;
+        }
+        if track.rtp(&other, at) != Taking::Foreign {
+            return Err("a datagram with another SSRC was taken".to_owned());
+        }
+        if rx.try_recv().map(|d| d.packet.len()) != Ok(data.len()) {
+            return Err("the queued datagram is not the one sent".to_owned());
+        }
+        if rx.try_recv().is_ok() {
+            return Err("a foreign datagram was queued".to_owned());
+        }
+        let taken = track.rtcp(found, at);
+        let names_it = found.iter().any(|p| match p {
+            Packet::Sender { ssrc: s, .. } => *s == ssrc,
+            Packet::Bye { sources } => sources.contains(&ssrc),
+            Packet::Report { .. } => false,
+        });
+        if matches!(taken, Taken::Report | Taken::Goodbye) && !names_it {
+            return Err(format!("{taken:?} from reports that do not name the stream"));
+        }
+        if uplink.bye.is_cancelled() != (taken == Taken::Goodbye) {
+            return Err("the goodbye and the token disagree".to_owned());
+        }
+    } else if track.rtcp(found, at) != Taken::Foreign {
+        return Err("a report was taken before the stream had an SSRC".to_owned());
     }
     Ok(())
 }
