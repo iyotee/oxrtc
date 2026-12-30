@@ -379,7 +379,8 @@ async fn a_restart_is_answered_as_mediamtx_answers_it() {
     let hub = hub(FakeFactory::default());
     let ingest = ingest_of(&hub, true);
     let server = whip_server(PublishConfig::default(), 4).await;
-    let request = PublishRequest { protocol: "whip", path: "cam", peer: "127.0.0.1:9".parse().unwrap(), credentials: None };
+    let request =
+        PublishRequest { protocol: "whip", path: "cam", peer: "127.0.0.1:9".parse().unwrap(), credentials: None };
     let answered = server.accept_publisher(&ingest, &request, &offer, None).await.unwrap();
     let ours = server.trickle(&answered.resource, &fragment).await.unwrap().expect("a restart");
     println!("MediaMTX:\n{theirs}\noxrtc:\n{}", ours.fragment);

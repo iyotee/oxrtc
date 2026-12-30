@@ -137,7 +137,11 @@ pub fn resource_error(error: SessionError) -> ResourceError {
 }
 
 /// A `PATCH` of a viewer's or a publisher's session, as the API answers it.
-pub async fn trickle(server: &WebRtcServer, resource: &str, fragment: &str) -> Result<Option<IceRestart>, ResourceError> {
+pub async fn trickle(
+    server: &WebRtcServer,
+    resource: &str,
+    fragment: &str,
+) -> Result<Option<IceRestart>, ResourceError> {
     let done = server.trickle(resource, fragment).await.map_err(resource_error)?;
     Ok(done.map(|restart| IceRestart { fragment: restart.fragment, ufrag: restart.ufrag }))
 }
