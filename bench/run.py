@@ -63,7 +63,7 @@ from clients.preload import Preload  # noqa: E402
 from clients.rtsp_reader import RtspReader, reader_label  # noqa: E402
 from common import RESULTS, binary, binary_version, machine_facts  # noqa: E402
 import framecode  # noqa: E402
-from quiet import quiet_machine  # noqa: E402
+from quiet import KEEP_MARGIN_S, quiet_machine  # noqa: E402
 from sample import TreeSampler, background_load, summarize  # noqa: E402
 from servers.base import Camera  # noqa: E402
 
@@ -149,6 +149,8 @@ class Run:
         self._lock = threading.Lock()
         #: HA02: the RTSP address of the camera a viewer hands the shim (set once the camera server is up).
         self._camera_url: str | None = None
+        #: WR04: the relay between the contenders and the camera server (pull_run.Impaired), set once that server is up.
+        self._impaired = None
 
     def execute(self) -> dict:
         record: dict = {
@@ -178,6 +180,7 @@ class Run:
             cam_server.start()
             if pull_keys.pulled(self.data):
                 record["pull"] = pull_run.facts(self.data, cam_server)
+                self._impaired = pull_run.impaired(self.data, cam_server, self.dir / "impair")
             if hass_keys.is_hass(self.data):
                 stand_in = hass_run.StandIn(self.dir / "hass", hass_keys.protocol(self.data),
                                             f"http://127.0.0.1:{cam_server.signalling_port}",
@@ -198,7 +201,8 @@ class Run:
                 url = stall.url  # every contender reads the cameras through the stall (W8)
             cameras = ([Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
                        if not pull_keys.pulled(self.data)
-                       else pull_run.cameras(self.data, self.server_cls, cam_server, self.count))
+                       else pull_run.cameras(self.data, self.server_cls, cam_server, self.count,
+                                             self._impaired.port if self._impaired else None))
             if stand_in is not None:
                 cameras = hass_run.cameras(self.data, self.server_cls, stand_in)
             if shim_keys.is_shim(self.data):
@@ -339,6 +343,8 @@ class Run:
                 self._stall.stop()
             if stand_in is not None:
                 stand_in.stop()
+            if self._impaired is not None:
+                record["impair"] = self._impaired.stop()
             if cam_server is not None:
                 cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
@@ -626,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
             extra = {"pinned": pinned} if scenarios.layout(data) == "real" else {}
             run = run_class(data, adapter(name), rep, session_dir, ns.duration, **extra)
             print(f"run {run.run_id} ...", flush=True)
-            with quiet_machine(f"{session}/{run.run_id}"):
+            with quiet_machine(f"{session}/{run.run_id}", keep_s=run.duration + KEEP_MARGIN_S):
                 record = run.execute()
             print(f"  {record['status']} {record.get('error', '')}".rstrip(), flush=True)
             statuses.append(record["status"])

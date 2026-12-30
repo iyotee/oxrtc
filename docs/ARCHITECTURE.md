@@ -158,6 +158,14 @@ read from the file's root). `oxrtc auth check` (`apps/oxrtc/src/cli_auth_check.r
 runs one request through the engine built from a file. Fuzz targets: `auth_cidr`,
 `auth_pattern`, `auth_config`.
 
+The listener kit (F20P3, `crates/auth/src/testkit.rs`, feature `testkit`,
+never in a build of the server) is what a protocol's tests are held to: a
+fixture `auth:` section, ten ways of asking (seven principals and three ways of
+being nobody), a decision table written by hand over ten targets, the `Probe`
+trait (one attempt on the protocol's own wire) and `run`, which lists every
+attempt that does not give the table's outcome. The `jwt` and `http` principals
+are in the table and are skipped until the method chain checks them.
+
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
 JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is the signature check by aws-lc-rs,

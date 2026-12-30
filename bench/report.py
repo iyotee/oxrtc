@@ -77,6 +77,12 @@ def _shown(ingest: list[dict]) -> int | None:
     return sum(1 for i in ingest if i.get("first_frame_ms") is not None)
 
 
+def relay_lost_pct(record: dict) -> float | None:
+    """The share of the datagrams the impairment relay dropped on the media's way (WR04), or None without one."""
+    down = (record.get("impair") or {}).get("down")
+    return 100.0 * down["dropped_total"] / down["seen"] if down and down.get("seen") else None
+
+
 def run_metrics(record: dict) -> dict:
     """One value per metric for one run (None when the run has no such figure)."""
     summary = record.get("summary") or {}
@@ -131,6 +137,10 @@ def run_metrics(record: dict) -> dict:
         "jitter_buffer_ms": _mean([v.get("jitter_buffer_ms_mean") for v in viewers]),
         "pli_per_viewer": _mean([s.get("pliCount") for s in stats]),
         "freezes": _mean([s.get("freezeCount") for s in stats]),
+        "freezes_1s": _mean([v.get("freezes_1s") for v in viewers]),
+        "longest_gap_ms": max([v["longest_gap_ms"] for v in viewers if v.get("longest_gap_ms") is not None], default=None),
+        "source_frames_skipped": _mean([v.get("source_frames_skipped") for v in viewers]),
+        "relay_lost_pct": relay_lost_pct(record),
         "reader_per_s": _mean([r.get("per_s") for r in readers]),
         "recovery_ms": _mean(recovery),
         "background_cpu": (record.get("background") or {}).get("machine_cpu_pct"),
