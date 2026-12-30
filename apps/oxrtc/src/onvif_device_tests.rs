@@ -83,6 +83,19 @@ fn the_serial_follows_the_configuration_not_the_address() {
 }
 
 #[test]
+fn a_start_warns_of_basic_on_the_network_and_of_an_rtsp_pair_that_differs() {
+    let pair = Credential { username: "api".into(), password: "apipw".into() };
+    let said = |yaml: &str| warnings(&config(yaml), &pair);
+    assert!(said("api:\n  listen: 127.0.0.1:1984\n").is_empty());
+    let lan = said("api:\n  listen: \":1984\"\n");
+    assert!(lan.len() == 1 && lan[0].contains("Basic"), "{lan:?}");
+    assert_eq!(said("api:\n  listen: 127.0.0.1:1984\nonvif:\n  listen: 0.0.0.0:8899\n").len(), 1);
+    let other = said("api:\n  listen: 127.0.0.1:1984\nrtsp:\n  username: viewer\n  password: v\n");
+    assert!(other.len() == 1 && other[0].contains("rtsp."), "{other:?}");
+    assert!(said("api:\n  listen: 127.0.0.1:1984\nrtsp:\n  username: api\n  password: apipw\n").is_empty());
+}
+
+#[test]
 fn the_responses_carry_the_devices_content_type_and_challenges() {
     let c = config("api:\n  username: api\n  password: apipw\n");
     let device = build(&c, &credentials(), None).unwrap().unwrap();

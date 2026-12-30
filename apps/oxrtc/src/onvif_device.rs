@@ -108,6 +108,31 @@ fn host_name() -> String {
         .unwrap_or_else(|| "oxrtc".to_owned())
 }
 
+/// What a start says of a guarded device: HTTP Basic on a listener another
+/// machine reaches, and an `rtsp.*` pair that is not the device's (an ONVIF
+/// client signs the stream's address with the credential it gave the device).
+fn warnings(config: &Config, credential: &Credential) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let open_to_others = |key: &str, value: &str| listen::parse(key, value).is_ok_and(|a| !a.ip().is_loopback());
+    if open_to_others("api.listen", &config.api.listen)
+        || config.onvif.listen.as_deref().is_some_and(|l| open_to_others("onvif.listen", l))
+    {
+        out.push(
+            "onvif: HTTP Basic is taken, and on plain HTTP its password is readable on the network: \
+             have the clients use WS-Security or Digest, or keep the listener on a trusted network",
+        );
+    }
+    if let Some(rtsp) = pair(&config.rtsp.username, &config.rtsp.password)
+        && rtsp != *credential
+    {
+        out.push(
+            "onvif: rtsp.username and rtsp.password are not the device's credential: an ONVIF client reuses \
+             its own for the stream and the RTSP server refuses it",
+        );
+    }
+    out
+}
+
 /// The device `config` asks for, or `None` when it serves none.
 ///
 /// The credential is `onvif.username` and `onvif.password`, else the API's
@@ -140,6 +165,9 @@ pub(crate) fn build(
     }
     if credential.is_none() {
         tracing::warn!("onvif: no credentials (api.allow_unauthenticated: true): every caller of /onvif/ is taken");
+    }
+    for warning in credential.iter().flat_map(|c| warnings(config, c)) {
+        tracing::warn!("{warning}");
     }
     let seed = format!("{}\0{}", host_name(), config_path.map_or_else(String::new, |p| p.display().to_string()));
     let defaults = Identity::default();
