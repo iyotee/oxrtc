@@ -1953,16 +1953,23 @@ before it (`Dating::Stream`). `wav_source.rs` wraps `oxrtc_audio::wav::Reader`
 headerless G.711 and L16 by hint; both cut 20 ms frames through one `Chunker` dated
 by sample count. All three are paced: a file served over TCP plays at its own speed.
 
+**Motion JPEG with no HTTP head (RAWF4, D259).** `mjpeg.rs` reads pictures one
+after the other through `oxrtc_core::jpeg::Splitter`, and multipart parts
+through `multipart.rs` (moved here from `oxrtc-http-client`, which now depends
+on this crate for it). The pictures go out as they came, each a keyframe, dated
+by `#fps=` (then paced) or by the pace they arrive at.
+
 | File | What |
 |---|---|
 | `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
+| `mjpeg.rs`, `multipart.rs` | the Motion JPEG readers (RAWF4) and the multipart parser, which `oxrtc-http-client` reads its webcams with too; each with its `_tests.rs` |
 | `adts.rs`, `wav_source.rs`, `pcm.rs` | the ADTS, WAV and raw PCM readers (RAWF3); each with its `_tests.rs`; `pcm.rs` also holds the 20 ms `Chunker` the WAV reader shares |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
-| `fuzzing.rs`, `fuzzing_annexb.rs` | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs` and `annexb_stream.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_annexb_tests.rs`) |
+| `fuzzing.rs`, `fuzzing_annexb.rs`, `fuzzing_mjpeg.rs` (and `_adts`, `_pcm`) | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs`, `annexb_stream.rs`, `mjpeg_raw.rs` (and the sound ones) and their proptest twins (`fuzzing*_tests.rs`) |
 
 ## MPEG transport stream (`crates/mpegts`)
 

@@ -20,6 +20,8 @@ mod counters;
 mod dater;
 mod format;
 mod identify;
+mod mjpeg;
+pub mod multipart;
 mod pace;
 mod pcm;
 mod pump;
@@ -53,6 +55,8 @@ mod fuzzing_adts;
 #[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_annexb;
 #[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_mjpeg;
+#[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_pcm;
 
 #[cfg(test)]
@@ -66,6 +70,10 @@ mod fuzzing_adts_tests;
 #[cfg(test)]
 #[path = "fuzzing_annexb_tests.rs"]
 mod fuzzing_annexb_tests;
+
+#[cfg(test)]
+#[path = "fuzzing_mjpeg_tests.rs"]
+mod fuzzing_mjpeg_tests;
 
 #[cfg(test)]
 #[path = "fuzzing_pcm_tests.rs"]

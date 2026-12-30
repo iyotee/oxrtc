@@ -13905,3 +13905,42 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D259 - Motion JPEG with no HTTP head: the pictures as they came, one splitter and one multipart parser (F14 RAWF4, 2026-12-30)
+
+`crates/rawfmt` now reads `ffmpeg -f mjpeg` (pictures one after the other) and
+`-f mpjpeg` (multipart parts straight on a socket or a pipe, no HTTP head),
+so `udp://...#format=mjpeg` and `POST /api/stream?dst=` take both.
+
+- **One cutter for each framing, neither new.** A sequence is cut by
+  `oxrtc_core::jpeg::Splitter` (it walks the segments, so an Exif thumbnail's
+  end of image ends nothing), parts by the multipart parser of the HTTP
+  webcams, moved to `crates/rawfmt/src/multipart.rs` and used from there by
+  `oxrtc-http-client`. The 8 MiB bound of a picture, written twice before
+  (`http-client`, `ffmpeg`), is `oxrtc_core::jpeg::MAX_PICTURE_BYTES`.
+- **The bytes are published as they came**: no tables are written in, nothing
+  is encoded again. A part must hold a whole picture: it starts at a start of
+  image and ends at its last end of image (padding after it goes, a part cut
+  short is dropped and counted). The last part of a stream that says no length
+  is read at the stream's end.
+- **Dating**: `#fps=` (exact steps, the pump then paces, so a served file plays
+  at its own speed), else the pace of arrival, smoothed as the H.264 byte
+  stream's (D178).
+- **The first picture must start within a picture's bound (8 MiB), not 64 KiB**
+  as the plan said: a stream joined inside a picture holds its rest first (a
+  1080p picture passes 64 KiB), the splitter holds nothing of what it skips, so
+  the bound costs no memory, and a stream that is not pictures is still refused
+  with the reason (and by the stall timeout). Without a `#format=` hint the
+  sniffer's window (4,096 bytes of junk) applies, as before.
+- **Measured** (go2rtc 1.9.15, `tcp://` source read back over
+  `/api/stream.mjpeg`; 100 pictures of FFmpeg 8.0.1 `testsrc2` 640x360 sent at
+  25 a second): go2rtc splits a sequence and reads multipart byte for byte
+  (first picture after 54 and 62 ms); with one picture cut short it loses that
+  one and the next (it splits at `FF D9 FF D8`, so the two come out as one that
+  is neither); with 1 KiB or 8 KiB of junk in front, or joined inside a
+  picture, it refuses the stream (`magic: unsupported header: 5a5a5a5a`, the
+  first bytes of the stream in the error). oxrtc on the same shapes
+  (`tests/jpeg.rs`, `mjpeg_tests.rs`): byte for byte, exactly the cut picture
+  lost, both junk cases and the joined stream read with `#format=mjpeg` (1 KiB
+  without a hint), no byte of the stream in any error. MediaMTX 1.21.3 has no
+  raw TCP source and no HTTP ingest.

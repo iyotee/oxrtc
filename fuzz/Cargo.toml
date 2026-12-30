@@ -617,6 +617,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mjpeg_raw"
+path = "fuzz_targets/mjpeg_raw.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "annexb_stream"
 path = "fuzz_targets/annexb_stream.rs"
 test = false
