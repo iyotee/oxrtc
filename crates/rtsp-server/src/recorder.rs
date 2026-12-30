@@ -2,7 +2,7 @@
 //! authenticated client, on a stream's name (`recorder_named.rs`), `SETUP`
 //! with `mode=record`, `RECORD`, then RTP depacketized into the sink.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,8 +14,11 @@ use tokio::time::Instant;
 use crate::Shared;
 use crate::conn::{Reply, Req, is_loopback, target};
 use crate::publish::PUBLISH_PREFIX;
+use crate::recorder_dating::Dating;
+use crate::recorder_udp::{PublisherLeg, SILENCE};
 use crate::sdp::{Announced, Announcement, Medium, parse_announce_report};
 use crate::transport::{self, LowerTransport, Role};
+use crate::udp::{Datagram, SenderInfo};
 use crate::wire::reply;
 use oxrtc_depacketize::{Depacketized, TrackDepacketizer};
 
@@ -61,6 +64,21 @@ pub(crate) struct Recorder {
     pub(crate) idle: Option<Duration>,
     scratch: Vec<Depacketized>,
     errors: u64,
+    /// Whether the tracks travel over UDP, once the first is set up (a
+    /// session's tracks travel the same way).
+    over_udp: Option<bool>,
+    /// The sockets and queue of a publisher over UDP.
+    pub(crate) udp: Option<PublisherLeg>,
+    /// Packets out of a reorder buffer, on their way to the depacketizer.
+    ordered: Vec<bytes::Bytes>,
+    /// When `RECORD` was answered.
+    recording_since: Option<Instant>,
+    /// Where each track's first frame is placed (UDP publishers).
+    dating: Dating,
+    /// The RTP timestamp of each track's first packet, by position.
+    first_rtp: Vec<Option<u32>>,
+    /// The last sender report of each track over TCP, by position.
+    tcp_senders: Vec<Option<SenderInfo>>,
 }
 
 impl Drop for Recorder {
@@ -97,6 +115,15 @@ pub(crate) fn tracks_of(announcement: Announcement, max_frame_bytes: usize) -> V
         .collect()
 }
 
+/// The path of a URL, without its scheme, authority, query and outer slashes
+/// (`rtsp://h:554/live/trackID=1?x=1` is `live/trackID=1`); a bare path is
+/// itself.
+fn url_path(url: &str) -> &str {
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest.split_once('/').map_or("", |(_, path)| path));
+    rest.trim_matches('/')
+}
+
 impl Recorder {
     /// A session with its tracks and nothing held yet.
     pub(crate) fn new(tracks: Vec<Track>, ended: CancellationToken, owns_ended: bool, wait: Duration) -> Self {
@@ -113,6 +140,13 @@ impl Recorder {
             idle: None,
             scratch: Vec::new(),
             errors: 0,
+            over_udp: None,
+            udp: None,
+            ordered: Vec::new(),
+            recording_since: None,
+            dating: Dating::default(),
+            first_rtp: Vec::new(),
+            tcp_senders: Vec::new(),
         }
     }
 
@@ -156,13 +190,24 @@ impl Recorder {
     }
 
     fn find(&self, uri: &str) -> Option<usize> {
-        let by_control = self.tracks.iter().position(|t| {
-            t.control.as_deref().is_some_and(|c| !c.is_empty() && (uri == c || uri.ends_with(&format!("/{c}"))))
+        let wanted = url_path(uri);
+        let controls = || self.tracks.iter().enumerate().filter_map(|(i, t)| Some((i, t.control.as_deref()?)));
+        // The whole control, absolute or relative, then its last segment (an
+        // encoder that wrote its own address in an absolute control is behind
+        // another one by the time it reaches us), then the first media not
+        // yet set up (no control at all: the URL itself, in order).
+        let whole = controls().find(|(_, c)| {
+            let c = if c.contains("://") || c.starts_with('/') { url_path(c) } else { c.trim_matches('/') };
+            !c.is_empty() && (wanted == c || wanted.ends_with(&format!("/{c}")))
         });
-        by_control.or_else(|| self.tracks.iter().position(|t| t.channels.is_none()))
+        let last = || {
+            let tail = wanted.rsplit('/').next().filter(|t| !t.is_empty())?;
+            controls().find(|(_, c)| url_path(c).rsplit('/').next() == Some(tail))
+        };
+        whole.or_else(last).map(|(i, _)| i).or_else(|| self.tracks.iter().position(|t| t.channels.is_none()))
     }
 
-    pub(crate) fn setup(&mut self, request: &Req, session: &str, allowed: &[LowerTransport]) -> Reply {
+    pub(crate) fn setup(&mut self, request: &Req, session: &str, shared: &Shared, ip: IpAddr) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
         if self.recording {
             return fail(StatusCode::MethodNotValidInThisState);
@@ -175,9 +220,17 @@ impl Recorder {
                 return fail(StatusCode::BadRequest);
             }
         };
-        let Some(offer) = transport::choose(&offers, allowed, Role::Publisher) else {
+        // UDP runs when its sockets are bound and this client can be sent to.
+        let mux = shared.udp.as_ref().filter(|mux| mux.serves(ip));
+        let running: &[LowerTransport] =
+            if mux.is_some() { &[LowerTransport::Tcp, LowerTransport::Udp] } else { &[LowerTransport::Tcp] };
+        let Some(offer) = transport::choose_among(&offers, &shared.config.transports, running, Role::Publisher) else {
             return fail(StatusCode::UnsupportedTransport);
         };
+        let over_udp = offer.lower == Some(LowerTransport::Udp);
+        if self.over_udp.is_some_and(|first| first != over_udp) {
+            return fail(StatusCode::BadRequest);
+        }
         let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
         let Some(index) = self.find(&uri) else { return fail(StatusCode::NotFound) };
         // A track is set up once.
@@ -185,16 +238,37 @@ impl Recorder {
             return fail(StatusCode::BadRequest);
         }
         let taken: Vec<(u8, u8)> = self.tracks.iter().filter_map(|t| t.channels).collect();
-        let Some(channels) = transport::assign_channels(offer.channels, &taken) else {
+        // Over UDP the channels are only names for the two sockets.
+        let asked = if over_udp { None } else { offer.channels };
+        let Some(channels) = transport::assign_channels(asked, &taken) else {
             return fail(StatusCode::BadRequest);
         };
+        let carried_clock = self
+            .tracks
+            .get(index)
+            .and_then(|t| t.carried.as_ref())
+            .map(|c| (self.published.len(), c.announced.spec.clock_rate));
+        let header = match (over_udp, mux, offer.client_ports) {
+            (true, Some(mux), Some(client_ports)) => {
+                let leg = self.udp.get_or_insert_with(|| PublisherLeg::new(mux.clone()));
+                // The datagrams are believed from the address of this
+                // connection, whatever a `destination=` says.
+                if let Err(status) = leg.setup(ip, client_ports, carried_clock) {
+                    return fail(status);
+                }
+                transport::udp_record_answer(client_ports, mux.ports())
+            }
+            // UDP without ports to send from is no offer.
+            (true, _, _) => return fail(StatusCode::BadRequest),
+            (false, _, _) => transport::tcp_answer(channels, None, Role::Publisher),
+        };
+        self.over_udp = Some(over_udp);
         let Some(track) = self.tracks.get_mut(index) else { return fail(StatusCode::NotFound) };
         track.channels = Some(channels);
         // A media that is not carried is set up and heard no further.
         if track.carried.is_some() {
             self.published.push(index);
         }
-        let header = transport::tcp_answer(channels, None, Role::Publisher);
         reply(request, StatusCode::Ok).header(TRANSPORT, header).header(SESSION, session).build(Vec::new())
     }
 
@@ -221,7 +295,11 @@ impl Recorder {
         }
         self.sink = Some(sink);
         self.recording = true;
+        self.recording_since = Some(Instant::now());
         self.deadline = None;
+        if let Some(leg) = &mut self.udp {
+            leg.start();
+        }
         reply(request, StatusCode::Ok).header(SESSION, session).build(Vec::new())
     }
 
@@ -235,24 +313,130 @@ impl Recorder {
             .iter()
             .position(|&i| self.tracks.get(i).and_then(|t| t.channels).map(|c| c.0) == Some(channel))
         else {
+            // The odd channel of a track carries its sender reports, which
+            // date it against the others.
+            let Some(position) = self
+                .published
+                .iter()
+                .position(|&i| self.tracks.get(i).and_then(|t| t.channels).map(|c| c.1) == Some(channel))
+            else {
+                return;
+            };
+            if let Some((_, info)) = crate::udp::sender_report(packet, std::time::Instant::now()) {
+                if self.tcp_senders.len() <= position {
+                    self.tcp_senders.resize(position + 1, None);
+                }
+                if let Some(slot) = self.tcp_senders.get_mut(position) {
+                    *slot = Some(info);
+                }
+            }
             return;
         };
+        self.depacketize(position, packet);
+    }
+
+    /// One RTP packet of the track at `position` in the publication, in order.
+    fn depacketize(&mut self, position: usize, packet: &[u8]) {
         let Some(carried) =
             self.published.get(position).and_then(|&i| self.tracks.get_mut(i)).and_then(|t| t.carried.as_mut())
         else {
             return;
         };
         let Ok(track_id) = u8::try_from(position) else { return };
+        let clock_rate = carried.announced.spec.clock_rate.get();
+        if self.first_rtp.len() <= position {
+            self.first_rtp.resize(position + 1, None);
+        }
+        if let Some(slot @ None) = self.first_rtp.get_mut(position) {
+            *slot = crate::udp::rtp_header(packet).map(|(_, timestamp, _)| timestamp);
+        }
         self.scratch.clear();
-        if carried.depacketizer.push(packet, &mut self.scratch).is_err() {
+        if let Err(error) = carried.depacketizer.push(packet, &mut self.scratch) {
+            if self.errors == 0 {
+                tracing::debug!(%error, "rtsp: first depacketization error of a publication");
+            }
             self.errors += 1;
         }
         let Some(sink) = &self.sink else { return };
         for frame in self.scratch.drain(..) {
-            if sink.publish(Frame::new(track_id, frame.pts, frame.keyframe, frame.data)).is_err() {
+            let mut published = Frame::new(track_id, frame.pts, frame.keyframe, frame.data);
+            if let Some(Some(first)) = self.first_rtp.get(position) {
+                // The RTP time of this frame: the first packet's and its distance.
+                let rtp = first.wrapping_add(frame.pts as u32);
+                let sender = match &self.udp {
+                    Some(leg) => leg.sender(position),
+                    None => self.tcp_senders.get(position).copied().flatten(),
+                };
+                published.received =
+                    self.dating.received(position, sender.as_ref(), rtp, clock_rate, published.received);
+            }
+            if sink.publish(published).is_err() {
                 self.errors += 1;
             }
         }
+    }
+
+    /// The next datagram of a publisher over UDP; pending for any other.
+    pub(crate) async fn next_datagram(&mut self) -> Datagram {
+        match &mut self.udp {
+            Some(leg) => match leg.next().await {
+                Some(datagram) => datagram,
+                None => std::future::pending().await,
+            },
+            None => std::future::pending().await,
+        }
+    }
+
+    /// A datagram of a publisher over UDP: put in sequence, then depacketized.
+    pub(crate) fn on_datagram(&mut self, datagram: Datagram) {
+        if !self.recording {
+            return;
+        }
+        let Some(buffer) = self.udp.as_mut().and_then(|leg| leg.reorder(datagram.track)) else { return };
+        let mut ordered = std::mem::take(&mut self.ordered);
+        buffer.push(datagram.seq, datagram.packet, datagram.at, &mut ordered);
+        for packet in ordered.drain(..) {
+            self.depacketize(datagram.track, &packet);
+        }
+        self.ordered = ordered;
+    }
+
+    /// Lets go of the packets the reorder buffers have held long enough.
+    pub(crate) fn flush_due(&mut self) {
+        let Some(leg) = self.udp.as_mut() else { return };
+        let now = std::time::Instant::now();
+        let mut due = Vec::new();
+        for (position, buffer) in leg.buffers() {
+            let mut out = Vec::new();
+            buffer.flush_due(now, &mut out);
+            due.extend(out.into_iter().map(|packet| (position, packet)));
+        }
+        for (position, packet) in due {
+            self.depacketize(position, &packet);
+        }
+    }
+
+    /// When the oldest packet a reorder buffer holds must be let go.
+    pub(crate) fn reorder_deadline(&self) -> Option<Instant> {
+        self.udp.as_ref().and_then(PublisherLeg::deadline).map(Instant::from_std)
+    }
+
+    /// When a publisher over UDP that sends nothing has ended.
+    pub(crate) fn silent_at(&self) -> Option<Instant> {
+        let leg = self.udp.as_ref()?;
+        let since = self.recording_since?;
+        let heard = leg.last_heard().map(Instant::from_std).map_or(since, |at| at.max(since));
+        heard.checked_add(SILENCE)
+    }
+
+    /// Cancelled when a publisher over UDP says goodbye.
+    pub(crate) fn udp_goodbye(&self) -> Option<CancellationToken> {
+        self.udp.as_ref().map(PublisherLeg::goodbye)
+    }
+
+    /// When the publisher was last heard on UDP.
+    pub(crate) fn last_udp_heard(&self) -> Option<Instant> {
+        self.udp.as_ref().and_then(PublisherLeg::last_heard).map(Instant::from_std)
     }
 }
 

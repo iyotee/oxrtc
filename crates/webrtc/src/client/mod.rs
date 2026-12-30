@@ -37,6 +37,7 @@ pub(crate) mod keyframe;
 mod limits;
 mod offer;
 mod params;
+mod relay;
 mod remote;
 pub(crate) mod session;
 pub(crate) mod stats;
@@ -67,6 +68,8 @@ use crate::socket::bind_udp;
 #[derive(Debug, Clone)]
 pub struct WebRtcClient {
     slots: Arc<Slots>,
+    /// Roots of a `turns:` server besides the system's.
+    turn_roots: Arc<Vec<Vec<u8>>>,
 }
 
 impl Default for WebRtcClient {
@@ -79,7 +82,15 @@ impl WebRtcClient {
     /// A connector of at most `max_sessions` sessions at once
     /// (`webrtc.max_pull_sessions`).
     pub fn new(max_sessions: usize) -> Self {
-        Self { slots: Slots::new(max_sessions) }
+        Self { slots: Slots::new(max_sessions), turn_roots: Arc::default() }
+    }
+
+    /// Also trusts `roots` (DER certificates) for a `turns:` server: a relay
+    /// with a certificate of its own, as the tests' one has.
+    #[must_use]
+    pub fn trusting_turn_roots(mut self, roots: Vec<Vec<u8>>) -> Self {
+        self.turn_roots = Arc::new(roots);
+        self
     }
 
     /// Sessions open now.
@@ -188,6 +199,7 @@ impl PeerConnector for WebRtcClient {
         cancel: CancellationToken,
     ) -> Result<Box<dyn PeerSession>, PeerError> {
         let slot = self.slots.reserve()?;
+        let cancel = cancel.child_token();
         let (socket, bound) = bind(&config)?;
         let local = hosts(bound, &config)?;
         // `ice=relay`: the peer is never dialled from an address of this side.
@@ -196,15 +208,28 @@ impl PeerConnector for WebRtcClient {
         let tcp_only = hosts.is_empty() && !tcp.is_empty();
         let tcp_after = config.timeouts.tcp_after;
         let links = TcpLinks::new(tcp.clone(), local.restricted);
+        let tls = (!self.turn_roots.is_empty()).then(|| Arc::new(oxrtc_net::Tls::new(self.turn_roots.to_vec())));
+        let servers = relay::Servers::new(&config.ice_servers, tls.as_ref(), &cancel);
+        if relay_only && !servers.as_ref().is_some_and(relay::Servers::has_relay) {
+            return Err(PeerError::Unsupported(
+                "ice=relay needs a usable turn: or turns: server (webrtc.ice_servers or #ice_servers=)".to_owned(),
+            ));
+        }
+        let gather_for = config.timeouts.stun_gather;
         let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         let (candidates_tx, candidates) = mpsc::channel::<LocalCandidate>(MAX_CANDIDATES_PER_SESSION + 1);
         let (connected_tx, connected) = watch::channel(None);
         let (ended_tx, ended) = watch::channel(None);
         let shared = Arc::new(Shared::default());
-        let cancel = cancel.child_token();
+        let socket = Arc::new(socket);
+        if let Some(servers) = &servers {
+            servers.start(&socket, str0m::crypto::from_feature_flags().sha1_hmac_provider);
+        }
         let requests = sink.keyframe_requests();
         let engine = Engine::new(config, sink, hosts, tcp.clone(), candidates_tx, connected_tx, shared.clone());
         tokio::spawn(io::run(io::Task {
+            servers,
+            gather_for,
             engine,
             commands,
             socket,

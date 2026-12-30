@@ -112,6 +112,10 @@ fn required(check: &Check, pattern: &str, path: &str, query: &Query) -> Option<R
     if check.when_query.is_some_and(|key| query.first(key).is_none()) {
         return None;
     }
+    let no_source = query.first("src").is_none_or(str::is_empty);
+    if no_source && check.unless_alone.is_some_and(|key| query.first(key).is_some()) {
+        return None;
+    }
     let subject = match check.name {
         Name::None => Subject::None,
         Name::Query(key) => Subject::Named(query.first(key).unwrap_or_default().to_owned()),

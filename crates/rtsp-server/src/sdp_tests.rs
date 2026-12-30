@@ -127,12 +127,16 @@ fn a_track_dated_on_a_grid_is_announced_at_the_grid_whatever_fills_it() {
 }
 
 #[test]
-fn a_published_jpeg_is_refused() {
-    // The server sends Motion JPEG and has no depacketizer for it.
+fn a_published_jpeg_is_carried_on_its_static_type_with_or_without_an_rtpmap() {
     let sdp = describe(&[TrackInfo::video(Codec::Jpeg), TrackInfo::audio(Codec::Pcma, 8000, 1)], None, None, None);
     let announced = parse_announce(&sdp, 8).unwrap();
-    assert_eq!(announced.len(), 1);
-    assert_eq!(announced[0].info.codec, Codec::Pcma);
+    assert_eq!(announced.len(), 2);
+    assert_eq!(announced[0].info.codec, Codec::Jpeg);
+    // FFmpeg writes `m=video 0 RTP/AVP 26` and nothing else for it.
+    let bare = b"v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 26\r\na=control:streamid=0\r\n";
+    let announced = parse_announce(bare, 8).unwrap();
+    assert_eq!(announced[0].info.codec, Codec::Jpeg);
+    assert_eq!(announced[0].info.clock_rate, 90_000);
 }
 
 #[test]
@@ -168,5 +172,6 @@ a=control:streamid=0\r\nm=audio 0 RTP/AVP 8\r\na=control:streamid=1\r\nm=applica
 /// panicked the connection task.
 #[test]
 fn a_malformed_line_before_a_session_line_is_refused() {
+    // Put right: the stray line goes, and with no media there is nothing to carry.
     assert!(parse_announce(b"v=0\r\nbad\r\nc=IN IP4 0.0.0.0\r\n", 8).is_err());
 }

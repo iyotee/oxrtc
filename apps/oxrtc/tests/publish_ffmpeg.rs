@@ -46,6 +46,11 @@ enum Media {
 
 /// An FFmpeg that publishes a test picture (a keyframe a second) into `url`, until killed.
 fn publisher(tools: &Tools, url: &str, media: Media) -> Child {
+    publisher_over(tools, url, media, "tcp")
+}
+
+/// [`publisher`] with its media over `transport`.
+fn publisher_over(tools: &Tools, url: &str, media: Media, transport: &str) -> Child {
     let mut args: Vec<&str> =
         vec!["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25"];
     args.extend(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]);
@@ -60,7 +65,7 @@ fn publisher(tools: &Tools, url: &str, media: Media) -> Child {
         Media::H264Aac => args.extend(["-c:a", "aac", "-b:a", "64k"]),
         Media::H265Opus => args.extend(["-c:a", "libopus", "-ac", "2"]),
     }
-    args.extend(["-t", "120", "-rtsp_transport", "tcp", "-f", "rtsp", url]);
+    args.extend(["-t", "120", "-rtsp_transport", transport, "-f", "rtsp", url]);
     Command::new(&tools.ffmpeg)
         .args(&args)
         .stdin(Stdio::null())
@@ -101,8 +106,12 @@ async fn until(what: &str, within: Duration, mut check: impl AsyncFnMut() -> boo
 
 /// FFmpeg reads `url` for two seconds and copies it to nowhere.
 async fn reads(tools: &Tools, url: &str) -> (bool, String) {
+    reads_over(tools, url, "tcp").await
+}
+
+async fn reads_over(tools: &Tools, url: &str, transport: &str) -> (bool, String) {
     let output = Command::new(&tools.ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp"])
+        .args(["-hide_banner", "-loglevel", "error", "-rtsp_transport", transport])
         .args(["-i", url, "-t", "2", "-c", "copy", "-f", "null", "-"])
         .stdin(Stdio::null())
         .kill_on_drop(true)
@@ -233,6 +242,42 @@ async fn h265_and_opus_are_carried_and_a_viewer_without_h265_gets_h264() {
     assert_eq!(played.status, 201, "{played:?}");
     assert!(played.connected && played.video_frames >= 40, "{played:?}");
     assert_eq!(played.codecs, vec![Codec::H264], "the H.264 of the owner's decision D57: {played:?}");
+    let _ = ffmpeg.kill().await;
+    drop(app);
+}
+
+/// F13S3: the same publication with its media over UDP, read over both
+/// transports of RTSP and by a WHEP viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h265_and_opus_published_over_udp_are_read_over_tcp_udp_and_webrtc() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let encoders = Command::new(&tools.ffmpeg).args(["-hide_banner", "-encoders"]).output().await.unwrap();
+    let encoders = String::from_utf8_lossy(&encoders.stdout).into_owned();
+    if !encoders.contains("libx265") || !encoders.contains("libopus") {
+        return skip("this FFmpeg has no libx265 or libopus");
+    }
+    let text =
+        config(&tools, "streams").replace("  publish: streams", "  udp_listen: \"127.0.0.1:0\"\n  publish: streams");
+    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    let addrs = app.addresses();
+    let (api, rtsp) = (addrs.api, addrs.rtsp);
+    let url = format!("rtsp://{PUBLISH_USER}:{PUBLISH_PASS}@{rtsp}/cam");
+    // FFmpeg's `udp` fails on a 461 rather than falling back: what plays went over UDP.
+    let mut ffmpeg = publisher_over(&tools, &url, Media::H265Opus, "udp");
+    until("the stream is published", Duration::from_secs(30), async || {
+        listing(api, "cam").await["sources"][0]["state"] == "publishing"
+    })
+    .await;
+    let read_url = format!("rtsp://{rtsp}/cam");
+    assert_eq!(codecs(&tools, &read_url).await, "hevc,opus");
+    for transport in ["tcp", "udp"] {
+        let (ok, err) = reads_over(&tools, &read_url, transport).await;
+        assert!(ok, "read over {transport}: {err}");
+    }
+    let played = whep::play(api, (USER, PASS), "cam", false, 40, Duration::from_secs(40)).await;
+    assert!(played.connected && played.video_frames >= 40, "{played:?}");
+    assert_eq!(played.codecs, vec![Codec::H264], "{played:?}");
+    assert!(ffmpeg.try_wait().unwrap().is_none(), "the publisher is still publishing");
     let _ = ffmpeg.kill().await;
     drop(app);
 }

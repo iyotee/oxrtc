@@ -4042,6 +4042,13 @@
           "minimum": 1,
           "type": "integer"
         },
+        "pull_tcp_after_ms": {
+          "default": 2000,
+          "description": "how long a pulled WebRTC source tries UDP before it also connects to the peer's ICE-TCP candidates",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "pull_tracks_timeout_ms": {
           "default": 2000,
           "description": "how long a pulled session waits for its tracks",

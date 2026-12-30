@@ -151,6 +151,25 @@ async fn bitstreams_are_told_from_their_first_bytes_on_the_sniffing_route() {
 }
 
 #[tokio::test]
+async fn a_wav_and_an_h265_push_are_read_back_over_rtsp() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let app = App::start(&parse(&config(&tools, "")).unwrap().0, None).await.unwrap();
+    let (api, rtsp) = (app.addresses().api, app.addresses().rtsp);
+    // FFmpeg's `-f wav` into a socket (a data chunk of unknown length) and `-f hevc`.
+    let sound = ["-vn", "-c:a", "pcm_s16le"];
+    let sender = push(&tools, 6, &sound, "wav", &format!("http://{api}/api/stream?dst=cam"), true);
+    feeding(api, "cam", 15).await;
+    assert_eq!(probe_codecs(&tools, &format!("rtsp://{rtsp}/cam")).await, ["pcm_s16be"]);
+    assert!(finished(sender).await.0);
+    let video = ["-an", "-c:v", "libx265", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p"];
+    let sender = push(&tools, 8, &video, "hevc", &format!("http://{api}/api/stream?dst=other"), true);
+    feeding(api, "other", 20).await;
+    assert_eq!(probe_codecs(&tools, &format!("rtsp://{rtsp}/other")).await, ["hevc"]);
+    assert!(finished(sender).await.0);
+    assert!(app.shutdown().await);
+}
+
+#[tokio::test]
 async fn a_sender_is_told_why_it_was_refused() {
     let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
     // Off by default: 403 naming the key.

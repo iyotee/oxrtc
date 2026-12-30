@@ -422,11 +422,11 @@ and the log says a signed URL expires. Nothing signs a URL yet (WS4).
 | `#dtls_fingerprint=sha256:<hex>` | none | the one certificate the peer's DTLS may present |
 | `#stun_timeout=N`, `#handshake_timeout=N`, `#tracks_timeout=N` | 5, 10, 2 | MediaMTX's three timeouts, in whole seconds 1 to 120: how long a reflexive candidate may take to gather, how long ICE and DTLS may take to connect, how long the tracks may take to be known. go2rtc has none. The defaults are `webrtc.pull_stun_timeout_ms`, `pull_handshake_timeout_ms` and `pull_tracks_timeout_ms` (CONFIGURATION.md) |
 | `#trickle=auto\|0\|1` | `auto` | `0` sends a complete offer (go2rtc's way), `1` sends it at once and trickles (MediaMTX's), `auto` is the dialect's own |
-| `#ice=all\|relay` | `all` | `relay` only dials through a TURN server: the peer's own address is never used |
+| `#ice=all\|relay` | `all` | `relay` never dials from an address of this side. The client does not allocate on a TURN server yet, so a `relay` source cannot connect (ROADMAP, F29) |
 | `#candidates=strict\|any` | `strict` | `strict` admits only the candidates whose address class the signalling host's own allows (a public peer cannot make this server probe a private address); `any` admits all |
 | `#media=video\|audio\|video,audio` | both | as for `rtsp://` |
 | `#codecs=<list>` | all | restricts the codecs offered: `h264`, `h265`, `opus`, `pcma`, `pcmu`; refused when with `#media` it leaves nothing to pull |
-| `#ice_servers=<json>` | none | this source's own servers, after `webrtc.ice_servers`: `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
+| `#ice_servers=<json>` | none | read and checked, not used by the client yet (it gathers host candidates only; ROADMAP, F29): this source's own servers, after `webrtc.ice_servers`: `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
 | `#client_id=<id>` | none | the identity a signalling service asks for |
 | `#username=`, `#password=` | none | `#format=milestone`: the XProtect login (required; percent-decoded, `%23` is a `#`); the password is `***` in every listing |
 | `#cameraId=`, `#streamId=` | none | `#format=milestone`: the camera (required) and its stream |
@@ -804,7 +804,7 @@ The exchange of Home Assistant 2026.11.3 (`components/camera/webrtc.py`), record
 | step | what oxrtc sends or reads |
 |---|---|
 | 1 | `camera/capabilities` must list `web_rtc` (else the mode is refused naming what the camera offers) |
-| 2 | `camera/webrtc/get_client_config {entity_id}`: the ICE servers Home Assistant hands its browsers join `webrtc.ice_servers` (only `stun:`, `stuns:`, `turn:`, `turns:` URLs are kept, at most 8 servers of 8 URLs; a TURN credential is a secret and never shown), and a named `dataChannel` is opened in the offer as its `application` line (Nest, Ring and Matter cameras need it; the channel is opened and its messages are ignored) |
+| 2 | `camera/webrtc/get_client_config {entity_id}`: the ICE servers Home Assistant hands its browsers are read into the session's configuration beside `webrtc.ice_servers` - the client gathers host candidates only for now, so neither list is used (ROADMAP, F29) - (only `stun:`, `stuns:`, `turn:`, `turns:` URLs are kept, at most 8 servers of 8 URLs; a TURN credential is a secret and never shown), and a named `dataChannel` is opened in the offer as its `application` line (Nest, Ring and Matter cameras need it; the channel is opened and its messages are ignored) |
 | 3 | the offer: picture and sound, receive only, with **every host candidate already in the SDP** and sent at once. go2rtc's `hass://` waits for ICE gathering to finish before it sends anything |
 | 4 | `camera/webrtc/offer {entity_id, offer}` is a subscription: a null result, then the events `session` (the id the candidates name), `answer` (applied: at most 64 KiB), `candidate` (handed to the engine: at most 32 per session, the engine's own admission refuses a class of address that Home Assistant's address is not in), `error` (`webrtc_offer_failed`: `Declined` with Home Assistant's message) |
 | 5 | this side's own candidates found after the offer go with `camera/webrtc/candidate {entity_id, session_id, candidate}` (at most 32); an empty candidate ends them |

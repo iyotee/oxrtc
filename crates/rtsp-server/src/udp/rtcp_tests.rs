@@ -101,3 +101,40 @@ fn a_long_compound_is_read_up_to_the_bound() {
     }
     assert_eq!(parse(&compound).len(), MAX_PACKETS);
 }
+
+#[test]
+fn the_report_sent_to_a_publisher_reads_back_as_a_report_with_its_block() {
+    use oxrtc_depacketize::reception::Block;
+    let block = Block {
+        fraction_lost: 25,
+        cumulative_lost: -3,
+        highest_seq: 65537,
+        jitter: 720,
+        last_sr: 0x5678_9abc,
+        delay_since_sr: 32768,
+    };
+    let packet = super::receiver_report(0x1111, 0x2222, &block);
+    assert_eq!(packet.len() % 4, 0);
+    let got = parse(&packet);
+    let Some(Packet::Report { reporter: 0x1111, blocks }) = got.first() else { panic!("{got:?}") };
+    let read = blocks.first().unwrap();
+    assert_eq!((read.source, read.fraction_lost, read.cumulative_lost), (0x2222, 25, -3));
+    assert_eq!((read.highest_seq, read.jitter), (65537, 720));
+    // The SDES that follows is a packet of its own and is skipped as one.
+    assert_eq!(got.len(), 1);
+    // Its length field covers exactly what follows the report.
+    assert_eq!(packet.get(32), Some(&0x81));
+    assert_eq!(packet.get(33), Some(&202));
+    let words = usize::from(u16::from_be_bytes([packet[34], packet[35]]));
+    assert_eq!(32 + (words + 1) * 4, packet.len());
+}
+
+#[test]
+fn a_sender_report_gives_its_ntp_and_rtp_times() {
+    let mut packet = vec![0x80, 200, 0, 6];
+    for word in [5u32, 111, 222, 333, 0, 0] {
+        packet.extend_from_slice(&word.to_be_bytes());
+    }
+    let got = parse(&packet);
+    assert!(got.contains(&Packet::Sender { ssrc: 5, ntp_seconds: 111, ntp_fraction: 222, rtp: 333 }), "{got:?}");
+}

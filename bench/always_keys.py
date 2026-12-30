@@ -142,9 +142,12 @@ def validate(data: dict, count: int, camera_list, profiles: list, layout: str, e
         raise error(f"unknown always keys {sorted(unknown)}")
     if layout != "plain":
         raise error("always is for the plain layout: the real cameras are not ours to cut")
-    for key in ("family", "ingest", "stall", "record", "playback"):
+    for key in ("family", "stall", "record", "playback"):
         if data.get(key) not in (None, False):
             raise error(f"always is for the WebRTC viewers and RTSP readers of a camera that goes away: no {key}")
+    # A camera that publishes over RTSP may stay available while it is away (AA05); no other ingest does.
+    if any(g.get("protocol") != "rtsp" for g in data.get("ingest") or []):
+        raise error("always with ingest is for cameras that publish over RTSP (AA05)")
     always = normalize(data)
     camera_list({"cameras": always["cameras"]}, count)
     if not isinstance(raw.get("sub", False), bool) or not isinstance(raw.get("hold", False), bool):

@@ -1,11 +1,25 @@
 id: AA04
 title: A flapping camera - up 10 s, down 10 s for three minutes, and a viewer and a reader that never reconnect
 measures: [always-available]
-status: not-implemented
-reason: >
-  needs oxrtc's always_available section (F24 core A4 and the cutover of F24A2/A3); F24B3 writes the faults and
-  flips it to ready.
+status: ready
 notes: >
-  The camera is up for 10 s and down for 10 s, nine cycles. One WebRTC viewer and one RTSP reader never reconnect.
-  Measured: pictures shown twice (a stale keyframe presented again), decoder errors, the sound's offset from the
-  picture at each cutover (the beep and the flash: bench/clients/whep_probe.mjs), the connections lost, the bytes sent.
+  One 1920x1080 H.264 camera at 25 fps, a keyframe a second, with A-law sound, cut for 10 s of every 20 s, nine
+  times. One WebRTC viewer and one RTSP reader never reconnect. Measured, per outage and averaged over the nine:
+  camera pictures shown twice (a stale keyframe presented again), the slate's arrival and the camera's return,
+  the longest wait for a new picture, the worst offset between the beep and the flash in the 5 s after the
+  camera's return (clients/whep_probe.mjs hears the beep, browser.av_offsets pairs it); over the run, decoder
+  errors, connections lost (0 expected) and the bytes the viewer received. Contenders as AA01: oxrtc
+  (always_available), MediaMTX (alwaysAvailable), go2rtc (frozen), oxrtc without the section
+  (OXRTC_BENCH_ALWAYS_AVAILABLE=0). MediaMTX shows its slate only after the silent camera's `readTimeout` (10 s,
+  measured in F24B2), so a 10 s outage may show none: its row says so, it is not ranked away.
+duration_s: 195
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+always: {cameras: all}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: false}
+rtsp:
+  - {cameras: all, per_camera: 1}
+faults:
+  - {at_s: 10, cameras: all, down_s: 10, every_s: 20, times: 9}
