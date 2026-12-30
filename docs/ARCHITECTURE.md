@@ -692,6 +692,18 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   gives the stream's start timeout (what its readers wait for tracks) and
   `close_after` (the idle grace of its sources). No I/O here: the web-hook engine
   of `oxrtc-hooks` implements it.
+- **A stream's demand told to the application** (`demand_events.rs`, D232, F23 HKC2):
+  `DemandObserver`, set once on the hub (`Hub::set_demand_observer`), hears
+  `demand(stream)` when the stream's consumers go from 0 to 1 (a reader or a
+  preload; the sources of a stream count into one clock, made by the hub) and
+  `undemand(stream, reason)` once they stayed at 0 for the stream's close-after
+  time (the gate's `close_after`, else the sources' idle grace): `idle`; at once
+  with `timeout` when a reader of a gated stream gave up waiting; `closed` when the
+  stream is removed. A reader back inside the time cancels the `undemand` and
+  announces nothing. The event is told before the gate is asked and the `undemand`
+  before the source stops, as MediaMTX orders `runOnDemand` and `runOnUnDemand`.
+  `oxrtc-hooks::demand::DemandEvents` turns both into `stream.demand` and
+  `stream.undemand` on the engine.
 - **JPEG pictures** (`jpeg.rs`, M5 F5, D46): what every Motion JPEG egress reads
   from a picture's markers (ITU-T T.81 annex B) - its size and whether it
   carries Huffman tables (`header`), the standard tables of annex K.3 written

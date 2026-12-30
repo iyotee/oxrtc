@@ -32,6 +32,7 @@ pub mod children;
 pub mod codec_params;
 mod codec_params_check;
 pub mod derived;
+pub mod demand_events;
 pub mod driver;
 pub mod error;
 pub mod eviction;
@@ -110,6 +111,7 @@ pub use gap::{
     ForcedGap, GapCause, GapConfig, GapError, GapFile, GapForce, GapFrame, GapMaker, GapRequest, GapResolver, GapRun,
     GapText, MAX_FORCE, NoGapMaker, Shape,
 };
+pub use demand_events::{DemandObserver, UndemandReason};
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot, UdpDetail};
