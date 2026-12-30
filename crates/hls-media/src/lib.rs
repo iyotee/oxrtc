@@ -21,6 +21,12 @@
 //! | `fLaC` | FLAC with STREAMINFO of `dfLa` | |
 //! | `encv`, `enca` | the original format of `frma` | [`Protection`] says the scheme and the `tenc` defaults |
 //!
+//! The **media fragments** that follow it are read by [`FragmentReader`]: `moof` and `mdat`
+//! pairs (a segment, an LL-HLS part, or parts concatenated) into the core's frames, the NAL
+//! length prefix rewritten to four bytes, times exact on the core's clock, a segment cut by a
+//! stall read up to the cut ([`FragmentEvent::Truncated`]). Bounded by [`MAX_SEGMENT_BYTES`],
+//! [`MAX_SAMPLE_BYTES`], [`MAX_FRAGMENT_SAMPLES`] and [`MAX_FRAGMENTS`].
+//!
 //! Everything is bounded and nothing panics on input: [`MAX_INIT_BYTES`],
 //! [`MAX_TRACKS`], [`MAX_DEPTH`].
 #![forbid(unsafe_code)]
@@ -30,18 +36,32 @@ mod audio_config;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod build;
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod build_frag;
 mod entry;
 mod error;
+mod fragment;
+mod fragment_state;
 mod init;
+mod moof;
 mod nal_config;
 mod protection;
+mod rescale;
+mod sample;
+mod segment;
 mod track_info;
 mod unsupported;
 
 pub use audio_config::{Esds, FlacConfig, OpusConfig, parse_dfla, parse_dops, parse_esds};
 pub use entry::Entry;
 pub use error::InitError;
+pub use fragment::{
+    EncryptedRun, EncryptedSample, FragmentEvent, FragmentReader, MAX_FRAGMENT_SAMPLES, MAX_FRAGMENTS,
+    MAX_SAMPLE_BYTES, MAX_SEGMENT_BYTES, ReadFrame, ReadStats, SegmentError, SegmentRead, SkipReason,
+};
 pub use init::{Edit, Init, InitTrack, Trex};
+pub use moof::{Aux, Known, Sample, Traf, TrafError, parse_moof};
 pub use nal_config::{AvcConfig, HevcConfig, MAX_PARAM_SET, parse_avcc, parse_hvcc};
 pub use protection::{Protection, Tenc, parse_sinf};
 pub use unsupported::{Unsupported, Why, recognised};
@@ -61,6 +81,16 @@ pub const MAX_DEPTH: usize = 16;
 #[doc(hidden)]
 pub mod fuzzing;
 
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing_segment;
+
+#[cfg(test)]
+mod fragment_limits_tests;
+#[cfg(test)]
+mod fragment_tests;
+#[cfg(test)]
+mod fuzzing_segment_tests;
 #[cfg(test)]
 mod fuzzing_tests;
 #[cfg(test)]

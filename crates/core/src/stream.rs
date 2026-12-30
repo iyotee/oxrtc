@@ -413,6 +413,14 @@ impl Stream {
         self.hub.upgrade()
     }
 
+    /// A reader gave up waiting for this stream's tracks: when the stream is
+    /// gated its demand ends at once ([`crate::demand_events`]).
+    pub(crate) fn demand_timed_out(&self) {
+        if let Some(hub) = self.hub() {
+            hub.demand_timed_out(&self.name);
+        }
+    }
+
     /// How long a reader waits for this stream's tracks, and how long in all
     /// while a source of it is still starting: the limits' pair, or the
     /// gate's start timeout for both ([`crate::gate`]).
@@ -498,14 +506,22 @@ impl Stream {
     pub async fn subscribe(self: &Arc<Self>, want: &Want, tag: ConsumerTag) -> Result<Subscription, SubscribeError> {
         let registration = self.register(tag.clone())?;
         let deadline = Instant::now() + self.track_timeouts().0;
-        let picks = self.select(want, tag.feeds_transcode, deadline).await?;
+        let picks = self.select(want, tag.feeds_transcode, deadline).await.inspect_err(|error| {
+            if matches!(error, SubscribeError::NoMatchingSource) {
+                self.demand_timed_out();
+            }
+        })?;
         Ok(Subscription::new(self.clone(), picks, registration, deadline, tag))
     }
 
     /// Holds the sources `want` selects open, without reading them.
     pub async fn preload(self: &Arc<Self>, want: &Want) -> Result<Preload, SubscribeError> {
         let registration = self.register(ConsumerTag::new("preload"))?;
-        let picks = self.select(want, false, Instant::now() + self.track_timeouts().0).await?;
+        let picks = self.select(want, false, Instant::now() + self.track_timeouts().0).await.inspect_err(|error| {
+            if matches!(error, SubscribeError::NoMatchingSource) {
+                self.demand_timed_out();
+            }
+        })?;
         Ok(Preload { _picks: picks, _registration: registration })
     }
 

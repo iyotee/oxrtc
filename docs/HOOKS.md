@@ -65,6 +65,20 @@ works the day its lane lands.
 | `config.applied` | (none) | a configuration was applied (names of the keys only) | configuration |
 | `external.<name>` | (none) | `POST /api/events`; `<name>` is 1 to 64 of `a-z`, `0-9`, `_`, `-` | the API |
 
+### Demand: `stream.demand` and `stream.undemand`
+
+The core counts the consumers of a stream across its sources (a reader, a
+preload). `stream.demand` (`data` is empty) is sent when the count goes from 0
+to 1, before a gate wakes the camera; `stream.undemand` is sent once the count
+stayed at 0 for the stream's close-after time (`hooks.gates.<n>.close_after`,
+else the sources' idle grace), before the sources stop. `data.reason` says why:
+`idle` (the time ran out), `timeout` (a reader of a gated stream gave up waiting
+for its tracks: sent at once, as MediaMTX sends `runOnUnDemand` at its start
+timeout; the camera stays awake until the close-after time) or `closed` (the
+stream was removed). A reader back inside the time cancels the `undemand` and
+sends no second `demand`; the first reader after a `timeout` or an `idle` sends
+one. Unlike MediaMTX, every stream has them, not only an on-demand publisher.
+
 MediaMTX has thirteen hook keys (`runOnReady` and `runOnNotReady` are
 deprecated spellings of `runOnAvailable` and `runOnUnavailable`); every one
 has an event above, and 24 events have no MediaMTX hook at all.
