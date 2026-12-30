@@ -131,6 +131,19 @@ pub fn sdp_fragment(data: &[u8]) -> Result<(), String> {
             if fragment.ufrag.as_deref().is_some_and(str::is_empty) {
                 return Err("an empty user name fragment".into());
             }
+            // What a restart writes into the session's offer: checked credentials only, on
+            // lines of their own, and none of the candidates of before.
+            if let Some(ufrag) = fragment.ufrag.as_deref()
+                && let Ok((ufrag, pwd)) = crate::restart::credentials(ufrag, fragment.pwd.as_deref())
+            {
+                let again = crate::restart::with_credentials(text, ufrag, pwd);
+                if again.lines().any(|l| l.trim_start().starts_with("a=candidate:")) {
+                    return Err("a candidate of before the restart".into());
+                }
+                if again.lines().count() > text.lines().count() {
+                    return Err("the credentials added lines".into());
+                }
+            }
         }
         Err(crate::ResourceError::BadFragment(_)) => {}
         Err(other) => return Err(format!("a fragment refused as {other:?}")),

@@ -195,3 +195,72 @@ pub fn registry_for(families: &[&'static str], make: impl Fn() -> Stub + Send + 
     }
     Arc::new(registry)
 }
+
+async fn free_port() -> u16 {
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    socket.local_addr().unwrap().port()
+}
+
+/// What a pump on a socket FFmpeg serves gave.
+pub struct Served {
+    /// The frames a subscriber of the stream got.
+    pub frames: Vec<(i64, Bytes)>,
+    /// How long the first one took.
+    pub first: Duration,
+    /// How the source ended.
+    pub result: Result<(), SourceError>,
+    /// The frames the pump published.
+    pub published: u64,
+}
+
+/// Runs a pump on a TCP socket an FFmpeg started with `args` (its input and
+/// its output form, not its address) listens on and writes to, to the end.
+pub async fn served(ffmpeg: &std::path::Path, args: &[&str], format: Option<Format>) -> Served {
+    let port = free_port().await;
+    let url = format!("tcp://127.0.0.1:{port}?listen=1");
+    let mut all = vec!["-hide_banner", "-loglevel", "error"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["-y", &url]);
+    let mut child = tokio::process::Command::new(ffmpeg)
+        .args(&all)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let waiting = tokio::time::Instant::now();
+    let socket = loop {
+        match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+            Ok(socket) => break socket,
+            Err(_) if waiting.elapsed() < Duration::from_secs(60) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => panic!("FFmpeg never listened on {port}: {error}"),
+        }
+    };
+    let pump = Pump::new(Arc::new(Registry::builtin()));
+    let factory = Arc::new(Factory::default());
+    let spec = PumpSpec { stall: Duration::from_secs(90), format, ..PumpSpec::default() };
+    let counters = pump.counters().clone();
+    let outcome = factory.add("served", pump, spec, Box::new(socket));
+    let hub = new_hub(factory);
+    let started = tokio::time::Instant::now();
+    let mut sub = subscribe(&hub, "served").await;
+    let (mut frames, mut first) = (Vec::new(), None);
+    let result = loop {
+        let ended = outcome.lock().unwrap().clone();
+        if let Some(result) = ended {
+            while let Ok(Ok(Event::Frame { frame, .. })) =
+                tokio::time::timeout(Duration::from_millis(200), sub.recv()).await
+            {
+                frames.push((frame.pts, frame.data.clone()));
+            }
+            break result;
+        }
+        if let Ok(Ok(Event::Frame { frame, .. })) = tokio::time::timeout(Duration::from_millis(50), sub.recv()).await {
+            first.get_or_insert(started.elapsed());
+            frames.push((frame.pts, frame.data.clone()));
+        }
+    };
+    let _ = child.wait().await;
+    Served { frames, first: first.unwrap_or_default(), result, published: counters.stats().frames }
+}

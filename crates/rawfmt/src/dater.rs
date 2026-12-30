@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::reader::RawError;
 use crate::sps_timing::Rate;
 
 /// The clock of video, in Hz.
@@ -32,6 +33,15 @@ const MIN_SPAN: Duration = Duration::from_millis(20);
 /// before they are put back on it (a sender that paused, a burst that was long).
 const AHEAD: Duration = Duration::from_secs(3);
 const BEHIND: Duration = Duration::from_secs(1);
+
+/// The source's `#fps=` as a rate, or why it is refused.
+pub(crate) fn fps_rate(fps: Option<(u32, u32)>) -> Result<Option<Rate>, RawError> {
+    let Some((num, den)) = fps else { return Ok(None) };
+    match Rate::new(u64::from(num), u64::from(den)) {
+        Some(rate) => Ok(Some(rate)),
+        None => Err(RawError::Protocol("the #fps= rate is outside 0.1 to 1000 pictures a second".to_owned())),
+    }
+}
 
 /// How the pictures are dated.
 #[derive(Debug)]

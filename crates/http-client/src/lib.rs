@@ -34,7 +34,6 @@ mod fetch;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
-mod multipart;
 pub mod oneshot;
 mod policy;
 mod pool;
@@ -47,14 +46,16 @@ use std::time::Duration;
 
 use http::HeaderValue;
 use oxrtc_core::spec::MAX_TIMEOUT_SECS;
+// The parser a raw socket reads too (F14, RAWF4): `crate::multipart` as before.
 use oxrtc_core::{FactoryCtx, SourceDriver, SourceFactory, SourceSpec, SpecError};
+use oxrtc_rawfmt::multipart;
 
 pub use bodies::{Bodies, Body};
 pub use client::{Client, Request, Stats, UrlCheck};
 pub use cookies::{MAX_COOKIE_BYTES, MAX_COOKIES};
 pub use driver::MAX_PICTURE_BYTES;
 pub use fetch::{MAX_HEAD_BYTES, MAX_REDIRECTS};
-pub use oneshot::{Call, CallError, CallReply, CallTls, CallerConfig, HttpCaller};
+pub use oneshot::{Call, CallError, CallReply, CallTls, CallerConfig, Fetched, HttpCaller};
 pub use policy::{OwnEndpoints, Policy};
 pub use pool::{Budget, GLOBAL, PER_ORIGIN, PER_SOURCE};
 pub use ranges::{ByteRange, ContentRange, parse_content_range};

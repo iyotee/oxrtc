@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -155,6 +157,18 @@ class Export(unittest.TestCase):
         (source / "repository.yaml").unlink()
         with self.assertRaisesRegex(addon_export.ExportError, "repository.yaml is missing"):
             self.export(source)
+
+    def test_the_digest_is_read_from_the_manifest_as_json(self):
+        # A template starting with `{{.Manifest` made Debian's buildx 0.13 print
+        # its default report instead of the digest.
+        answered = subprocess.CompletedProcess([], 0, f'{{"mediaType": "x", "digest": "{BASE}"}}\n', "")
+        with mock.patch.object(addon_export.subprocess, "run", return_value=answered) as run:
+            self.assertEqual(addon_export.registry_digest("an/image:1"), BASE)
+        self.assertEqual(run.call_args.args[0][-1], "{{json .Manifest}}")
+        refused = subprocess.CompletedProcess([], 1, "", "denied")
+        with mock.patch.object(addon_export.subprocess, "run", return_value=refused):
+            with self.assertRaisesRegex(addon_export.ExportError, "no digest for an/image:1: denied"):
+                addon_export.registry_digest("an/image:1")
 
     def test_the_command_line_reports_a_refusal_and_exits_1(self):
         errors = io.StringIO()

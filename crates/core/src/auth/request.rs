@@ -117,6 +117,11 @@ pub struct AuthRequest<'a> {
     pub session: Option<&'a str>,
     /// TLS, or a proxy that said https.
     pub secure: bool,
+    /// The `Host` the client named, when the protocol has one (an HTTP
+    /// backend asked with `extended` receives it).
+    pub host: Option<&'a str>,
+    /// The `X-Forwarded-For` of a trusted proxy, as written.
+    pub forwarded_for: Option<&'a str>,
 }
 
 impl<'a> AuthRequest<'a> {
@@ -135,6 +140,8 @@ impl<'a> AuthRequest<'a> {
             user_agent: "",
             session: None,
             secure: false,
+            host: None,
+            forwarded_for: None,
         }
     }
 

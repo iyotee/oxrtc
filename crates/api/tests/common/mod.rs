@@ -13,7 +13,9 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use base64::Engine;
 use bytes::Bytes;
-use oxrtc_api::{AnswerError, Answered, ApiState, Auth, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
+use oxrtc_api::{
+    AnswerError, Answered, ApiState, Auth, IceRestart, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+};
 use oxrtc_core::jpeg::Shape;
 use oxrtc_core::{
     BoxFuture, CancellationToken, Codec, Declared, Drivers, FactoryCtx, Frame, Hub, Limits, MediaKind, ProducerSink,
@@ -320,6 +322,8 @@ pub struct FakeAnswerer {
     pub refusal: Mutex<Option<ResourceError>>,
     /// Each `PATCH` that reached the answerer: the resource and the body.
     pub patched: Mutex<Vec<(String, String)>>,
+    /// What a `PATCH` that is taken answers: `Some` is an ICE restart.
+    pub restart: Mutex<Option<IceRestart>>,
     /// Each `DELETE` that reached it.
     pub closed: Mutex<Vec<String>>,
     /// The reason the API gave for refusing the microphone of each offer
@@ -346,6 +350,7 @@ impl FakeAnswerer {
             resource: RESOURCE.into(),
             refusal: Mutex::new(None),
             patched: Mutex::new(Vec::new()),
+            restart: Mutex::new(None),
             closed: Mutex::new(Vec::new()),
             talk_offs: Mutex::new(Vec::new()),
             mic: Mutex::new(None),
@@ -390,10 +395,15 @@ impl WebRtcAnswerer for FakeAnswerer {
         })
     }
 
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         self.patched.lock().unwrap().push((resource.clone(), fragment));
         let result = self.resource_result(&resource);
-        Box::pin(async move { result })
+        let restart = self.restart.lock().unwrap().clone();
+        Box::pin(async move { result.map(|()| restart) })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

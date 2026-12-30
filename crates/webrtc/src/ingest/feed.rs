@@ -91,8 +91,11 @@ pub(crate) fn drive(
                     feed.publication.connected();
                     want_pictures(rtc, state, feed, now, false);
                 }
+                // Not the end: a peer whose network moved comes back by a `PATCH`
+                // (ICE restart); one that does not is silent, and the session ends
+                // at `session_idle_timeout`.
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                    return Err("ice disconnected".into());
+                    debug!("ice disconnected, waiting for the publisher");
                 }
                 Event::Closed => return Err("closed by the peer".into()),
                 Event::MediaData(data) => media(&data, state, feed, now)?,

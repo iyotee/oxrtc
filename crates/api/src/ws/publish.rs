@@ -18,6 +18,7 @@ use oxrtc_core::{BoxFuture, Stream};
 
 use super::conn::Context;
 use crate::ApiState;
+use crate::backend::IceRestart;
 use crate::backend::{AnswerError, Answered, PublishError, PublishVia, ResourceError};
 
 /// What a socket's offers are for.
@@ -98,7 +99,7 @@ pub(crate) fn trickle(
     role: Role,
     resource: String,
     fragment: String,
-) -> Option<BoxFuture<'static, Result<(), ResourceError>>> {
+) -> Option<BoxFuture<'static, Result<Option<IceRestart>, ResourceError>>> {
     match role {
         Role::Viewer => state.answerer.clone().map(|answerer| answerer.trickle(resource, fragment)),
         Role::Publisher => state.publisher.clone().map(|publisher| publisher.trickle(resource, fragment)),

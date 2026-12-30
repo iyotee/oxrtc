@@ -7,12 +7,14 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod auth_transport;
 pub mod backends;
 pub mod backends_publish;
 pub mod backends_talk;
 pub mod check;
 pub mod cli;
 pub mod cli_auth;
+mod cli_auth_backend;
 pub mod cli_auth_check;
 pub mod cli_service;
 pub mod clock;

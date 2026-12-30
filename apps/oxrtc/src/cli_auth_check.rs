@@ -15,6 +15,7 @@ use oxrtc_core::auth::{Action, AuthRequest, Credentials, DenyKind, Protocol};
 
 use crate::cli::{CliError, flag_name};
 use crate::cli_auth::{AuthCommand, AuthError};
+use crate::cli_auth_backend;
 
 /// The question: which file, who, what, where from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,12 +34,17 @@ pub struct CheckArgs {
     pub ip: IpAddr,
     /// `--protocol`.
     pub protocol: Protocol,
+    /// `--query`: the raw query string the request carries (an HTTP backend is sent it).
+    pub query: String,
+    /// `--user-agent`: the client's `User-Agent` (an HTTP backend is sent it).
+    pub user_agent: String,
 }
 
 /// Reads what follows `auth check`.
 pub fn parse<I: Iterator<Item = String>>(mut args: I) -> Result<AuthCommand, CliError> {
     let (mut config, mut user, mut action, mut path, mut ip, mut protocol) =
         (None, None, None, String::new(), None, None);
+    let (mut query, mut user_agent) = (String::new(), String::new());
     let mut password_stdin = false;
     let mut seen: Vec<String> = Vec::new();
     while let Some(arg) = args.next() {
@@ -49,7 +55,7 @@ pub fn parse<I: Iterator<Item = String>>(mut args: I) -> Result<AuthCommand, Cli
             password_stdin = true;
             continue;
         }
-        if !matches!(name.as_str(), "c" | "user" | "action" | "path" | "ip" | "protocol") {
+        if !matches!(name.as_str(), "c" | "user" | "action" | "path" | "ip" | "protocol" | "query" | "user-agent") {
             return Err(CliError::Unknown(format!("--{}", name.split('=').next().unwrap_or_default())));
         }
         if seen.contains(&name) {
@@ -62,6 +68,8 @@ pub fn parse<I: Iterator<Item = String>>(mut args: I) -> Result<AuthCommand, Cli
             "user" => user = Some(value),
             "action" => action = Some(Action::parse(&value).ok_or_else(bad)?),
             "path" => path = value,
+            "query" => query = value,
+            "user-agent" => user_agent = value,
             "ip" => ip = Some(value.parse::<IpAddr>().map_err(|_| bad())?),
             _ => protocol = Some(Protocol::parse(&value).ok_or_else(bad)?),
         }
@@ -76,6 +84,8 @@ pub fn parse<I: Iterator<Item = String>>(mut args: I) -> Result<AuthCommand, Cli
         path,
         ip: ip.ok_or(missing("--ip"))?,
         protocol: protocol.ok_or(missing("--protocol"))?,
+        query,
+        user_agent,
     }))
 }
 
@@ -102,9 +112,17 @@ pub fn run(args: &CheckArgs, stdin: &mut dyn BufRead) -> Result<(bool, String), 
         (None, Some(token)) => Credentials::Token(token),
         (None, None) => Credentials::None,
     };
+    let mut request = AuthRequest::new(args.action, &args.path, args.protocol, args.ip).with_credentials(credentials);
+    request.query = &args.query;
+    request.user_agent = &args.user_agent;
+    let section = assemble::section_from_text(&text).map_err(|error| AuthError::Check(error.to_string()))?;
+    if let Some(section) = section
+        && let Some(verdict) = cli_auth_backend::check(&section, &request)?
+    {
+        return Ok(verdict);
+    }
     let options = Options { base_dir: base, ..Options::default() };
     let engine = Engine::new(built.users, Verifier::standard(), options);
-    let request = AuthRequest::new(args.action, &args.path, args.protocol, args.ip).with_credentials(credentials);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
     let explanation = runtime.block_on(engine.explain(&request));
     Ok(match explanation {

@@ -48,10 +48,12 @@ fn the_documents_name_the_formats_a_push_is_read_in() {
         (Format::H265, "H.265"),
         (Format::Adts, "ADTS"),
         (Format::Wav, "WAV"),
+        (Format::Mjpeg, "Motion JPEG"),
+        (Format::MultipartJpeg, "multipart JPEG"),
     ];
     // A reader that arrives for one of these moves it to the list above, here
     // and in the two documents.
-    let refused = [(Format::Flv, "FLV"), (Format::Y4m, "Y4M"), (Format::Mjpeg, "Motion JPEG")];
+    let refused = [(Format::Flv, "FLV"), (Format::Y4m, "Y4M")];
     let openapi = include_str!("openapi.yaml");
     let summary = openapi.lines().find(|line| line.contains("Any format this build reads")).unwrap();
     let (taken, rest) = summary.split_once("; FLV").unwrap();

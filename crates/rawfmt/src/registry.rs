@@ -48,6 +48,8 @@ impl Registry {
         registry.register(Format::Adts.family(), crate::adts::factory());
         registry.register(Format::Wav.family(), crate::wav_source::factory());
         registry.register("pcm", crate::pcm::factory());
+        registry.register(Format::Mjpeg.family(), crate::mjpeg::factory());
+        registry.register(Format::MultipartJpeg.family(), crate::mjpeg::factory());
         registry
     }
 

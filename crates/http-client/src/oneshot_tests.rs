@@ -242,3 +242,28 @@ async fn an_error_never_quotes_the_url_or_a_header() {
     let text = format!("{} {:?}", caller.call(&request).await.unwrap_err(), caller);
     assert!(!text.contains("SECRET") && !text.contains("secret-host") && !text.contains("t0k3n"), "{text}");
 }
+
+#[tokio::test]
+async fn fetch_returns_the_whole_body_and_the_etag_and_location() {
+    let reply = b"HTTP/1.1 302 Found\r\nETag: \"a\"\r\nLocation: /next\r\nContent-Length: 4000\r\n\r\n";
+    let mut bytes = reply.to_vec();
+    bytes.extend_from_slice(&[b'x'; 4000]);
+    let sink = sink(move |_| Act::Say(bytes.clone())).await;
+    let caller = HttpCaller::new(CallerConfig::default());
+    let got = caller.fetch(&call(sink.port, "/a"), 4000).await.unwrap();
+    assert_eq!(got.status, 302);
+    assert_eq!(got.etag.as_deref(), Some("\"a\""));
+    assert_eq!(got.location.as_deref(), Some("/next"));
+    assert_eq!(got.body.len(), 4000, "past the excerpt, and exactly the limit is not too long");
+    assert!(!got.too_long);
+}
+
+#[tokio::test]
+async fn fetch_says_when_a_body_is_longer_than_the_limit_and_keeps_no_more() {
+    let sink = sink(|_| Act::Say(ok(&"y".repeat(101)))).await;
+    let caller = HttpCaller::new(CallerConfig::default());
+    let got = caller.fetch(&call(sink.port, "/a"), 100).await.unwrap();
+    assert!(got.too_long);
+    assert_eq!(got.body.len(), 100);
+    assert_eq!(caller.idle_connections(), 0, "a cut answer's connection is not kept");
+}

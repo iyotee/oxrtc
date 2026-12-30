@@ -15,7 +15,6 @@ tracing = "0.1"
 thiserror = "2"
 url = "2.5"
 percent-encoding = "2.3"
-memchr = "2"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
@@ -23,6 +22,8 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 # The same Basic and Digest client retina uses for RTSP: already in the graph.
 http-auth = "0.1.10"
 oxrtc-net.workspace = true
+# The multipart parser lives there: a raw socket carries the same parts (F14, RAWF4).
+oxrtc-rawfmt.workspace = true
 
 [features]
 # Exposes the `fuzzing` harness to the cargo-fuzz target in `fuzz/`. Never
