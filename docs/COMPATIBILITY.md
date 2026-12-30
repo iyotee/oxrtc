@@ -509,6 +509,13 @@ is the one `POST /api/webrtc?dst=` gives today).
   to the very picture of the source; a picture with Huffman tables of its own
   is coded again with the standard ones, losslessly; a picture RFC 2435 cannot
   describe is not sent (R42). go2rtc describes it with payload type 96.
+- `data` or `data=klv` in the query asks for the stream's data tracks (KLV
+  and other metadata) besides what the rest of the query wants (oxrtc only,
+  D234; go2rtc has no data tracks and ignores the key): `?data` is everything
+  and the data, `?video&data=klv` the picture and the KLV. A reader that does
+  not name `data` gets none. No source produces a data track yet and no egress
+  sends its units (KLV in and out is a later step), so today the key changes
+  nothing a reader receives.
 - `queue=live` or `queue=recorder` in that query names the reader's class
   (oxrtc only, D18; go2rtc ignores keys it does not know). Without it an RTSP
   reader is a recorder (10 s or 32 MiB, `rtsp.queue_*`); a reader that shows
@@ -535,7 +542,10 @@ is the one `POST /api/webrtc?dst=` gives today).
   previous publisher nothing; `?timeout=N` (1 to 600 s) is go2rtc's read timeout. Statuses: `401` (Digest and
   Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
   may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
-  `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
+  `rtsp.override_publisher: false`), `503` (a bound). UDP publication (D240): `RTP/AVP;unicast;client_port=a-b;mode=record` is
+  answered `RTP/AVP;unicast;client_port=a-b;server_port=c-d;mode=record` (go2rtc `461`; MediaMTX `200` without `mode=`),
+  needs `udp` in `rtsp.transports` and `rtsp.udp_listen` bound, takes datagrams only from the connection's address and
+  the announced port, reports to the publisher every 5 s (MediaMTX 10 s) and ends it after 10 s without a datagram.
 - **What publishers write in an `ANNOUNCE`** (F13P3, D233). The SDP is put right before it is read
   (`oxrtc_depacketize::sdp_repair`): a repeated `s=`, a `c=` that cannot be read, a missing `o=` or `t=`, a line
   that is no `x=value`, a `b=` that is text, bare line feeds, a media port that is no number. The first of each

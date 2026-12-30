@@ -166,7 +166,7 @@ pub(crate) fn alias_view(stream: &Stream, alias: &Alias) -> Result<(Arc<Slot>, K
         return Err(format!("no stream named {}", alias.target()));
     }
     let lists: Vec<(MediaKind, Vec<Candidate>)> =
-        MediaKind::ALL.into_iter().map(|kind| (kind, alias_candidates(stream, alias, kind))).collect();
+        MediaKind::WITH_DATA.into_iter().map(|kind| (kind, alias_candidates(stream, alias, kind))).collect();
     let all = || lists.iter().flat_map(|(kind, list)| list.iter().map(move |c| (*kind, c)));
     let shown = all()
         .find(|(kind, c)| c.slot.offers(*kind, &c.wish) == Offer::Yes && c.slot.channel.tracks().is_some())
@@ -191,7 +191,7 @@ pub(crate) async fn select(
 ) -> Result<Vec<Pick>, SubscribeError> {
     let mut probes: HashMap<usize, (DemandGuard, u64)> = HashMap::new();
     let mut picks: Vec<Pick> = Vec::new();
-    for kind in MediaKind::ALL {
+    for kind in MediaKind::WITH_DATA {
         let wish = want.get(kind);
         if !wish.is_wanted() {
             continue;
@@ -300,4 +300,16 @@ async fn prove(slot: &Slot, decisive: bool, deadline: Instant) -> Proof {
         }
     };
     tokio::time::timeout_at(deadline, wait).await.unwrap_or(Proof::Late)
+}
+
+/// Whether a source could still turn out to serve a kind of `want`: one that
+/// may offer it and has not shown its tracks yet.
+pub(crate) fn may_still_serve(stream: &Stream, want: &Want, feeds_transcode: bool) -> bool {
+    MediaKind::WITH_DATA.into_iter().any(|kind| {
+        let wish = want.get(kind);
+        wish.is_wanted()
+            && candidates(stream, kind, wish, feeds_transcode).iter().any(|candidate| {
+                candidate.slot.channel.tracks().is_none() && candidate.slot.offers(kind, &candidate.wish) != Offer::No
+            })
+    })
 }

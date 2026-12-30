@@ -16,6 +16,11 @@ was started again (`up`), the figures of one viewer are:
     decoder_errors     errors of the browser's <video> (`videoErrors` of the probe), over the whole run
     connection_resets  sessions the viewer lost without closing them (`resets` of the probe), over the whole run:
                        0 expected - the viewers of these scenarios never reconnect
+    repeated_pictures  camera pictures presented twice across the outage: from the stop to 2 s past the camera's
+                       return, a frame whose code was already presented (the stale keyframe shown again, AA04)
+    av_after_ms        lip sync after the cutover: the beep's onset minus its flash's display, the worst of those
+                       heard in the 5 s after the camera's return (None: no pair, or no camera return)
+    received_mb        what the viewer received over the whole run (RTP payload bytes of every kind), MiB
 
 An RTSP reader (clients/rtsp_reader.py) counts the video packets it receives, each stamped with its arrival (monotonic
 seconds); across an outage: `packets_across` (arrived between the stop and the return), `gap_max_ms` (the longest wait
@@ -104,18 +109,63 @@ def outage(frames: Sequence, down_ms: float, up_ms: float, run_end_ms: float | N
     }
 
 
-def viewer(record: dict, events: Sequence[dict], run_end_ms: float | None = None, arrived: bool = False) -> dict:
+#: How long past the camera's return a repeated picture and the sound's offset are still the cutover's.
+REPEAT_S, SKEW_S = 2.0, 5.0
+
+
+def repeated(frames: Sequence, down_ms: float, end_ms: float) -> int:
+    """Camera pictures presented again, from `down_ms` to `end_ms` + 2 s: the code was already on screen."""
+    camera = [f for f in frames if kind_of(f) in (None, framecode.CAMERA) and f[1] >= 0]
+    seen = {f[1] for f in camera if down_ms - 3000.0 <= f[0] <= down_ms}
+    count = 0
+    for f in camera:
+        if down_ms < f[0] <= end_ms + 1000 * REPEAT_S:
+            count += f[1] in seen
+            seen.add(f[1])
+    return count
+
+
+def skew_after(frames: Sequence, beeps: Sequence[float], frame_ms: float, back_at_ms: float) -> float | None:
+    """The worst beep-minus-flash offset heard in the 5 s after the camera came back, signed."""
+    from clients.browser import av_offsets  # late: the browser module pulls the whole probe client
+
+    heard = [b for b in beeps if back_at_ms <= b <= back_at_ms + 1000 * SKEW_S]
+    camera = [f for f in frames if kind_of(f) in (None, framecode.CAMERA)]
+    return av_offsets(camera, heard, frame_ms).get("av_offset_worst_ms")
+
+
+def received_mb(stats: Sequence[dict]) -> float | None:
+    """MiB received by one viewer: the last `bytesReceived` of each kind."""
+    last: dict[str, int] = {}
+    for s in stats:
+        if s.get("bytesReceived") is not None:
+            last[s.get("kind")] = max(last.get(s.get("kind"), 0), s["bytesReceived"])
+    return sum(last.values()) / (1 << 20) if last else None
+
+
+def viewer(record: dict, events: Sequence[dict], run_end_ms: float | None = None, arrived: bool = False,
+           frame_ms: float = 40.0) -> dict:
     """The figures of one probe viewer record: `outages` (one dict each, in the faults' order), the errors and resets;
     with `arrived` (a camera that never starts), its `arrivals` too."""
     frames = record.get("frames") or []
     camera = int((record.get("label") or "cam0").split("-")[0][3:] or 0)
-    outages = [outage(frames, e["down_wall_ms"], e["up_wall_ms"], run_end_ms) for e in events
-               if "up_wall_ms" in e and camera in (e.get("cameras") or [camera])]
+    outages = []
+    for e in events:
+        if "up_wall_ms" not in e or camera not in (e.get("cameras") or [camera]):
+            continue
+        down, up = e["down_wall_ms"], e["up_wall_ms"]
+        figures = outage(frames, down, up, run_end_ms)
+        back = figures["back_ms"]
+        figures["repeated_pictures"] = repeated(frames, down, up + back if back is not None else up)
+        figures["av_after_ms"] = (None if back is None else
+                                  skew_after(frames, record.get("beeps") or [], frame_ms, up + back))
+        outages.append(figures)
     return {
         "outages": outages,
         "arrivals": arrivals(record) if arrived else [],
         "decoder_errors": len(record.get("videoErrors") or []),
         "connection_resets": len(record.get("resets") or []),
+        "received_mb": received_mb(record.get("stats") or []),
     }
 
 
@@ -198,6 +248,8 @@ def run_figures(viewers: Sequence[dict], readers: Sequence[dict]) -> dict:
     asked = [a for v in viewers for a in v.get("arrivals") or []]
     freeze = _values(viewers, "freeze_max_ms")
     gap = _values(readers, "gap_max_ms")
+    skews = _values(viewers, "av_after_ms")
+    received = [v["received_mb"] for v in viewers if v.get("received_mb") is not None]
     return {
         "first_picture_ms": mean(firsts),
         "first_picture_max_ms": max(firsts) if firsts else None,
@@ -207,6 +259,9 @@ def run_figures(viewers: Sequence[dict], readers: Sequence[dict]) -> dict:
         "slate_pictures": mean(_values(viewers, "slate_pictures")),
         "other_pictures": mean(_values(viewers, "other_pictures")),
         "freeze_max_ms": max(freeze) if freeze else None,
+        "repeated_pictures": mean(_values(viewers, "repeated_pictures")),
+        "av_after_ms": max((abs(s) for s in skews), default=None),
+        "received_mb": mean(received),
         "decoder_errors": sum(v.get("decoder_errors", 0) for v in viewers),
         "connection_resets": sum(v.get("connection_resets", 0) for v in viewers)
                              + sum(r.get("connection_resets", 0) for r in readers),

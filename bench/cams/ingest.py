@@ -23,6 +23,7 @@ from common import Child, binary  # noqa: E402
 #: protocol -> the output arguments that push to a URL. Each protocol of ingest_keys.PROTOCOLS has one.
 #: WHIP: the picture copied, the sound made Opus at 48 kHz in two channels (what FFmpeg's whip muxer takes).
 OUTPUTS = {"rtmp": ["-c", "copy", "-f", "flv"],
+           "rtsp": ["-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp"],
            "whip": ["-c:v", "copy", "-c:a", "libopus", "-ar", "48000", "-ac", "2", "-b:a", "32k", "-f", "whip"]}
 #: A publisher the server keeps refusing is not restarted for ever.
 MAX_RESTARTS = 50

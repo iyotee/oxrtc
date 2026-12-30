@@ -47,7 +47,7 @@ fn layout(sps: &str, transcode: bool) -> (Arc<Stream>, Arc<common::Fake>) {
 }
 
 fn video(want: &[Codec]) -> Want {
-    Want { video: MediaWant::OneOf(want.to_vec()), audio: MediaWant::Skip }
+    Want { video: MediaWant::OneOf(want.to_vec()), audio: MediaWant::Skip, ..Want::default() }
 }
 
 fn go2rtc_player() -> Vec<HevcReceiver> {

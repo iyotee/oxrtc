@@ -159,14 +159,15 @@ impl HassApi {
     }
 
     /// `camera/webrtc/candidate`: one candidate of this side for `session_id`
-    /// (`None` ends them).
+    /// (`None` ends them), for the media line `mid` of the offer.
     pub async fn webrtc_candidate(
         &self,
         entity_id: &str,
         session_id: &str,
+        mid: &str,
         line: Option<&str>,
     ) -> Result<(), HassError> {
-        self.client.call("camera/webrtc/candidate", candidate_fields(entity_id, session_id, line)).await?;
+        self.client.call("camera/webrtc/candidate", candidate_fields(entity_id, session_id, mid, line)).await?;
         Ok(())
     }
 

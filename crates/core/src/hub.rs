@@ -535,7 +535,7 @@ impl Hub {
 /// alias of `stream`, so the walk is bounded by the hub's streams.
 fn cycle(streams: &BTreeMap<String, Arc<Stream>>, name: &str, sources: &[Source]) -> Option<(usize, String)> {
     for (index, first) in crate::stream::aliases_of(sources) {
-        for kind in MediaKind::ALL {
+        for kind in MediaKind::WITH_DATA {
             let wish = MediaWant::Any.narrow(first.want().get(kind));
             if !wish.is_wanted() {
                 continue;

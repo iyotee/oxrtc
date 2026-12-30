@@ -15,9 +15,13 @@
 pub mod jitter;
 mod jpeg_tables;
 pub mod own;
+pub mod reception;
+pub mod reorder;
 pub mod sdp_repair;
 
 pub use jitter::Jitter;
+pub use reception::Reception;
+pub use reorder::{Reorder, ReorderStats};
 
 use std::num::{NonZeroU16, NonZeroU32};
 

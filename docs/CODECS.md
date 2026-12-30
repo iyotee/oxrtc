@@ -89,7 +89,8 @@ Reading it:
   E-AC-3, FLAC, 8 and 24-bit PCM, KLV) are named, carry their parameters and are parsed
   (`crates/codec`, F30 CDC1 and WEB2, MPG2), but travel nowhere until the lane in the cell builds
   that path.
-- **KLV** is a data track: it needs the core's data kind (CDC4) before a consumer can ask for it.
+- **KLV** is a data track: a consumer asks for it by name (`?data`, D234); no source takes it and no
+  egress sends it yet (MPG7).
 - **The pass-through codecs** are the names oxrtc gives an encoding it does not understand, so that
   an RTSP source's unknown media can be relayed (CDC7).
 

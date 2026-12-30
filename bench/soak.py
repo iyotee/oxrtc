@@ -33,10 +33,11 @@ THREADS_SHARE = 0.10
 #: closing window, and lose, drop or freeze no more than this share (frames, packets, time) over each of the two.
 DELIVERY_FLOOR = 0.98
 LOSS_CEILING = 0.001
-#: Sound: packets a second a viewer must at least receive (G.711 sends 50, AAC at 16 kHz 15.6), and the share of
-#: the decoder's samples it may have had to make up (ten times LOSS_CEILING: a jitter buffer conceals a little on a
-#: busy machine with no packet lost).
-SOUND_FLOOR_PPS = 10.0
+#: Sound is read in the decoder's samples, not in packets (go2rtc sends a camera's G.711 to a browser as 7.8
+#: packets a second, oxrtc and MediaMTX as 50): samples that came from the network, not made up, a second - the
+#: lowest clock a browser plays is 8 kHz - and the share it may have had to make up (ten times LOSS_CEILING: a
+#: jitter buffer conceals a little on a busy machine with no packet lost).
+HEARD_FLOOR_SPS = DELIVERY_FLOOR * 8000
 CONCEALED_CEILING = 0.01
 #: A viewer's readings start within this many seconds of the probe's launch and reach this close to its end: a
 #: session that was torn down reports nothing more, and its own span would still show the full rate.
@@ -155,19 +156,18 @@ def _picture(label: str, track: list[dict], fps: float, win: float, gap: str) ->
 def _sound(label: str, track: list[dict], win: float, gap: str) -> dict:
     if len(track) < 2:
         return _check(f"sound {label}", False, f"{len(track)} audio readings")
-    spans = _spans(track, win)
     zero: dict = {}
-    (first, last, span), (tail_first, tail_last, tail_span) = spans
-    rate = _grew(first, last, "packetsReceived") / span if span > 0 else 0.0
-    tail_rate = _grew(tail_first, tail_last, "packetsReceived") / tail_span if tail_span > 0 else 0.0
-    lost = max(_share(zero, last, "packetsLost", "packetsReceived"),
-               _share(tail_first, tail_last, "packetsLost", "packetsReceived"))
-    concealed = max(_share(zero, last, "concealedSamples", "totalSamplesReceived"),
-                    _share(tail_first, tail_last, "concealedSamples", "totalSamplesReceived"))
-    ok = (rate >= SOUND_FLOOR_PPS and tail_rate >= DELIVERY_FLOOR * rate and lost <= LOSS_CEILING
-          and concealed <= CONCEALED_CEILING and not gap)
-    return _check(f"sound {label}", ok, f"{rate:.1f} packets/s overall, {tail_rate:.1f} closing; lost {lost:.4%}, "
-                                        f"concealed {concealed:.4%}" + (f"; {gap}" if gap else ""))
+    figures = []
+    for name, (first, last, span) in zip(("overall", "closing"), _spans(track, win)):
+        since = zero if name == "overall" else first
+        heard = ((_grew(first, last, "totalSamplesReceived") - _grew(first, last, "concealedSamples")) / span
+                 if span > 0 else 0.0)
+        lost = _share(since, last, "packetsLost", "packetsReceived")
+        concealed = _share(since, last, "concealedSamples", "totalSamplesReceived")
+        ok = heard >= HEARD_FLOOR_SPS and lost <= LOSS_CEILING and concealed <= CONCEALED_CEILING
+        figures.append((ok, f"{name} {heard:.0f} samples/s heard, lost {lost:.4%}, concealed {concealed:.4%}"))
+    detail = "; ".join(text for _, text in figures) + (f"; {gap}" if gap else "")
+    return _check(f"sound {label}", all(ok for ok, _ in figures) and not gap, detail)
 
 
 def viewer_checks(viewers: list[dict], fps: float, duration_s: float, launched: float | None,

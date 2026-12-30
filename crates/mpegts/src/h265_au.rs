@@ -4,9 +4,10 @@
 
 use bytes::Bytes;
 use oxrtc_core::h265::sps_profile_tier_level;
+use oxrtc_core::sei::has_recovery_point;
 use oxrtc_core::{Codec, CodecParams, TrackInfo};
 
-use crate::h26x_au::{AuState, Kind, Syntax, sei_recovery_point};
+use crate::h26x_au::{AuState, Kind, Syntax};
 
 /// H.265's syntax.
 #[derive(Debug, Default)]
@@ -70,7 +71,7 @@ impl Syntax for H265 {
     }
 
     fn recovery_point(&self, nal: &[u8]) -> bool {
-        nal_type(nal) == 39 && sei_recovery_point(nal.get(2..).unwrap_or_default())
+        nal_type(nal) == 39 && has_recovery_point(nal.get(2..).unwrap_or_default())
     }
 
     fn track(&self) -> Option<TrackInfo> {
