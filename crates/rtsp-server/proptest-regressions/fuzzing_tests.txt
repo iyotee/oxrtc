@@ -12,3 +12,4 @@ cc d36f98cfd47643d0d6e7dd9fd8d1500b54d97cdc49ef70712e8c3843b200f4e0 # shrinks to
 cc f09c1f591604e886d3ebaf2f9d01fb46eff9d4d452ca63575374ec1195c9d326 # shrinks to data = []
 cc 00a0f7aa5a9cb2290cc9a4ab3a69aee3cec7b8b495c3cf8144e53cc7bbea041d # shrinks to parts = [(200, 7, 2712847316, 0), (200, 7, 2712847316, 0), (200, 7, 2712847316, 0), (200, 7, 2712847316, 0), (200, 7, 2712847316, 0)], cut = 140
 cc c692b919dbe5942c0e3b4b491f1d9d97cc8101b1e456ea403cb3919cb26b08ff # shrinks to data = []
+cc af90ffd23840e8b8e2630dc0f7c124cb675b159dbbb3649be3e8c7070b2da171 # shrinks to data = [0, 0, 0, 0, 0, 15, 0, 0, 0, 2]

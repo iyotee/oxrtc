@@ -3,7 +3,7 @@
 
 /// The first start code at or after `from`: the offset of its `00 00 01` and the
 /// code byte that follows. Total: a `from` past the end finds nothing.
-pub(crate) fn find(data: &[u8], from: usize) -> Option<(usize, u8)> {
+pub fn find(data: &[u8], from: usize) -> Option<(usize, u8)> {
     let tail = data.get(from..)?;
     tail.windows(4).position(|w| w.starts_with(&[0, 0, 1])).and_then(|i| {
         let code = *tail.get(i + 3)?;
@@ -13,7 +13,7 @@ pub(crate) fn find(data: &[u8], from: usize) -> Option<(usize, u8)> {
 
 /// Every start code of `data`, in order, as `(offset, code)`. The iterator ends
 /// with the input: each step moves forward by at least one byte.
-pub(crate) fn all(data: &[u8]) -> impl Iterator<Item = (usize, u8)> + '_ {
+pub fn all(data: &[u8]) -> impl Iterator<Item = (usize, u8)> + '_ {
     let mut at = 0usize;
     std::iter::from_fn(move || {
         let (pos, code) = find(data, at)?;
