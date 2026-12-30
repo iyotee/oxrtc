@@ -157,6 +157,10 @@ class Oxrtc(Go2rtc):
             if self.options.get("onvif_responder"):
                 config["onvif"] = {"listen": f"{iface}:{self.options['onvif_responder']}",
                                    "discovery": {"enabled": True, "interfaces": [iface], "hello": False}}
+        if self.options.get("talk"):
+            # The two-way audio scenarios (TW01-TW04): `talk.media_dirs` (a local file is refused without it) and any other
+            # `talk:` key a scenario sets, as oxrtc's own defaults would measure the cap, not the server.
+            config["talk"] = dict(self.options["talk"])
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
@@ -196,6 +200,9 @@ class Oxrtc(Go2rtc):
         if self.record or self.playback:
             config["playback"] = {"listen": f"127.0.0.1:{self.playback_port}"}
         return config
+
+    def talk_prepare(self, stream: str) -> None:
+        """oxrtc opens a speaker on demand and remembers what it takes (talk.probe_cache_seconds): nothing to do first."""
 
     def always_section(self) -> dict:
         """oxrtc's `always_available:` for this run's `always:` (F24, PLAN-F24-ALWAYS.md 3.5): the named streams, the
