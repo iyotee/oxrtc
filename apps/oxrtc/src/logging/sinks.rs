@@ -19,7 +19,7 @@ use oxrtc_logsink::file::FileSink;
 use oxrtc_logsink::sink::{Plain, Sink};
 use tracing_subscriber::fmt::MakeWriter;
 
-use super::style::Style;
+use super::style::{Style, Terminal};
 use super::writer::{self, LogFlush, LogWriter};
 
 /// The file of the `file` destination when `log.file` is absent: the working
@@ -117,12 +117,20 @@ struct Active {
     _flush: LogFlush,
 }
 
+/// Opens what the `stdout` destination writes to: the process's standard
+/// output, or the file of a Windows service, which has no console.
+pub type Standard = dyn Fn() -> std::io::Result<Box<dyn Sink>> + Send + Sync;
+
 /// The sinks in force: read by every event, changed by a reload.
 pub struct SinkSet {
     /// What an event writes to; replaced whole.
     fast: RwLock<Arc<Vec<LogWriter>>>,
     /// The sinks and their threads.
     control: Mutex<Vec<Active>>,
+    /// The `stdout` destination, opened again when a reload brings it back.
+    standard: Box<Standard>,
+    /// Which streams take the colour of the empty `log.format`.
+    terminal: Terminal,
 }
 
 /// What a reload will do with each sink, decided before anything changes.
@@ -136,10 +144,12 @@ enum Entry {
 }
 
 impl SinkSet {
-    /// A set with one sink, standard output's or what the service gave.
-    pub fn new(first: Box<dyn Sink>, style: &Arc<Style>) -> std::io::Result<Arc<Self>> {
-        let active = start("stdout".to_owned(), first, style)?;
-        let set = Self { fast: RwLock::default(), control: Mutex::new(Vec::new()) };
+    /// A set with one sink, what `standard` opens: standard output or the
+    /// service's file.
+    pub fn new(standard: Box<Standard>, terminal: Terminal, style: &Arc<Style>) -> std::io::Result<Arc<Self>> {
+        let paints = terminal.paints(terminal.is_terminal);
+        let active = start("stdout".to_owned(), standard()?, style, paints)?;
+        let set = Self { fast: RwLock::default(), control: Mutex::new(Vec::new()), standard, terminal };
         set.install(vec![active], Vec::new());
         Ok(Arc::new(set))
     }
@@ -157,13 +167,21 @@ impl SinkSet {
                 continue;
             }
             let sink: Box<dyn Sink> = match destination {
-                Destination::Stdout => Box::new(Plain(std::io::stdout())),
+                Destination::Stdout => {
+                    (self.standard)().map_err(|e| format!("cannot open the log's standard output: {e}"))?
+                }
                 Destination::Stderr => Box::new(Plain(std::io::stderr())),
                 Destination::File { path, max_bytes, keep } => {
                     Box::new(FileSink::open(path, *max_bytes, *keep).map_err(|e| e.to_string())?)
                 }
             };
-            entries.push(Entry::New(start(key, sink, style).map_err(|e| format!("cannot start the log writer: {e}"))?));
+            let paints = match destination {
+                Destination::Stdout => self.terminal.paints(self.terminal.is_terminal),
+                Destination::Stderr => self.terminal.paints(self.terminal.stderr_terminal),
+                Destination::File { .. } => false,
+            };
+            let active = start(key, sink, style, paints).map_err(|e| format!("cannot start the log writer: {e}"))?;
+            entries.push(Entry::New(active));
         }
         Ok(Planned { entries })
     }
@@ -216,8 +234,8 @@ impl SinkSet {
     }
 }
 
-fn start(key: String, sink: Box<dyn Sink>, style: &Arc<Style>) -> std::io::Result<Active> {
-    let (writer, flush) = writer::spawn(sink, writer::QUEUE_LINES, style.clone())?;
+fn start(key: String, sink: Box<dyn Sink>, style: &Arc<Style>, paints: bool) -> std::io::Result<Active> {
+    let (writer, flush) = writer::spawn(sink, writer::QUEUE_LINES, style.clone(), paints)?;
     Ok(Active { key, writer, _flush: flush })
 }
 

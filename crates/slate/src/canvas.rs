@@ -7,8 +7,9 @@
 //! pixel written is bounds-checked: nothing is drawn outside the canvas.
 
 use crate::font::{self, CELL_H, CELL_W};
-use crate::template::MAX_TEXT;
 use std::ops::Range;
+
+pub use crate::layout::{GRID, Layout, MAX_LINES, layout};
 
 /// Widest canvas, in pixels (8K).
 pub const MAX_WIDTH: usize = 8192;
@@ -19,11 +20,8 @@ pub const MAX_HEIGHT: usize = 4320;
 /// Smallest side of a canvas, in pixels: one macroblock.
 pub const MIN_SIDE: usize = 16;
 
-/// Most lines of text on a slate.
-pub const MAX_LINES: usize = 4;
-
 /// The largest scale of the font (a cell is `7 x scale` pixels wide).
-const MAX_SCALE: usize = 16;
+pub(crate) const MAX_SCALE: usize = 16;
 
 /// Why a canvas cannot be made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -97,77 +95,6 @@ impl Rgb {
             v: level(128.0 + 224.0 * (r - luma) / 1.5748),
         }
     }
-}
-
-/// Text cut into lines and the scale of the font that fits them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layout {
-    /// The lines, at most [`MAX_LINES`].
-    pub lines: Vec<String>,
-    /// How many pixels a pixel of the font covers, 1 to 16.
-    pub scale: usize,
-}
-
-/// Cuts `text` into lines for a picture of `width` x `height` and picks the
-/// largest scale that fits: lines break at the text's own newlines, then at
-/// spaces, then (for a word wider than the picture) anywhere. Text that does
-/// not fit in [`MAX_LINES`] lines at scale 1 ends in `...`.
-pub fn layout(text: &str, width: usize, height: usize) -> Layout {
-    let target = (height / (CELL_H * 12)).clamp(1, MAX_SCALE);
-    let usable_w = width.saturating_mul(9) / 10;
-    let usable_h = height.saturating_mul(8) / 10;
-    for scale in (1..=target).rev() {
-        let columns = (usable_w / (CELL_W * scale)).max(1);
-        let lines = wrap(text, columns);
-        let block = lines.len() * CELL_H * scale + lines.len().saturating_sub(1) * 2 * scale;
-        if lines.len() <= MAX_LINES && block <= usable_h {
-            return Layout { lines, scale };
-        }
-    }
-    let columns = (usable_w / CELL_W).max(1);
-    let mut lines = wrap(text, columns);
-    if lines.len() > MAX_LINES {
-        lines.truncate(MAX_LINES);
-        if let Some(last) = lines.last_mut() {
-            let keep = last.chars().count().saturating_sub(3).min(columns.saturating_sub(3));
-            *last = last.chars().take(keep).chain("...".chars()).collect();
-        }
-    }
-    Layout { lines, scale: 1 }
-}
-
-/// Greedy wrap of `text` at `columns` characters a line.
-fn wrap(text: &str, columns: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in text.chars().take(MAX_TEXT * 4).collect::<String>().split('\n') {
-        let mut line = String::new();
-        let mut len = 0usize;
-        for word in paragraph.split(' ').filter(|w| !w.is_empty()) {
-            let mut word: Vec<char> = word.chars().collect();
-            while word.len() > columns {
-                if len > 0 {
-                    lines.push(std::mem::take(&mut line));
-                    len = 0;
-                }
-                lines.push(word.drain(..columns).collect());
-            }
-            if len > 0 && len + 1 + word.len() > columns {
-                lines.push(std::mem::take(&mut line));
-                len = 0;
-            }
-            if len > 0 {
-                line.push(' ');
-                len += 1;
-            }
-            len += word.len();
-            line.extend(word);
-        }
-        lines.push(line);
-    }
-    while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    lines
 }
 
 /// A picture of three planes, padded to whole macroblocks.
@@ -281,10 +208,12 @@ impl Canvas {
         let pitch = (CELL_H + 2) * scale;
         let count = laid.lines.len().min(MAX_LINES);
         let block = (count * CELL_H + count.saturating_sub(1) * 2) * scale;
-        let top = self.height.saturating_sub(block) / 2;
+        // A font pixel of whole grid squares starts on the grid.
+        let snap = |at: usize| if scale.is_multiple_of(GRID) { at - at % GRID } else { at };
+        let top = snap(self.height.saturating_sub(block) / 2);
         for (row, line) in laid.lines.iter().take(MAX_LINES).enumerate() {
             let chars = line.chars().count().min(self.width / (CELL_W * scale) + 1);
-            let left = self.width.saturating_sub(chars * CELL_W * scale) / 2;
+            let left = snap(self.width.saturating_sub(chars * CELL_W * scale) / 2);
             for (column, c) in line.chars().take(chars).enumerate() {
                 let origin_x = left + column * CELL_W * scale;
                 let origin_y = top + row * pitch;
@@ -456,26 +385,6 @@ mod tests {
         assert_eq!(small.cb().len(), 640 * 360);
         let odd = Canvas::new(321, 181, Rgb::BACKGROUND).unwrap();
         assert_eq!((odd.coded_width(), odd.coded_height()), (336, 192));
-    }
-
-    #[test]
-    fn text_wraps_at_words_and_the_scale_follows_the_picture() {
-        let laid = layout("camera garden is not answering", 1280, 720);
-        assert_eq!(laid.scale, 6);
-        assert_eq!(laid.lines, ["camera garden is not", "answering"]);
-        let small = layout("camera garden is not answering", 320, 180);
-        assert_eq!(small.scale, 1);
-        assert!(small.lines.len() <= MAX_LINES);
-        assert_eq!(layout("", 640, 360).lines, [""]);
-    }
-
-    #[test]
-    fn a_word_wider_than_the_picture_is_broken_and_four_lines_is_the_most() {
-        let laid = layout(&"x".repeat(200), 320, 180);
-        assert!(laid.lines.len() <= MAX_LINES);
-        assert!(laid.lines.last().is_some_and(|l| l.ends_with("...")));
-        let many = layout("a\nb\nc\nd\ne\nf", 1280, 720);
-        assert_eq!(many.lines.len(), MAX_LINES);
     }
 
     #[test]

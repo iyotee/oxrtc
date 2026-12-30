@@ -67,3 +67,18 @@ fn a_control_suffix_is_stripped_only_on_request() {
     // The stripped path is itself a path; a second strip takes a second control only.
     assert_eq!(target("/cam/trackID=0/trackID=1").without_control(), Some("cam/trackID=0"));
 }
+
+/// MediaMTX 1.21.3's `^/(.+?)/(whip|whep)$` and the route with an id.
+#[test]
+fn a_route_tail_takes_every_segment_before_the_action() {
+    let read = |path| split_route_tail(path, &["whip", "whep"], &["whip", "whep"]);
+    let tail = |name, action, id| Some(RouteTail { name, action, id });
+    assert_eq!(read("/cam/whep"), tail("cam", "whep", None));
+    assert_eq!(read("/a/b/c/whep"), tail("a/b/c", "whep", None));
+    assert_eq!(read("/a/whep/whip"), tail("a/whep", "whip", None));
+    assert_eq!(read("/a/b/whep/0123"), tail("a/b", "whep", Some("0123")));
+    for no in ["/whep", "cam/whep", "/a//whep", "/a/../whep", "/./whep", "//whep", "/a/whep/", "/a/whep/..", "/a/b", ""]
+    {
+        assert_eq!(read(no), None, "{no}");
+    }
+}

@@ -243,3 +243,34 @@ pub fn target_bytes(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A web route's path read by [`split_route_tail`]: no panic; the action is
+/// one asked for; the name is never empty, holds no empty, `.` or `..`
+/// segment, and does not overlap the action; joining the parts gives the path
+/// back, so reading the joined path again gives the same parts.
+///
+/// [`split_route_tail`]: super::route::split_route_tail
+pub fn route_tail_bytes(data: &[u8]) -> Result<(), String> {
+    const ACTIONS: &[&str] = &["whip", "whep", "publish", "index.m3u8"];
+    const SESSIONS: &[&str] = &["whip", "whep"];
+    let Ok(path) = std::str::from_utf8(data) else { return Ok(()) };
+    let Some(tail) = super::route::split_route_tail(path, ACTIONS, SESSIONS) else { return Ok(()) };
+    if tail.name.split('/').any(|segment| matches!(segment, "" | "." | "..")) {
+        return Err("a name with an empty or dot segment".to_owned());
+    }
+    let asked = if tail.id.is_some() { SESSIONS } else { ACTIONS };
+    if !asked.contains(&tail.action) {
+        return Err("an action nobody asked for".to_owned());
+    }
+    let joined = match tail.id {
+        None => format!("/{}/{}", tail.name, tail.action),
+        Some(id) if !matches!(id, "" | "." | "..") && !id.contains('/') => {
+            format!("/{}/{}/{id}", tail.name, tail.action)
+        }
+        Some(_) => return Err("an id that is not one segment".to_owned()),
+    };
+    if joined != path {
+        return Err("the parts do not make the path".to_owned());
+    }
+    Ok(())
+}

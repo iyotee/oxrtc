@@ -87,6 +87,12 @@ const LISTENERS: &[(&str, usize, Guard, &str)] = &[
     ),
     ("crates/rawnet/src/udp_source.rs", 1, Guard::Open, "the same, the single-socket source"),
     (
+        "crates/rtmp/src/server.rs",
+        1,
+        Guard::Open,
+        "`rtmp.listen`, off unless the file gives it: no credential is asked yet, and `publish` and `play` are both refused (D243; SRV7 adds the authentication before either is served)",
+    ),
+    (
         "crates/rtsp-server/src/lib.rs",
         2,
         Guard::OwnCredential,

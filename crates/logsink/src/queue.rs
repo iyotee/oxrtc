@@ -15,11 +15,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::sink::Sink;
 
 /// Lines held while the reader is slow: about 1 MiB of typical lines.
 pub const DEFAULT_CAPACITY: usize = 4096;
+
+/// How long a [`Flush`] waits for its sink to take what is queued before it
+/// leaves the thread behind: a pipe nobody reads must not keep the process
+/// from ending.
+pub const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// How often a [`Flush`] looks at its thread while it waits.
+const DRAIN_POLL: Duration = Duration::from_millis(2);
 
 enum Message {
     Line(Vec<u8>),
@@ -45,7 +54,8 @@ pub struct Writer {
     reopen: Arc<AtomicBool>,
 }
 
-/// Writes out what is queued, then stops the thread, when dropped.
+/// Writes out what is queued, then stops the thread, when dropped; a sink
+/// that does not move is left after [`DRAIN_GRACE`].
 pub struct Flush {
     queue: SyncSender<Message>,
     thread: Option<JoinHandle<()>>,
@@ -158,10 +168,19 @@ impl Write for Writer {
 
 impl Drop for Flush {
     fn drop(&mut self) {
-        // Blocking here is fine: the process is ending, and what is queued
-        // (the last error before exit 1, say) must reach the reader.
-        let _ = self.queue.send(Message::Stop);
-        if let Some(thread) = self.thread.take() {
+        // What is queued (the last error before exit 1, say) must reach the
+        // reader, so this waits - but not for ever: a stuck reader would
+        // otherwise turn a stop request into a process that never ends.
+        let Some(thread) = self.thread.take() else { return };
+        let deadline = Instant::now() + DRAIN_GRACE;
+        // A full queue makes room only if the sink moves.
+        while matches!(self.queue.try_send(Message::Stop), Err(TrySendError::Full(_))) && Instant::now() < deadline {
+            std::thread::sleep(DRAIN_POLL);
+        }
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(DRAIN_POLL);
+        }
+        if thread.is_finished() {
             let _ = thread.join();
         }
     }
@@ -342,5 +361,24 @@ mod tests {
         writer.write_all(b"one\n").unwrap();
         drop(flush);
         assert_eq!(log.lock().unwrap().clone(), ["one", "NOTICE cannot rotate"]);
+    }
+
+    #[test]
+    fn a_sink_that_never_moves_does_not_keep_the_flush_for_ever() {
+        for capacity in [1, 8] {
+            let (entered, gate) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+            let stuck = Stuck { entered: entered.clone(), gate, opened: false, out: Arc::default() };
+            let (writer, flush) = spawn(Box::new(Plain(stuck)), capacity, |_| Vec::new()).unwrap();
+            writer.send(b"held\n");
+            entered.wait();
+            // One line waiting: the queue of one is full, the other is not.
+            writer.send(b"waiting\n");
+            let (done, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                drop(flush);
+                done.send(()).unwrap();
+            });
+            ended.recv_timeout(DRAIN_GRACE * 5).expect("the flush gives the thread up");
+        }
     }
 }

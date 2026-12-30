@@ -33,6 +33,7 @@ pub mod paths;
 pub mod record;
 mod recordings;
 pub mod reload;
+mod rtmp;
 #[cfg(windows)]
 pub mod service;
 pub mod supervisor;
