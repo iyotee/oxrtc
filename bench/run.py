@@ -345,7 +345,7 @@ class Run:
             if stand_in is not None:
                 stand_in.stop()
             if self._impaired is not None:
-                record["impair"] = self._impaired.stop()
+                pull_run.finish(record, self._impaired)
             if cam_server is not None:
                 cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
@@ -477,7 +477,7 @@ class Run:
         for v in raw.get("viewers") or []:
             cam = (v.get("label") or "cam0").split("-")[0][3:]
             e0 = self._e0.get(cam)
-            figures = analyze_viewer(v, e0, self.profile.frame_ms)
+            figures = analyze_viewer(v, e0, self.profile.frame_ms, end_ms=pull_run.read_at(self.data, raw))
             figures["shaped"] = v.get("label") in self._shaped
             figures["recovery_ms"] = self._recovery(v)
             viewers.append(figures)

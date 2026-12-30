@@ -60,6 +60,8 @@ mod spawner;
 pub mod split;
 mod stills;
 mod templates;
+mod tts;
+mod tts_files;
 mod x264;
 #[cfg(any(test, feature = "fuzzing"))]
 mod y4m_fuzz;
@@ -90,6 +92,8 @@ pub use protocols::{
 pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
+pub use tts::{FliteTts, NO_FLITE};
+pub use tts_files::{PrivateDir, TempFile};
 pub use y4m_out::{Chroma, Frames, Header as Y4mHeader, Y4mError, parse_header as parse_y4m_header};
 
 /// Settings shared by the transcoders and the stills.

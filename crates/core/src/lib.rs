@@ -99,6 +99,7 @@ pub mod talk_testing;
 pub mod tasks;
 pub mod timeline;
 pub mod token_store;
+pub mod tts;
 pub mod video_fallback;
 pub mod video_receiver;
 pub mod want;

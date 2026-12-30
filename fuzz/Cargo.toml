@@ -932,6 +932,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hls_window"
+path = "fuzz_targets/hls_window.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "whep_link"
 path = "fuzz_targets/whep_link.rs"
 test = false
@@ -1067,6 +1074,13 @@ bench = false
 [[bin]]
 name = "wsd_message"
 path = "fuzz_targets/wsd_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tts_request"
+path = "fuzz_targets/tts_request.rs"
 test = false
 doc = false
 bench = false
