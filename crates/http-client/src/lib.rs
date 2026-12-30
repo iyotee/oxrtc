@@ -40,6 +40,7 @@ mod pool;
 mod ranges;
 mod reply;
 mod target;
+pub mod tts;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,6 +62,7 @@ pub use pool::{Budget, GLOBAL, PER_ORIGIN, PER_SOURCE};
 pub use ranges::{ByteRange, ContentRange, parse_content_range};
 pub use reply::{Head, Kind, Reply};
 pub use target::{DEFAULT_INTERVAL, INTERVAL_MS};
+pub use tts::{HttpTts, HttpTtsSettings};
 
 use crate::driver::HttpDriver;
 use oxrtc_net::Tls;

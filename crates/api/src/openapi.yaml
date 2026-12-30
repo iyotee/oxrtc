@@ -935,10 +935,12 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     patch:
       tags: [WebRTC]
-      summary: Trickled candidates (RFC 9725)
+      summary: Trickled candidates, or an ICE restart (RFC 9725)
       requestBody: { required: true, content: { application/trickle-ice-sdpfrag: {} } }
       responses:
+        "200": { description: "ICE restarted (new credentials in the body): the server's fragment, ETag its user name fragment.", content: { application/trickle-ice-sdpfrag: {} } }
         "204": { description: Taken. }
+        "400": { description: "Unusable fragment or credentials, or past a bound." }
         "404": { description: No such session. }
         "415": { description: Not application/trickle-ice-sdpfrag. }
     delete:

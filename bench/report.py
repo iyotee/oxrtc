@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import always_rows  # noqa: E402
+import netem_rows  # noqa: E402
 from stats import Interval, fmt, mean_ci  # noqa: E402
 
 #: (key, label, unit, lower is better)
@@ -60,6 +61,8 @@ METRICS = [
     ("flv_per_s", "HTTP-FLV reader packets", "per s", False),
     # Always-available streams (always_rows.py): what a viewer and a reader saw across the camera's outages.
     *[(key, f"Always-available: {label}", unit, lower) for key, label, unit, lower, _digits in always_rows.ROWS + always_rows.COST_ROWS],
+    # R03 (netem_rows.py): the viewer behind the bad link; the viewer rows above are then the others' alone.
+    *[(key, label, unit, lower) for key, label, unit, lower, _digits in netem_rows.SHAPED],
     ("background_cpu", "Machine CPU before the run", "%", None),
     ("machine_cpu", "Machine CPU during the run", "%", None),
 ]
@@ -86,7 +89,7 @@ def relay_lost_pct(record: dict) -> float | None:
 def run_metrics(record: dict) -> dict:
     """One value per metric for one run (None when the run has no such figure)."""
     summary = record.get("summary") or {}
-    viewers = (record.get("browser") or {}).get("viewers") or []
+    viewers = netem_rows.others(record, (record.get("browser") or {}).get("viewers") or [])
     stats = [v.get("video_stats_last") or {} for v in viewers]
     first = [f for v in viewers for f in v.get("first_frame_ms") or []]
     answer, ice, track, setup, offer = ([x for v in viewers for x in v.get(key) or []]
@@ -99,6 +102,7 @@ def run_metrics(record: dict) -> dict:
     whip = list(((record.get("whip") or {}).get("publishers") or {}).values())
     return {
         **always_rows.values(record),
+        **netem_rows.values(record),
         "whip_connect_ms": _mean([w.get("connect_ms") for w in whip]),
         "whip_answer_ms": _mean([w.get("answer_ms") for w in whip]),
         "whip_send_kbps": _mean([(w.get("video") or {}).get("send_kbps") for w in whip]),

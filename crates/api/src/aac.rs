@@ -26,7 +26,7 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use bytes::{Bytes, BytesMut};
 use oxrtc_core::aac::{Adts, AudioConfig};
-use oxrtc_core::h265_fallback::{self, Untaken};
+use oxrtc_core::video_fallback::{self, Untaken};
 use oxrtc_core::{Codec, CodecParams, Event, Refusals, Stream, SubEnd, SubscribeError, Subscription, TrackInfo, Want};
 
 use crate::ApiState;
@@ -68,7 +68,7 @@ fn track_of(tracks: &[TrackInfo]) -> Result<(usize, Adts, u32), String> {
 /// What a stream carries, in words, for the answer of one that has no AAC.
 async fn carries(stream: &Arc<Stream>, tag: oxrtc_core::ConsumerTag) -> Option<String> {
     let everything = Want::all();
-    let listing = h265_fallback::with_tracks(stream, &everything, tag);
+    let listing = video_fallback::with_tracks(stream, &everything, tag);
     let (subscription, tracks) = tokio::time::timeout(LISTING_WAIT, listing).await.ok()?.ok()?;
     drop(subscription);
     let names: Vec<&str> = tracks.iter().map(|t| t.codec.as_str()).collect();
@@ -86,7 +86,7 @@ pub(crate) async fn stream_aac(State(state): State<ApiState>, request: Request) 
     let wanted = wish();
     let made = tokio::select! {
         () = asked.shutdown.cancelled() => return Err(failed(&name, "the server is stopping")),
-        made = h265_fallback::with_tracks(&asked.stream, &wanted, asked.tag.clone()) => made,
+        made = video_fallback::with_tracks(&asked.stream, &wanted, asked.tag.clone()) => made,
     };
     let (subscription, tracks) = match made {
         Ok(taken) => taken,

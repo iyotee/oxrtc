@@ -60,6 +60,8 @@ mod spawner;
 pub mod split;
 mod stills;
 mod templates;
+mod tts;
+mod tts_files;
 mod x264;
 #[cfg(any(test, feature = "fuzzing"))]
 mod y4m_fuzz;
@@ -90,6 +92,8 @@ pub use protocols::{
 pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
+pub use tts::{FliteTts, NO_FLITE};
+pub use tts_files::{PrivateDir, TempFile};
 pub use y4m_out::{Chroma, Frames, Header as Y4mHeader, Y4mError, parse_header as parse_y4m_header};
 
 /// Settings shared by the transcoders and the stills.
@@ -160,9 +164,9 @@ impl std::fmt::Debug for FfmpegConfig {
     }
 }
 
-/// `ffmpeg.h265_to_h264`'s default: an H.265 camera is encoded in H.264 for
-/// a reader that cannot decode it (D57).
-pub const DEFAULT_H265_TO_H264: bool = true;
+/// `ffmpeg.video_fallback`'s default: a camera's picture is encoded in H.264
+/// for a reader that cannot decode it (D57, CDC5).
+pub const DEFAULT_VIDEO_FALLBACK: bool = true;
 
 /// The source that encodes stream `stream`'s picture in H.264 for such a
 /// reader, through the `h264` template (an operator's `ffmpeg.h264`

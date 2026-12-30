@@ -290,3 +290,25 @@ fn every_cut_of_a_header_is_an_error_or_a_header_never_a_panic() {
         Err(VideoError::Invalid(_))
     ));
 }
+
+/// The core decides what an AV1 reader is sent from `seq_profile` alone and
+/// cannot depend on this crate: its short reader is held to the full parser.
+#[test]
+fn the_core_reads_the_same_profile_as_this_parser() {
+    use oxrtc_core::video_receiver::av1_profile;
+    let colour: [fn(Bits) -> Bits; 3] = [
+        plain_color,
+        |b| b.put(0, 1).put(0, 1).put(0, 1).put(0, 1),
+        |b| b.put(1, 1).put(1, 1).put(0, 1).put(0, 1).put(0, 1).put(1, 1).put(0, 1).put(0, 1),
+    ];
+    for (profile, colour) in (0u8..).zip(colour) {
+        let payload = header(profile, &[(0, 8, false)], false, (640, 360), colour);
+        let parsed = parse_sequence_header(&payload).expect("header").profile;
+        let sized = [&[0x0A, u8::try_from(payload.len()).expect("short")][..], &payload].concat();
+        let unsized_obu = [&[0x08][..], &payload].concat();
+        assert_eq!(av1_profile(&sized), Some(parsed));
+        assert_eq!(av1_profile(&unsized_obu), Some(parsed));
+    }
+    let reference = parse_sequence_header(obu::read_obu(&MEDIAMTX_OBU, 0).expect("obu").payload).expect("header");
+    assert_eq!(av1_profile(&MEDIAMTX_OBU), Some(reference.profile));
+}

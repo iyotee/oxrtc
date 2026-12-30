@@ -83,18 +83,17 @@ pub(crate) async fn run(run: Run) {
             Err(reason) => break reason,
         };
         publisher.tick(now);
+        // A session that never connected has the handshake's deadline alone,
+        // which the file may set past the silence of a connected one.
         let idle_at = last_rx + idle;
-        if now >= idle_at {
+        if state.connected.is_some() && now >= idle_at {
             break "idle timeout".into();
         }
         let handshake_at = began + settings.handshake_timeout;
         if state.connected.is_none() && now >= handshake_at {
             break format!("ICE and DTLS did not connect within {} s", settings.handshake_timeout.as_secs());
         }
-        let mut wake_at = next.min(idle_at);
-        if state.connected.is_none() {
-            wake_at = wake_at.min(handshake_at);
-        }
+        let mut wake_at = next.min(if state.connected.is_some() { idle_at } else { handshake_at });
         for own in [publisher.deadline(), state.keyframes.next_due()].into_iter().flatten() {
             wake_at = wake_at.min(own);
         }

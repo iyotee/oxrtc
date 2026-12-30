@@ -152,6 +152,10 @@ On Linux as root, in a run of such a scenario:
    `shaped: true|false`; `record["netem"]` says what was applied (arguments, addresses, which viewer).
 5. `Lab.stop()` (`lab.sh down`) runs in the run's cleanup after the server and the browsers have stopped, an error
    or not.
+6. The tables (`bench/netem_rows.py`, read by `report.py` and `tables.py`) keep the two sides apart: the ordinary
+   viewer figures of a netem run are those of the unshaped viewers alone (rows "other viewers: ..."), and the slow
+   viewer has its own `shaped_*` figures (rows "slow viewer: ..."). The browser's lost and NACK counts are
+   information, not verdicts.
 
 A WSL2 distribution runs the whole bench, the contenders included, for this scenario: the lab keeps both ends in
 WSL (see "Where the servers run"). Off Linux, `needs-linux` skips R03 as before; on Linux without root the run

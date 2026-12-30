@@ -57,6 +57,7 @@ pub fn soap_request(data: &[u8]) -> Result<(), String> {
     let request = Request {
         method: method.to_string(),
         target: "/onvif/device_service".to_string(),
+        prefix: String::new(),
         headers,
         body: body.to_vec(),
         peer: Some(IpAddr::from([192, 168, 1, flag(3)])),
@@ -88,6 +89,7 @@ pub fn onvif_auth_header(data: &[u8]) -> Result<(), String> {
     let request = Request {
         method: "POST".to_string(),
         target: "/onvif/device_service".to_string(),
+        prefix: String::new(),
         headers: vec![("Authorization".to_string(), header.into_owned())],
         body: br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tds:GetDeviceInformation xmlns:tds="http://www.onvif.org/ver10/device/wsdl"/></s:Body></s:Envelope>"#.to_vec(),
         peer: Some(IpAddr::from([10, 0, 0, 1])),

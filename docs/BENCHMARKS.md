@@ -122,7 +122,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | WR01, WR01M | 2 H.264 1080p cameras (14.3 fps, GOP 69) PULLED over WebRTC (WHEP) from a go2rtc camera server (WR01) or a MediaMTX one (WR01M): camera 1 cold, camera 2 watched | on camera 1, 10 viewers one after the other, 12 s apart (longer than MediaMTX's 10 s `sourceOnDemandCloseAfter`, or its second viewer finds the pull still up); on camera 2, 1 viewer that stays | cold first frame of a pulled camera, decomposed from the viewer's side (POST to answer, to ICE connected, to the first track, to the first picture: a server that answers after its upstream is connected shows the pull in the answer, one that answers at once shows it after the first track), and the glass-to-glass latency of a pulled camera by frame code; CPU and RSS of the tree (`bench/scenarios/WR01.yaml`, F29 WQ2) |
 | WR02S, WR02, WR02L | 1, 4 and 16 H.264 1080p25 cameras pulled over WebRTC from a go2rtc camera server | 1 WebRTC viewer on each camera, the first decoding the frame code | the cost of pulling: tree CPU, RSS, pictures delivered, freezes and dropped frames, tree CPU per picture delivered (`work.py`); the slope between the three sizes is the cost of one more pull |
 | WR03 | 1 pulled camera | 20 WebRTC viewers | B06 with the camera pulled: one pull fanned out to twenty viewers (CPU, RSS, first frame, frames presented, freezes, latency) |
-| WR04 | 1 pulled camera, the media crossing a relay that loses 1 percent of the datagrams, in both directions | 1 WebRTC viewer | pictures presented, waits over 1 s between two pictures, the longest wait (the worst recovery), source pictures that never arrived, latency; the relay (`bench/clients/udp_impair.py`, F29 WQ3) counts every dropped datagram by kind and SSRC (`impair` of the run record) and the share it dropped is a row of its own, equal for every contender |
+| WR04 | 1 pulled camera, the media crossing a relay that loses 1 percent of the datagrams, in both directions | 1 WebRTC viewer | pictures presented, waits over 1 s between two pictures, the longest wait (the worst recovery; a wait still running when the run ends counts), source pictures that never arrived, latency; the relay (`bench/clients/udp_impair.py`, F29 WQ3) counts every dropped datagram by kind and SSRC (`impair` of the run record) and the share it dropped is a row of its own, equal for every contender |
 | WR04H | WR04 at 5 percent loss | 1 WebRTC viewer | the same rows as WR04 |
 | WR05 | 1 pulled camera whose UPSTREAM (the camera server with its cameras) is stopped for 10 s then 60 s and started again on the same ports (`faults: {target: upstream}`) | 1 WebRTC viewer that reconnects as openIVR's live view does | R01's method with the pull's own WebRTC session cut: from the upstream's return to the viewer's next NEW picture (the frame code read) |
 | WR06 | 1 pulled camera over go2rtc's WebSocket dialect (`webrtc:ws://.../api/ws?src=`) | 1 WebRTC viewer | first frame, latency, CPU and RSS for go2rtc and oxrtc; MediaMTX has no such dialect (its WebRTC source is WHEP only: `ws://` and `webrtc:` are refused as an invalid source, measured 2026-12-14): its run is not made and the cause is in the session's list of skips |
@@ -420,6 +420,26 @@ loaded by other lanes, its unshaped viewers read 1.4-2.2 s of latency); (3) a br
 distribution), so that frames presented and dropped can be rows of this scenario; (4) the same figures on the
 Raspberry Pi 5's kernel are out of scope (the lab is the PC's). No verdict is drawn from this smoke and R03 enters no
 scoreboard count until the closing round.
+
+The rows the closing round fills are made by `bench/netem_rows.py` (`bench/tables.py`, `bench/report.py`): "other
+viewers" (first frame, latency mean and P95, frames presented and dropped, freezes) from the three unshaped viewers
+alone, "slow viewer" (the same, its longest wait, and its lost and NACK counts as information) from the shaped one,
+and the server tree's CPU and RSS. Until the review of 2026-12-30 the tables had no row for R03 at all and the
+session report averaged the slow viewer with the other three.
+
+### R03, the review's runs (2026-12-30)
+
+Not a measurement either (other lanes' compilers ran beside them), same lab and binaries.
+
+- One R03 pass of 30 s through the new rows. Slow viewer, go2rtc / oxrtc / MediaMTX: first picture 5.4 / 3.2 / 4.1 s,
+  latency mean 1704 / 786 / 804 ms, pictures a second 0.7 / 12.3 / 12.2, longest wait 4633 / 700 / 683 ms, freezes
+  1 / 24 / 28. Other viewers: latency mean 619 / 183 / 267 ms, P95 842 / 335 / 351 ms, nothing dropped, no freeze.
+  MediaMTX's figures are a second launch: in the first one the harness gave its API and its WHEP listener the same
+  port.
+- The smoke's "4.7 s first picture" of oxrtc's slow viewer was one lost packet, not the server: with the delay and no
+  loss (three passes of 15 s), POST -> answer was 1206-1464 ms for oxrtc, 1221-1463 for go2rtc and 1261-1408 for
+  MediaMTX. The same passes show oxrtc's ICE about 200 ms later than both, from the order of its candidates
+  ([ROADMAP.md](ROADMAP.md), R03).
 
 ## The rule (D29, 2026-11-17)
 

@@ -23,7 +23,7 @@ use crate::ApiState;
 use crate::backend::{AnswerError, Answered, PublishError, PublishVia, ResourceError};
 use crate::mediamtx_pages::{player, publisher, redirect, usable};
 use crate::resource::TRICKLE_CONTENT_TYPE;
-use crate::routes::{MAX_BODY_BYTES, text};
+use crate::routes::{MAX_BODY_BYTES, offer_body, text};
 
 /// Which of the two endpoints of a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,9 +127,9 @@ async fn offer(kind: Kind, state: ApiState, stream: std::sync::Arc<oxrtc_core::S
     let remote = crate::mp4::remote(request.extensions());
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let prefix = crate::resource::public_prefix(&state, request.headers());
-    let body = match axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES).await {
+    let body = match offer_body(&state, request).await {
         Ok(body) => body,
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"),
+        Err((status, why)) => return error(status, why),
     };
     let Ok(sdp) = String::from_utf8(body.to_vec()) else { return error(StatusCode::BAD_REQUEST, "offer is not UTF-8") };
     let name = stream.name().to_owned();
@@ -257,7 +257,7 @@ fn refused(error_of: ResourceError) -> Response {
     }
 }
 
-/// `PATCH <resource>`: remote candidates. `204`.
+/// `PATCH <resource>`: remote candidates (`204`), or an ICE restart (`200`).
 async fn trickle(kind: Kind, state: ApiState, name: String, id: String, request: Request) -> Response {
     if let Some(refusal) = unfit(&name, &id) {
         return refusal;
@@ -278,7 +278,7 @@ async fn trickle(kind: Kind, state: ApiState, name: String, id: String, request:
         Kind::Whep => state.answerer.clone().map(|backend| backend.trickle(id, fragment)),
     };
     match done {
-        Some(done) => done.await.map_or_else(refused, |()| StatusCode::NO_CONTENT.into_response()),
+        Some(done) => done.await.map_or_else(refused, crate::resource::patched),
         None => error(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled"),
     }
 }

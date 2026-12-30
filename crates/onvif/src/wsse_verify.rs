@@ -2,9 +2,10 @@
 //! (F18 OVA2): the window, the nonce cache, the refusals and the SOAP fault
 //! each one becomes. Re-exported by [`crate::wsse`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use base64::Engine as _;
+use sha1::{Digest as _, Sha1};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
@@ -52,12 +53,10 @@ pub enum AuthFault {
     /// A timestamp whose `Expires` has passed.
     #[error("timestamp expired")]
     Expired,
-    /// A nonce already seen inside the window.
+    /// A nonce already seen inside the window, or a token as old as one the
+    /// cache has had to forget, which it cannot tell from a replay.
     #[error("nonce replayed")]
     Replay,
-    /// The nonce cache is full of nonces still inside their window.
-    #[error("nonce cache full")]
-    CacheFull,
 }
 
 impl AuthFault {
@@ -70,7 +69,6 @@ impl AuthFault {
             AuthFault::Malformed(_) => {
                 (Side::Sender, subcode::INVALID_SECURITY, "The security token could not be authenticated or authorized")
             }
-            AuthFault::CacheFull => (Side::Receiver, subcode::ACTION, "Too many authentication attempts"),
             _ => (
                 Side::Sender,
                 subcode::FAILED_AUTHENTICATION,
@@ -81,15 +79,23 @@ impl AuthFault {
     }
 }
 
-/// Nonces seen inside the window, bounded. A full cache refuses a new nonce
-/// ([`AuthFault::CacheFull`]) rather than forgetting an old one: dropping an
-/// entry would let a recorded token be replayed.
+/// Nonces seen inside the window, bounded. Only a token that passed the
+/// password check is recorded, so what fills it is a client that calls often,
+/// and that client is never refused for it: a full cache forgets the entry
+/// that expires first and from then on refuses every token no younger than
+/// that one. A recorded token therefore cannot be replayed, forgotten or not
+/// (its `Created` is under the digest), and the window narrows only for as
+/// long as more than [`NONCE_CACHE_MAX`] calls fit in it.
 #[derive(Debug)]
 pub struct NonceCache {
     max: usize,
-    /// nonce -> the Unix second after which a token carrying it is refused
-    /// anyway (its `Created` plus the window), so the entry may go.
-    seen: HashMap<Vec<u8>, i64>,
+    /// SHA-1 of a nonce -> the Unix second after which a token carrying it is
+    /// refused anyway (its `Created` plus the window), so the entry may go.
+    seen: HashMap<[u8; 20], i64>,
+    /// The same entries, the first to expire first.
+    order: BTreeSet<(i64, [u8; 20])>,
+    /// The latest expiry of an entry forgotten before its time.
+    floor: i64,
 }
 
 impl Default for NonceCache {
@@ -104,9 +110,9 @@ impl NonceCache {
         NonceCache::default()
     }
 
-    /// A cache of `max` entries.
+    /// A cache of `max` entries (at least one).
     pub fn with_capacity(max: usize) -> Self {
-        NonceCache { max, seen: HashMap::new() }
+        NonceCache { max: max.max(1), seen: HashMap::new(), order: BTreeSet::new(), floor: i64::MIN }
     }
 
     /// Entries held (expired ones included until a purge).
@@ -121,23 +127,29 @@ impl NonceCache {
 
     /// Drops what is past its expiry at `now`.
     pub fn purge(&mut self, now: i64) {
-        self.seen.retain(|_, expires| *expires >= now);
+        while let Some(&(expires, key)) = self.order.first() {
+            if expires >= now {
+                return;
+            }
+            self.order.pop_first();
+            self.seen.remove(&key);
+        }
     }
 
     pub(crate) fn insert(&mut self, nonce: &[u8], expires: i64, now: i64) -> Result<(), AuthFault> {
-        match self.seen.get(nonce) {
-            Some(until) if *until >= now => return Err(AuthFault::Replay),
-            Some(_) => {}
-            None => {
-                if self.seen.len() >= self.max {
-                    self.purge(now);
-                    if self.seen.len() >= self.max {
-                        return Err(AuthFault::CacheFull);
-                    }
-                }
-            }
+        self.purge(now);
+        let key: [u8; 20] = Sha1::digest(nonce).into();
+        if self.seen.contains_key(&key) || expires <= self.floor {
+            return Err(AuthFault::Replay);
         }
-        self.seen.insert(nonce.to_vec(), expires);
+        if self.seen.len() >= self.max
+            && let Some((forgotten, old)) = self.order.pop_first()
+        {
+            self.seen.remove(&old);
+            self.floor = self.floor.max(forgotten);
+        }
+        self.seen.insert(key, expires);
+        self.order.insert((expires, key));
         Ok(())
     }
 }

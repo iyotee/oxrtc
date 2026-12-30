@@ -132,4 +132,41 @@ mod tests {
         assert_eq!(config.track_gather_timeout, Duration::from_millis(3000));
         assert_eq!(config.handshake_timeout, Duration::from_millis(10_000));
     }
+
+    proptest::proptest! {
+        /// Any order of publishers arriving from four addresses and going away
+        /// (a disconnect, a timeout and a `DELETE` all drop the place): never
+        /// more than a bound at any instant, none once all have gone.
+        #[test]
+        fn no_order_of_arrivals_and_ends_passes_a_bound_or_leaves_a_place(
+            max in 1usize..6,
+            per_ip in 1usize..4,
+            steps in proptest::collection::vec((0u8..4, proptest::bool::ANY, 0usize..16), 0..200),
+        ) {
+            let publishers = Publishers::new(max, per_ip);
+            let mut held: Vec<(u8, Place)> = Vec::new();
+            for (address, arrives, leaves) in steps {
+                if arrives {
+                    let ip = IpAddr::from([192, 0, 2, address]);
+                    let same = held.iter().filter(|(a, _)| *a == address).count();
+                    let full = held.len() >= max;
+                    match publishers.reserve(ip) {
+                        Ok(place) => {
+                            proptest::prop_assert!(!full && same < per_ip);
+                            held.push((address, place));
+                        }
+                        Err(key) => proptest::prop_assert_eq!(
+                            key,
+                            if full { "webrtc.max_publishers" } else { "webrtc.max_publishers_per_ip" }
+                        ),
+                    }
+                } else if !held.is_empty() {
+                    held.swap_remove(leaves % held.len());
+                }
+                proptest::prop_assert_eq!(publishers.live(), held.len());
+            }
+            held.clear();
+            proptest::prop_assert_eq!(publishers.live(), 0);
+        }
+    }
 }

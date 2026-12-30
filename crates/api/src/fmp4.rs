@@ -16,8 +16,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::h265_fallback::{self, Taken, Untaken};
-use oxrtc_core::h265_receiver::HevcReceiver;
+use oxrtc_core::video_fallback::{self, Taken, Untaken};
+use oxrtc_core::video_receiver::VideoReceivers;
 use oxrtc_core::{BoxFuture, ConsumerTag, Event, Refusals, Stream, SubscribeError, Subscription, Want};
 use oxrtc_mp4::HevcEntry;
 
@@ -40,12 +40,13 @@ pub struct Wish {
     /// The H.265 sample entry: `hvc1` (Safari takes no other) unless the
     /// reader takes only `hev1`.
     pub hevc: HevcEntry,
-    /// What the reader's H.265 decoder takes, when it says (the `hvc1` and
-    /// `hev1` entries of an MSE codec list, D44): a camera none of them takes
-    /// is passed over for the stream's H.264, by the rule WebRTC follows
-    /// (`oxrtc_core::h265_fallback`). `None` for a reader that says nothing
-    /// (`stream.mp4`, an empty MSE list), which is sent what comes.
-    pub receivers: Option<Vec<HevcReceiver>>,
+    /// The video profiles the reader's decoders take, when it says (the
+    /// `hvc1`, `hev1`, `vp09` and `av01` entries of an MSE codec list, D44): a
+    /// camera none of them takes is passed over for the stream's H.264, by the
+    /// rule WebRTC follows (`oxrtc_core::video_fallback`). `None` for a reader
+    /// that says nothing (`stream.mp4`, an empty MSE list), which is sent what
+    /// comes of the codecs it asks for.
+    pub receivers: Option<VideoReceivers>,
 }
 
 /// What a feed gives its egress next.
@@ -87,7 +88,7 @@ impl<C: Container> FeedOf<C> {
         let name = stream.name().to_owned();
         let receivers = wish.receivers.clone();
         let subscribing =
-            Box::pin(async move { h265_fallback::subscribe(&stream, &want, receivers.as_deref(), tag).await });
+            Box::pin(async move { video_fallback::subscribe(&stream, &want, receivers.as_ref(), tag).await });
         Self {
             state: State::Subscribing(subscribing),
             muxer: MuxerOf::new(wish.want, wish.hevc),
