@@ -1849,6 +1849,7 @@ dependencies = [
  "oxrtc-onvif-server",
  "oxrtc-rawnet",
  "oxrtc-record",
+ "oxrtc-rtmp",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-slate",
@@ -2123,6 +2124,7 @@ dependencies = [
  "proptest",
  "rcgen",
  "rustls",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -2156,6 +2158,7 @@ dependencies = [
  "bytes",
  "oxrtc-audio",
  "oxrtc-core",
+ "oxrtc-playback",
  "oxrtc-recstore",
  "proptest",
  "tempfile",
@@ -2354,6 +2357,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

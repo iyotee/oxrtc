@@ -1518,7 +1518,7 @@
         },
         "allow_ingest": {
           "default": false,
-          "description": "(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request",
+          "description": "(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push feeds the stream until its body ends, as one more source after the stream's own: a camera that answers keeps its readers (as go2rtc's), so a stream meant for pushes is declared with no source. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request",
           "type": "boolean"
         },
         "allow_kick": {
@@ -1609,7 +1609,7 @@
         },
         "ingest_max_mbit": {
           "default": 100,
-          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest",
+          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut; a sender that was quiet may write one second's worth at once, no more. go2rtc and MediaMTX bound no ingest",
           "maximum": 10000,
           "minimum": 1,
           "type": "integer"
@@ -1679,7 +1679,7 @@
         },
         "mediamtx_routes": {
           "default": true,
-          "description": "serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{\"status\":\"error\",\"error\":\"...\"}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only",
+          "description": "serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, `GET /<name>/index.m3u8` (HLS; these take a name with slashes), and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{\"status\":\"error\",\"error\":\"...\"}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only",
           "type": "boolean"
         },
         "origin": {
@@ -3301,8 +3301,76 @@
       ]
     },
     "rtmp": {
-      "deprecated": true,
-      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+      "additionalProperties": false,
+      "properties": {
+        "create_streams": {
+          "default": false,
+          "description": "(oxrtc only) whether publishing to a name nobody configured makes the stream; read once publishing is served",
+          "type": "boolean"
+        },
+        "handshake_timeout_seconds": {
+          "default": 10,
+          "description": "(oxrtc only) the whole handshake, however slowly its bytes come",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "listen": {
+          "description": "where the listener is; empty, there is none",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "max_connections": {
+          "default": 256,
+          "description": "(oxrtc only) connections held at once, every address together; one more takes the place of a connection still in its handshake after a second, else it is closed",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_connections_per_ip": {
+          "default": 128,
+          "description": "(oxrtc only) connections one address holds (an IPv6 `/64` is one address)",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_message_mib": {
+          "description": "(oxrtc only) the longest message of a publisher (default: `api.max_frame_mib`). Before `publish` a connection is held to 64 KiB, whatever this says",
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "override_publisher": {
+          "default": true,
+          "description": "(oxrtc only) whether a new publisher takes the place of the one a stream has (MediaMTX's `overridePublisher`); read once publishing is served",
+          "type": "boolean"
+        },
+        "queue_max_mib": {
+          "description": "(oxrtc only) a player's queue; read once playing is served",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_max_seconds": {
+          "description": "(oxrtc only) how old the oldest item of that queue may be; read once playing is served",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "read_timeout_seconds": {
+          "default": 10,
+          "description": "(oxrtc only) from the handshake to a `publish` or a `play`, whatever else the client keeps sending",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "write_timeout_seconds": {
+          "default": 10,
+          "description": "(oxrtc only) one write to a client that does not read",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "rtsp": {
       "additionalProperties": false,
@@ -3590,6 +3658,11 @@
     "sources": {
       "additionalProperties": false,
       "properties": {
+        "hls_allow_private_targets": {
+          "default": false,
+          "description": "an HLS playlist may name a target in a more private network than itself",
+          "type": "boolean"
+        },
         "max_listeners": {
           "default": 64,
           "description": "listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does",

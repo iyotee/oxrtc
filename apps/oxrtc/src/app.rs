@@ -68,6 +68,8 @@ pub struct Addresses {
     pub playback_tls: Option<SocketAddr>,
     /// The RTSP server (TCP).
     pub rtsp: SocketAddr,
+    /// The RTMP listener (`rtmp.listen`), when there is one.
+    pub rtmp: Option<SocketAddr>,
     /// WebRTC media (UDP).
     pub webrtc: SocketAddr,
     /// The profiler's listener of its own (`profiling.listen`), when it has one.
@@ -177,6 +179,27 @@ fn add_pushes(hub: &Hub, config: &Config) {
             }
         }
     }
+}
+
+/// The listeners of this server, as the HLS client's address policy
+/// ([`oxrtc_http_client::Policy`], D238) refuses to be pointed at: their
+/// ports, the addresses they are bound to that are not loopback, and which of
+/// the ports listen on every address of the host (`0.0.0.0`, `[::]`).
+fn own_endpoints(listeners: impl Iterator<Item = SocketAddr>) -> oxrtc_http_client::OwnEndpoints {
+    let mut own = oxrtc_http_client::OwnEndpoints::default();
+    for addr in listeners {
+        if !own.ports.contains(&addr.port()) {
+            own.ports.push(addr.port());
+        }
+        if addr.ip().is_unspecified() {
+            if !own.wildcard.contains(&addr.port()) {
+                own.wildcard.push(addr.port());
+            }
+        } else if !addr.ip().is_loopback() && !own.addrs.contains(&addr.ip()) {
+            own.addrs.push(addr.ip());
+        }
+    }
+    own
 }
 
 /// The RTSP server's settings: `rtsp.listen` and the oxrtc-only limits.
@@ -378,7 +401,7 @@ pub(crate) fn client_transport(config: &Config) -> Result<ClientTransport, Strin
     }
 }
 
-fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
+pub(crate) fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
     move |source| StartError::Bind { what, addr, source }
 }
 
@@ -438,7 +461,15 @@ impl App {
         drivers.register(rtsp_factory.clone());
         drivers.register(ffmpeg_factory.clone());
         // Webcams need nothing the server binds: registered as they are.
-        let http = HttpFactory::new(HttpClientConfig::default());
+        let http = HttpFactory::new(HttpClientConfig {
+            policy: oxrtc_http_client::Policy {
+                allow_private: config.sources.hls_allow_private_targets(),
+                own: own_endpoints(
+                    [api_addr, api_tls_addr, Some(rtsp_addr), rtsp_tls_addr, Some(webrtc_addr)].into_iter().flatten(),
+                ),
+            },
+            ..HttpClientConfig::default()
+        });
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
         // Pulled WebRTC sources (F29): `webrtc:`, `whep://` and `wheps://`, on
@@ -518,6 +549,7 @@ impl App {
         let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let profiling_listener = crate::diag::bind(config).await?;
         let metrics_listener = crate::observe::bind(config).await?;
+        let rtmp = crate::rtmp::bind(config).await?;
         let onvif_listener = crate::onvif_device::bind(config, onvif_device.as_ref()).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
@@ -535,6 +567,7 @@ impl App {
             playback: playback_bound,
             playback_tls: playback_tls_bound,
             rtsp: rtsp.local_addr(),
+            rtmp: rtmp.as_ref().map(oxrtc_rtmp::RtmpServer::local_addr),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
             metrics: metrics_listener.as_ref().map(|(_, addr)| *addr),
@@ -640,6 +673,9 @@ impl App {
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
         }
+        if !config.rtmp.listen.is_empty() {
+            api = api.with_rtmp_listen(config.rtmp.listen.clone());
+        }
         if let Some(view) = launch.effective {
             api = api.with_effective(view);
         }
@@ -710,6 +746,9 @@ impl App {
             tracing::info!(%addr, "onvif: listen");
         }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
+        if let Some(server) = rtmp {
+            crate::rtmp::serve(server, cancel.child_token(), &tasks);
+        }
         // go2rtc's `preload:`: the streams held from the start, once the API
         // that answers for them is served.
         // The `paths:` entries that hold their source (`sourceOnDemand: no`)

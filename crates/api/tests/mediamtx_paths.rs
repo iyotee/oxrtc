@@ -7,6 +7,8 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 mod common;
+#[path = "mediamtx_paths/deep.rs"]
+mod deep;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
 use oxrtc_logsink::file::FileSink;
+use oxrtc_logsink::sink::Sink;
 use windows_service::service::{
     Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
     ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo,
@@ -306,11 +307,10 @@ fn serve(run: &Run) {
         let _ = std::env::set_current_dir(directory);
     }
     let log = log_path(&run.config, run.log.as_deref());
-    let sink = match FileSink::open(&log, LOG_LIMIT, 1) {
-        Ok(file) => file,
-        Err(_) => return stopped(1),
-    };
-    let Ok(logs) = logging::init_to(Box::new(sink)) else { return stopped(1) };
+    // Opened again if a reload leaves `stdout` and comes back to it: the
+    // service's standard output is this file, not the console it lacks.
+    let standard = move || FileSink::open(&log, LOG_LIMIT, 1).map(|file| Box::new(file) as Box<dyn Sink>);
+    let Ok(logs) = logging::init_to(Box::new(standard)) else { return stopped(1) };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else {
         tracing::error!("cannot start the runtime");
         return stopped(1);

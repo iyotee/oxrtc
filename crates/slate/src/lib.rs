@@ -23,6 +23,7 @@ mod audio_mpeg;
 pub mod canvas;
 pub mod font;
 pub mod h264;
+pub mod layout;
 pub mod template;
 pub mod text;
 

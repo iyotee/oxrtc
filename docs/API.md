@@ -131,6 +131,7 @@ the host's reading it is sized from: the process's `limit` and what it could
 still take, `available`, in bytes, and their `source`: `cgroup v2 memory.max`,
 `cgroup v1 memory.limit_in_bytes`, `/proc/meminfo` or `physical memory`;
 `null` and `unknown` when the host could not be read),
+`"rtmp": {"listen": ...}` is there only when `rtmp.listen` is set.
 `uptime_seconds`, `allow`, `log`, `web_ui` and `session` (whether this request
 was authenticated by the web interface's session cookie, D58) are oxrtc only.
 
@@ -423,7 +424,8 @@ slate maker. A slate needs a reader to run (as any slate does) and is listed
 as set, `active: false`, until one comes. The same request again changes
 nothing a reader sees; a new text is read by the next slate, so lift one and set
 another to change what a running one says. Not saved in the file, and gone with
-the stream or at a restart.
+the stream or at a restart. A stream made from a `paths:` pattern is not removed
+as unused while its maintenance slate is set.
 
 ### `DELETE /api/slate`
 
@@ -640,15 +642,17 @@ charset=utf-8`), and so do these. The credential is an `Authorization` header
 (Basic, or the token as a Bearer, which is where OBS puts it) or the web
 interface's session cookie for the pages; **a credential in the query
 (`?user=&pass=`) is not read** (MediaMTX does not either), a URL being logged by proxies and browsers.
-The name is one segment of letters, digits, `-`, `_` and `.` (128 bytes at
-most); a name that is the first segment of another route (`api`, `ui`,
+The name is letters, digits, `-`, `_` and `.`: one segment of 128 bytes at
+most, or, for the offers, the session routes and the HLS address, several
+joined by slashes, 256 bytes in all, none of them `.` or `..`, as MediaMTX
+reads `/a/b/c/whep` (D244). A name that is the first segment of another route (`api`, `ui`,
 `stream`, `streams`, `static`, `v3`, `metrics`, a page of the interface such as
 `index.html`, `favicon.ico`) is never one of these, and a stream so named is
 reached through `/api/webrtc` only, and so is a stream whose name has a
 character this layout does not take (`streams:` allows `a b` and `ü`, D136). A
-name with a slash (MediaMTX's `cam/sub`, which `streams:` allows too) is not
-matched by one segment: it is `404 not found` here and reached through
-`/api/webrtc` (ROADMAP). `api.mediamtx_routes: false` answers `404 not found`
+name with a slash (MediaMTX's `cam/sub`) has no page yet: `/<name>/`,
+`/<name>/publish` and `/<name>` take one segment (ROADMAP). Nothing is
+percent-decoded in a name with slashes. `api.mediamtx_routes: false` answers `404 not found`
 for all of it.
 
 ### `POST /{name}/whip`
@@ -705,6 +709,17 @@ As `PATCH /{name}/whip/{id}`, for a viewer's session (the one
 ### `DELETE /{name}/whep/{id}`
 
 As `DELETE /{name}/whip/{id}`, for a viewer's session.
+
+### `GET /{name}/index.m3u8`
+
+MediaMTX's HLS address, for a name of one segment or several: `307` to
+`/api/stream.m3u8?src=<name>` (under the proxy's prefix), this server's own
+HLS session, with `Cache-Control: no-store`. A query that names no media asks
+for fragmented MP4 with AAC and Opus (`video&audio=aac,opus`, what MediaMTX's
+HLS carries); one with `mp4`, `video` or `audio` is kept as written; a `src`
+in it is dropped. `HEAD` as `GET`. `404 stream not found` for a name no stream
+has. The permission is `Read` on the name by HLS, checked here and again on
+the address it leads to.
 
 ### `GET /{name}/publish`
 
@@ -1021,7 +1036,10 @@ for `ffmpeg -re -i file -c copy -f mpegts "http://host:1984/api/stream.ts?dst=ca
 same way). The stream must exist (`stream not found`, `404`, as go2rtc's: a
 `streams:` entry with no source, `camera1:`, is the one made for it); the
 request is read at the pace the sender writes it, with no total size, so a
-live feed is one request. Whatever FFmpeg or a script writes, the stream's
+live feed is one request. On a stream that has a source of its own the push is
+one more source after it, as go2rtc's: readers get the camera's picture while
+the camera answers, and the pushed one when it does not. To have the push and
+nothing else, declare the stream with no source. Whatever FFmpeg or a script writes, the stream's
 readers see tracks and frames as from a camera: H.264 and H.265 with AAC,
 Opus or G.711, read by the transport-stream reader of the `udp://` source
 (D168), and WebRTC, RTSP, HLS, `stream.mp4` and the recorders read them as
@@ -1047,7 +1065,9 @@ no media for 15 s too. A body that is not media this build reads is `400`
 
 The same for any format this build reads, told from the first bytes (go2rtc's
 `magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
-as Annex B, ADTS AAC, WAV, YUV4MPEG2 and Motion JPEG: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
+as Annex B, ADTS AAC and WAV. FLV, YUV4MPEG2, Motion JPEG and multipart JPEG
+are told and refused `415`: no reader of them is built yet (go2rtc reads FLV
+and YUV4MPEG2 pushes). As in: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
 or `-f adts`. The answers, the bounds and `api.allow_ingest` are
 `POST /api/stream.ts`'s; `stream.ts` forces MPEG-TS (a body that is not is `400`),
 `stream` tells it.

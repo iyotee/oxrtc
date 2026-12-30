@@ -4,26 +4,16 @@
 //!
 //! # The IDR picture
 //!
-//! One slice, CAVLC, deblocking off, Intra16x16 or `I_PCM` macroblocks only.
+//! One slice, CAVLC, deblocking off, two kinds of macroblock.
 //!
-//! - A macroblock that is all background is an Intra16x16 macroblock with DC
-//!   prediction for luma and chroma and no AC residual. DC prediction takes the
-//!   mean of the neighbours' edge samples, which is the background wherever the
-//!   neighbour is background; where a text macroblock stands on the left or
-//!   above, the prediction is something else and one DC level corrects it. At
-//!   QP 28 (luma) and QP'c 22 (chroma, `chroma_qp_index_offset` -6) a DC level
-//!   of `n` adds exactly `n` to every sample: the luma DC of 8.5.10 is
-//!   `(64 n + 32) >> 6`-exact because `LevelScale(4, 0, 0) = 256` and the
-//!   `>> 2` of qP < 36 leave `64 n`; the chroma DC of 8.5.11 gives `64 n` for
-//!   the same reason at QP'c 22. The first macroblock has no neighbours (the
-//!   prediction is 128), so the same correction paints a dark background.
-//! - A macroblock with any other sample is `I_PCM`: its 384 samples verbatim,
-//!   so the text is lossless. A flat macroblock whose four chroma 4 x 4 blocks
-//!   would not predict one value (a text neighbour touching only part of its
-//!   edge) is `I_PCM` too: one level cannot correct four values.
+//! - A macroblock of four flat 8 x 8 luma squares and flat 4 x 4 chroma blocks
+//!   (the background, and the text when it is drawn on the 8-pixel grid) is an
+//!   Intra16x16 macroblock with DC prediction and DC levels only ([`super::dc`]):
+//!   one byte for background beside background, a few for a piece of a letter.
+//! - A macroblock with any other samples is `I_PCM`: its 384 samples verbatim.
 //!
-//! Every reconstructed sample equals the canvas, which is what lets the next
-//! macroblock predict from the canvas itself.
+//! Both are lossless: every reconstructed sample equals the canvas, which is
+//! what lets the next macroblock predict from the canvas itself.
 //!
 //! # The P picture
 //!
@@ -32,22 +22,12 @@
 //! previous picture. A few bytes a picture, whatever the size.
 
 use super::bitwriter::{BitWriter, nal_unit};
-use super::cavlc::{self, Table};
+use super::dc::{self, DcLevels};
 use super::params::{LOG2_MAX_FRAME_NUM, Params};
 use crate::canvas::Canvas;
 
 /// `nal_ref_idc` of the slate's pictures.
 const REF_IDC: u8 = 2;
-
-/// `total_coeff` an `I_PCM` macroblock counts as for its neighbours (9.2.1).
-const PCM_COEFFS: u32 = 16;
-
-/// What one macroblock of an IDR picture is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Pcm,
-    Flat,
-}
 
 /// A plane of samples, read without ever indexing out of it.
 struct Plane<'a> {
@@ -56,10 +36,6 @@ struct Plane<'a> {
 }
 
 impl Plane<'_> {
-    fn at(&self, x: usize, y: usize) -> u32 {
-        self.data.get(y * self.stride + x).map_or(0, |v| u32::from(*v))
-    }
-
     /// `len` samples of row `y` from `x`.
     fn row(&self, x: usize, y: usize, len: usize) -> &[u8] {
         let start = y * self.stride + x;
@@ -74,71 +50,6 @@ impl Plane<'_> {
             samples.len() == size && samples.iter().all(|&s| s == value)
         })
     }
-
-    /// The sum of `len` samples going right from (`x`, `y`).
-    fn sum_row(&self, x: usize, y: usize, len: usize) -> u32 {
-        self.row(x, y, len).iter().map(|&s| u32::from(s)).sum()
-    }
-
-    /// The sum of `len` samples going down from (`x`, `y`).
-    fn sum_column(&self, x: usize, y: usize, len: usize) -> u32 {
-        (0..len).map(|i| self.at(x, y + i)).sum()
-    }
-}
-
-/// Intra16x16 DC prediction of the luma macroblock at (`mx`, `my`), 8.3.3.3.
-fn luma_dc(plane: &Plane<'_>, mx: usize, my: usize) -> u32 {
-    let (x, y) = (mx * 16, my * 16);
-    match (mx > 0, my > 0) {
-        (true, true) => (plane.sum_column(x - 1, y, 16) + plane.sum_row(x, y - 1, 16) + 16) >> 5,
-        (true, false) => (plane.sum_column(x - 1, y, 16) + 8) >> 4,
-        (false, true) => (plane.sum_row(x, y - 1, 16) + 8) >> 4,
-        (false, false) => 128,
-    }
-}
-
-/// Chroma DC prediction of the four 4 x 4 blocks of the 8 x 8 macroblock at
-/// (`mx`, `my`), in the order (0,0) (4,0) (0,4) (4,4), 8.3.4.1 to 8.3.4.3.
-fn chroma_dc(plane: &Plane<'_>, mx: usize, my: usize) -> [u32; 4] {
-    let (x, y) = (mx * 8, my * 8);
-    let (left, top) = (mx > 0, my > 0);
-    let l = |half: usize| plane.sum_column(x.wrapping_sub(1), y + half * 4, 4);
-    let t = |half: usize| plane.sum_row(x + half * 4, y.wrapping_sub(1), 4);
-    let both_or_one = |half_x: usize, half_y: usize| match (left, top) {
-        (true, true) => (l(half_y) + t(half_x) + 4) >> 3,
-        (true, false) => (l(half_y) + 2) >> 2,
-        (false, true) => (t(half_x) + 2) >> 2,
-        (false, false) => 128,
-    };
-    let top_first = |half_x: usize| match (top, left) {
-        (true, _) => (t(half_x) + 2) >> 2,
-        (false, true) => (l(0) + 2) >> 2,
-        (false, false) => 128,
-    };
-    let left_first = |half_y: usize| match (left, top) {
-        (true, _) => (l(half_y) + 2) >> 2,
-        (false, true) => (t(0) + 2) >> 2,
-        (false, false) => 128,
-    };
-    [both_or_one(0, 0), top_first(1), left_first(1), both_or_one(1, 1)]
-}
-
-/// The correction a flat macroblock needs: DC level deltas for luma, Cb and Cr
-/// (`None`: the chroma blocks predict unequal values, so it must be `I_PCM`).
-fn corrections(canvas: &Canvas, mx: usize, my: usize) -> Option<(i32, i32, i32)> {
-    let bg = canvas.background();
-    let luma = Plane { data: canvas.luma(), stride: canvas.coded_width() };
-    let (cb, cr) = (
-        Plane { data: canvas.cb(), stride: canvas.coded_width() / 2 },
-        Plane { data: canvas.cr(), stride: canvas.coded_width() / 2 },
-    );
-    let one = |plane: &Plane<'_>, background: u8| {
-        let preds = chroma_dc(plane, mx, my);
-        let first = preds.first().copied()?;
-        preds.iter().all(|&p| p == first).then(|| i32::from(background) - i32::try_from(first).unwrap_or(128))
-    };
-    let delta_luma = i32::from(bg.y) - i32::try_from(luma_dc(&luma, mx, my)).unwrap_or(128);
-    Some((delta_luma, one(&cb, bg.u)?, one(&cr, bg.v)?))
 }
 
 /// Whether every sample of the macroblock at (`mx`, `my`) is the background (the slow rule that
@@ -186,41 +97,69 @@ fn background_map(canvas: &Canvas) -> Vec<bool> {
     flat
 }
 
-/// What macroblock (`mx`, `my`) is, given which macroblocks of the picture are all background (`flat`,
-/// raster order, `mbw` to a row). A background macroblock whose left and top neighbours are background
-/// too predicts the background from both and needs no correction (the first macroblock, which predicts
-/// 128, is the one exception), which spares the sums of the general case: most of a picture.
-fn classify_in(canvas: &Canvas, flat: &[bool], mbw: usize, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
+/// The levels of macroblock (`mx`, `my`) as a predicted one, `None` for `I_PCM`, given which
+/// macroblocks of the picture are all background (`flat`, raster order, `mbw` to a row). A background
+/// macroblock whose left and top neighbours are background too predicts the background from both and
+/// has no level (the first macroblock, which predicts 128, is the one exception), which spares the
+/// sums of the general case: most of a picture.
+fn classify_in(canvas: &Canvas, flat: &[bool], mbw: usize, mx: usize, my: usize) -> Option<DcLevels> {
     let at = my * mbw + mx;
-    if !flat.get(at).copied().unwrap_or(false) {
-        return (Kind::Pcm, (0, 0, 0));
+    let plain = |other: usize| flat.get(other).copied().unwrap_or(false);
+    let around = |none: bool, other: usize| none || plain(other);
+    if (mx, my) != (0, 0) && plain(at) && around(mx == 0, at.wrapping_sub(1)) && around(my == 0, at.wrapping_sub(mbw)) {
+        return Some(DcLevels::default());
     }
-    let around = |none: bool, other: usize| none || flat.get(other).copied().unwrap_or(false);
-    if (mx, my) != (0, 0) && around(mx == 0, at.wrapping_sub(1)) && around(my == 0, at.wrapping_sub(mbw)) {
-        return (Kind::Flat, (0, 0, 0));
+    dc::levels(canvas, mx, my)
+}
+
+/// Which macroblocks of a picture being written are `I_PCM`: what a predicted
+/// macroblock's `coeff_token` table depends on (9.2.1). A skipped or predicted
+/// neighbour has no AC coefficient.
+pub(super) struct Neighbours {
+    pcm: Vec<bool>,
+    mbw: usize,
+}
+
+impl Neighbours {
+    pub(super) fn new(mbw: usize, mbh: usize) -> Self {
+        Self { pcm: vec![false; mbw * mbh], mbw }
     }
-    match corrections(canvas, mx, my) {
-        Some(deltas) => (Kind::Flat, deltas),
-        None => (Kind::Pcm, (0, 0, 0)),
+
+    fn beside_pcm(&self, mx: usize, my: usize) -> bool {
+        let at = my * self.mbw + mx;
+        let pcm = |other: usize| self.pcm.get(other).copied().unwrap_or(false);
+        (mx > 0 && pcm(at - 1)) || (my > 0 && pcm(at - self.mbw))
+    }
+
+    /// Writes macroblock (`mx`, `my`) of `canvas`: predicted when `levels` has some, else `I_PCM`.
+    /// `offset` is what the slice type adds to the `mb_type` of an intra macroblock.
+    pub(super) fn write(
+        &mut self,
+        w: &mut BitWriter,
+        canvas: &Canvas,
+        offset: u32,
+        (mx, my): (usize, usize),
+        levels: Option<DcLevels>,
+    ) -> bool {
+        match levels {
+            Some(levels) => dc::write(w, offset, self.beside_pcm(mx, my), &levels),
+            None => {
+                w.ue(offset + I_PCM);
+                pcm_samples(w, canvas, mx, my);
+                if let Some(mark) = self.pcm.get_mut(my * self.mbw + mx) {
+                    *mark = true;
+                }
+                true
+            }
+        }
     }
 }
 
-#[cfg(test)]
-fn classify(canvas: &Canvas, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
-    let flat = is_background(canvas, mx, my);
-    match flat.then(|| corrections(canvas, mx, my)).flatten() {
-        Some(deltas) => (Kind::Flat, deltas),
-        None => (Kind::Pcm, (0, 0, 0)),
-    }
-}
-
-fn pcm_macroblock(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
-    w.ue(25); // I_PCM
-    pcm_samples(w, canvas, mx, my);
-}
+/// `mb_type` of an `I_PCM` macroblock in an I slice (table 7-11).
+const I_PCM: u32 = 25;
 
 /// The alignment bits and the 384 samples of an `I_PCM` macroblock whose `mb_type` is written.
-pub(super) fn pcm_samples(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
+fn pcm_samples(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
     w.align_zero();
     let luma = Plane { data: canvas.luma(), stride: canvas.coded_width() };
     for row in 0..16 {
@@ -231,27 +170,6 @@ pub(super) fn pcm_samples(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usi
         for row in 0..8 {
             w.bytes(plane.row(mx * 8, my * 8 + row, 8));
         }
-    }
-}
-
-/// `mb_type` (I_16x16_2_0_0, `00100`), `intra_chroma_pred_mode` (`1`), `mb_qp_delta` (`1`) and an
-/// empty luma DC block with `nC` 0 or 1 (`1`): a macroblock that is the background beside the
-/// background is these eight bits, so a plain row of them is a row of one byte each.
-const PLAIN_MACROBLOCK: u32 = 0b0010_0111;
-
-fn flat_macroblock(w: &mut BitWriter, nc: u32, (luma, cb, cr): (i32, i32, i32)) {
-    if (luma, cb, cr) == (0, 0, 0) && nc <= 1 {
-        w.bits(PLAIN_MACROBLOCK, 8);
-        return;
-    }
-    let chroma = u32::from(cb != 0 || cr != 0);
-    w.ue(3 + 4 * chroma); // I_16x16_2_<chroma>_0: DC prediction
-    w.ue(0); // intra_chroma_pred_mode: DC
-    w.se(0); // mb_qp_delta
-    cavlc::write_dc_block(w, Table::Luma(nc), luma);
-    if chroma == 1 {
-        cavlc::write_dc_block(w, Table::ChromaDc, cb);
-        cavlc::write_dc_block(w, Table::ChromaDc, cr);
     }
 }
 
@@ -273,22 +191,13 @@ pub fn encode_idr(params: &Params, canvas: &Canvas, idr_pic_id: u32, limit: usiz
     w.bit(false); // long_term_reference_flag
     w.se(0); // slice_qp_delta
     w.ue(1); // disable_deblocking_filter_idc
-    let mut coefficients = vec![0u32; mbw * mbh];
+    let mut around = Neighbours::new(mbw, mbh);
     let flat = background_map(canvas);
     for my in 0..mbh {
         for mx in 0..mbw {
-            let (kind, deltas) = classify_in(canvas, &flat, mbw, mx, my);
-            let at = my * mbw + mx;
-            match kind {
-                Kind::Pcm => {
-                    pcm_macroblock(&mut w, canvas, mx, my);
-                    *coefficients.get_mut(at)? = PCM_COEFFS;
-                }
-                Kind::Flat => {
-                    let left = (mx > 0).then(|| coefficients.get(at - 1).copied()).flatten();
-                    let top = (my > 0).then(|| coefficients.get(at - mbw).copied()).flatten();
-                    flat_macroblock(&mut w, cavlc::nc(left, top), deltas);
-                }
+            let levels = classify_in(canvas, &flat, mbw, mx, my);
+            if !around.write(&mut w, canvas, 0, (mx, my), levels) {
+                return None;
             }
         }
         if w.bit_len() / 8 > limit {
@@ -321,29 +230,29 @@ mod tests {
     use super::*;
     use crate::canvas::Rgb;
 
-    /// How many macroblocks of each kind a canvas has: `I_PCM`, flat with no
-    /// correction, flat with a correction.
+    /// How many macroblocks of each kind a canvas has: `I_PCM`, predicted with no
+    /// level, predicted with levels.
     fn census(canvas: &Canvas) -> (usize, usize, usize) {
-        let (mut pcm, mut plain, mut corrected) = (0, 0, 0);
+        let (mut pcm, mut plain, mut levelled) = (0, 0, 0);
         for my in 0..canvas.coded_height() / 16 {
             for mx in 0..canvas.coded_width() / 16 {
-                match classify(canvas, mx, my) {
-                    (Kind::Pcm, _) => pcm += 1,
-                    (Kind::Flat, (0, 0, 0)) => plain += 1,
-                    (Kind::Flat, _) => corrected += 1,
+                match dc::levels(canvas, mx, my) {
+                    None => pcm += 1,
+                    Some(levels) if levels == DcLevels::default() => plain += 1,
+                    Some(_) => levelled += 1,
                 }
             }
         }
-        (pcm, plain, corrected)
+        (pcm, plain, levelled)
     }
 
     #[test]
     fn a_plain_background_is_one_correction_and_the_rest_costs_nothing() {
         for background in [Rgb(0x20, 0x20, 0x20), Rgb(0, 0, 0), Rgb(0xFF, 0xFF, 0xFF), Rgb(0x10, 0x30, 0xA0)] {
             let canvas = Canvas::new(320, 240, background).unwrap();
-            let (pcm, plain, corrected) = census(&canvas);
-            assert_eq!((pcm, plain + corrected), (0, 300));
-            assert_eq!(corrected, 1, "only the first macroblock predicts 128: {background:?}");
+            let (pcm, plain, levelled) = census(&canvas);
+            assert_eq!((pcm, plain + levelled), (0, 300));
+            assert_eq!(levelled, 1, "only the first macroblock predicts 128: {background:?}");
         }
     }
 
@@ -360,47 +269,26 @@ mod tests {
             assert_eq!(flat, slow, "{w}x{h}: the row-wise map");
             for my in 0..mbh {
                 for mx in 0..mbw {
-                    let (a, b) = (classify(&canvas, mx, my), classify_in(&canvas, &flat, mbw, mx, my));
-                    assert!(a.0 == b.0 && a.1 == b.1, "{w}x{h} macroblock ({mx}, {my})");
+                    let (a, b) = (dc::levels(&canvas, mx, my), classify_in(&canvas, &flat, mbw, mx, my));
+                    assert_eq!(a, b, "{w}x{h} macroblock ({mx}, {my})");
                 }
             }
         }
     }
 
     #[test]
-    fn the_plain_macroblock_byte_is_what_the_syntax_writes() {
-        for nc in [0, 1] {
-            let (mut long, mut short) = (BitWriter::new(), BitWriter::new());
-            long.ue(3);
-            long.ue(0);
-            long.se(0);
-            cavlc::write_dc_block(&mut long, Table::Luma(nc), 0);
-            short.bits(PLAIN_MACROBLOCK, 8);
-            assert_eq!(long.finish(), short.finish(), "nC {nc}");
+    fn text_on_the_grid_needs_no_pcm_and_small_text_does() {
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            let mut canvas = Canvas::new(w, h, Rgb(0x20, 0x20, 0x20)).unwrap();
+            canvas.draw_text("STREAM IS OFFLINE\n3 min 05 s", Rgb(0xE0, 0xE0, 0xE0));
+            let (pcm, _, levelled) = census(&canvas);
+            assert_eq!(pcm, 0, "{w}x{h}");
+            assert!(levelled > 20, "{w}x{h}: {levelled}");
         }
-    }
-
-    #[test]
-    fn text_makes_pcm_macroblocks() {
-        let mut canvas = Canvas::new(640, 360, Rgb(0x10, 0x30, 0xA0)).unwrap();
+        let mut canvas = Canvas::new(320, 240, Rgb(0x10, 0x30, 0xA0)).unwrap();
         canvas.draw_text("CAMERA OFFLINE", Rgb(0xF0, 0xF0, 0xF0));
-        let (pcm, plain, corrected) = census(&canvas);
-        assert!(pcm > 20 && pcm < 200, "{pcm}");
-        assert_eq!(pcm + plain + corrected, 40 * 23);
-    }
-
-    #[test]
-    fn a_flat_macroblock_beside_ink_is_corrected_or_falls_back_to_pcm() {
-        // A rectangle whose right edge is the macroblock boundary at x = 128.
-        let mut canvas = Canvas::new(320, 240, Rgb(0x20, 0x20, 0x20)).unwrap();
-        canvas.fill_rect(10, 0, 118, 40, Rgb(0xE0, 0x80, 0x10));
-        // Row 0: its left neighbour is ink all down the edge and nothing is above, so every chroma block
-        // predicts the same value and one DC level corrects the macroblock.
-        assert!(matches!(classify(&canvas, 8, 0), (Kind::Flat, d) if d != (0, 0, 0)));
-        // Row 1: ink on the left, background above: the chroma blocks predict unequal values.
-        assert!(matches!(classify(&canvas, 8, 1), (Kind::Pcm, _)));
-        // Far from the ink nothing is corrected.
-        assert!(matches!(classify(&canvas, 12, 5), (Kind::Flat, (0, 0, 0))));
+        let (pcm, _, _) = census(&canvas);
+        assert!(pcm > 10, "text too small for the grid is carried verbatim: {pcm}");
     }
 
     #[test]

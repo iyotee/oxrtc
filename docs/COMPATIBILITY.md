@@ -150,6 +150,7 @@ keys it does not know, still reads a file that carries them. Today:
 | `hls.part_ms` | 100 | a part's target, MediaMTX's `hlsPartDuration` (200 ms; 100 ms plays hls.js 0.29 s behind the camera against its 0.5 s, D47), 20 to 1000 and at most `hls.segment_ms` |
 | `hls.segment_count` | 7 | segments a playlist lists at most, MediaMTX's `hlsSegmentCount` (7; it takes 3 at least, 7 in its Low-Latency variant), 3 to 30 |
 | `sources.udp_read_buffer_kib` | 4096 | (**oxrtc only**, a section go2rtc 1.9.15 does not have and reads unchanged) the receive buffer asked for each UDP listener, in KiB (0 to 262144; 0 leaves the system's, which is MediaMTX 1.21.3's `udpReadBufferSize` default); the size granted is read back and a smaller one is warned about |
+| `sources.hls_allow_private_targets` | false | (**oxrtc only**, D238) an HLS playlist may name a target in a more private network than itself; neither reference guards the URLs a playlist names |
 | `sources.max_listeners` | 64 | (**oxrtc only**) listening sockets held at once, every listening source together (1 to 1024); MediaMTX does not bound them |
 | `hls.idle_seconds` | 5 | a session no request has touched for this long ends with its subscription (go2rtc's `keepalive`, 5 s, a constant there; MediaMTX's `hlsMuxerCloseAfter` is 60 s), or for three of its longest segments when that is longer; a request waiting on it keeps it; 1 to 3600 |
 
@@ -2482,7 +2483,8 @@ Measured on MediaMTX 1.21.3 (`webrtcAddress`, `all_others` path, curl) against o
 | `GET /<name>` | `302 Location: /cam/` for any name, the query kept | the same for a name that is a stream, under the proxy's prefix; `404 stream not found` otherwise | MediaMTX makes a path up (`all_others`) |
 | `GET /<name>/`, `/<name>/whip/` | `200 text/html`, `no-cache`, MediaMTX's reader page (`/cam/whip/` answers it too) | `200`, oxrtc's player page for `/<name>/` (`/<name>/whip/` is `404`); `404 stream not found` for a name no stream has | the page is oxrtc's own, `stream.html` with `src=<name>` |
 | `GET /<name>/publish`, `HEAD` | `200 text/html`, `no-cache`; `HEAD` `404` (Go's mux), `POST` and `OPTIONS` `404` | `200`, oxrtc's publish page (`publish.html` with `dst=<name>`); `HEAD` is a `GET` without a body; `POST` and `OPTIONS` `405` | |
-| a name with a slash (`cam/sub`, `live/cam1`), a name that is another route's first segment | the slash name is accepted (`OPTIONS /a/b/c/whip` `204`); no other route to clash with | `404 not found`: this layout takes one segment of letters, digits, `-`, `_`, `.`; a stream named with a slash (`streams:` allows it, D136), a space or `ü`, or named `api`, `ui`, `stream`..., is reached through `/api/webrtc` only | **behind MediaMTX** for slash names: listed in ROADMAP (a catch-all route and a suffix parser) |
+| a name with a slash (`cam/sub`, `live/cam1`) | accepted: `^/(.+?)/(whip\|whep)$`, so `OPTIONS /a/b/c/whip` is `204` | accepted on the offers, the session routes and `index.m3u8` (D244): segments of letters, digits, `-`, `_`, `.`, 256 bytes in all, the first none of another route's; the pages (`/a/b/`, `/a/b/publish`) take one segment | MediaMTX has no other route to clash with |
+| `GET /<name>/index.m3u8` (its HLS listener, port 8888) | `302` to `?cookieCheck=1`, then `200` the multivariant playlist (H.264 and Opus measured); `500 path 'nobody' is not configured` for an unknown name | `307` to `/api/stream.m3u8?src=<name>&video&audio=aac,opus`, on the API's listener, then `200` the master playlist (fMP4); `404 stream not found` | one HLS in this server, not two; a player that follows redirects (FFmpeg, hls.js) needs no cookie |
 | a credential in the query (`?user=&pass=`) | not read (checked in `internal/auth` and `internal/servers/webrtc/http_server.go`: the `Authorization` header only) | not read: `401` | the same, said here because a client may try: a URL is logged by proxies and browsers |
 | auth | Basic, a Bearer token (user:pass), JWT | Basic, the token as a Bearer (OBS's field), the web session's cookie for pages; JWT is F20's, plugged into the same function | |
 
@@ -2536,7 +2538,8 @@ adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same o
 | an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
 
 Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
-`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path and ends them, also while the new source does not answer; go2rtc leaves them
+on the replaced source; measured 2026-12-30, D189), and writes the file only with `?persist=true`.
 
 ## Playing a sound on a camera against go2rtc 1.9.15 (F12C2, D213)
 
@@ -2576,6 +2579,12 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 |---|---|---|
 | `ffmpeg -re ... -c copy -f mpegts http://host/api/stream.ts?dst=cam` | a producer of `cam` 1.44 s after FFmpeg starts; the push ends `200`, FFmpeg exits 0 | the stream feeds `ffprobe` (h264, aac) over `stream.ts` and RTSP; the push ends `200`, FFmpeg exits 0; needs `api.allow_ingest: true` and the API's credential |
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
+| `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
+| `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| a push into a stream whose camera answers | readers keep the camera's picture | the same |
+| a push into a stream whose camera is down | readers get the pushed picture | the same |
+| `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
 | a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
 | 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
 | two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |
@@ -2597,3 +2606,12 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The RTMP listener today (`rtmp.listen`, F10 SRV3)
+
+FFmpeg 8.0.1 handshakes, its `connect` is answered `NetConnection.Connect.Success`, and its
+`publish` or `play` is answered `NetStream.Publish.Failed` or `NetStream.Play.Failed` with "not
+served by this version", which FFmpeg prints before it exits. No client publishes or plays yet:
+SRV4 and SRV5 add that, and this section then lists each client. go2rtc 1.9.15 and MediaMTX 1.21.3
+serve both.
+

@@ -7,6 +7,9 @@
 //   * a name that is markup is shown as text (the devices route is answered
 //     by a stub for that one check: names come from hardware);
 //   * a test pattern is built, submitted through the form and played;
+//   * the form and /api/v1/config/streams work on the same streams (F21G3):
+//     what one writes the other reads, redacted, and a tag read before the
+//     form's write is refused after it;
 //   * a server with ffmpeg.allow_devices off says which key allows the list and
 //     shows no Files button; the keyboard alone drives a finder;
 //   * no console error, no CSP violation, no request to another origin, no
@@ -209,6 +212,34 @@ try {
   await shot('6-phone-dark')
   const wide = await page.evaluate(() => [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 5).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)))
   check('no horizontal overflow at 390 px', !(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)), wide.join(' | '))
+  await csp(page)
+
+  // The configuration API (F21G3) on the data the page writes.
+  const config = (method, name, body, headers = {}) => fetch(`${server.base}/api/v1/config/streams/${name}`, {
+    method, headers: { Authorization: 'Bearer ' + TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body),
+  })
+  const made = await config('PUT', 'shared1', { sources: ['rtsp://viewer:from-json@127.0.0.1:9/a'] })
+  const tag = made.headers.get('etag')
+  check('a stream is made through the configuration API', made.status === 201 && !!tag, String(made.status))
+  await page.goto(server.base + '/add.html')
+  await page.waitForSelector('#name')
+  await page.fill('#name', 'shared1')
+  await page.locator('#sources input').first().fill('rtsp://viewer:from-page@127.0.0.1:9/b')
+  await page.click('button:has-text("Add the stream")')
+  // The page replaces a stream only once the operator says so.
+  await page.click('dialog button:has-text("Replace")')
+  await page.waitForSelector('#result .notice')
+  check('the form replaces that stream', (await page.locator('#result .notice').first().getAttribute('class')).includes('ok'), (await page.locator('#result').innerText()).replace(/\s+/g, ' ').slice(0, 160))
+  const read = await config('GET', 'shared1')
+  const body = await read.text()
+  check('the API reads what the form wrote, without the password', body.includes('127.0.0.1:9/b') && !body.includes('from-page') && !body.includes('from-json'), body)
+  const stale = await config('PATCH', 'shared1', { sources: ['rtsp://127.0.0.1:9/c'] }, { 'If-Match': tag })
+  check('a tag read before the form\'s write is refused', stale.status === 412 && stale.headers.get('etag') === read.headers.get('etag'), String(stale.status))
+  await page.goto(server.base + '/')
+  let listed = true
+  try { await page.getByText('shared1', { exact: true }).first().waitFor({ timeout: 15000 }) } catch { listed = false }
+  check('the streams page lists it', listed)
+  await page.screenshot({ path: `${out}/8-shared.png`, fullPage: true })
   await csp(page)
 
   // The server where devices are off.
