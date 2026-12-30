@@ -668,7 +668,8 @@ answer, `ETag: *`, `Accept-Patch: application/trickle-ice-sdpfrag` and
 `api.base_path` as the other `Location` headers). Refusals: `400` the offer
 cannot be parsed (the parser's reason), `404 stream not found`, `406` no usable
 track, `409` the stream has a publisher and overriding it is off, `413`
-the offer is over 64 KiB, `501 publishing is not enabled`, `503` too many
+the offer is over 64 KiB, `408` its body did not arrive within
+`api.request_timeout_seconds` (`POST /api/webrtc` too), `501 publishing is not enabled`, `503` too many
 publishers (`webrtc.max_publishers`, `webrtc.max_publishers_per_ip`; with
 `Retry-After`). The permission is `Publish` on the name.
 

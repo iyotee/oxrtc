@@ -136,7 +136,8 @@ pub fn keep_sending(peer: OfferedPeer) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut first = 0;
         loop {
-            peer.send(gop(first)).await;
+            // The session may have been ended by the test.
+            peer.try_send(gop(first)).await;
             first += 25;
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

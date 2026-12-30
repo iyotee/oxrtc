@@ -455,7 +455,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[("api.slow_request_timeout_seconds", "600"), ("api.idle_timeout_seconds", "3600")],
-        summary: r##"the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one"##,
+        summary: r##"the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one, and the body of a WebRTC offer must arrive within it"##,
     },
     Key {
         path: "api.slow_request_timeout_seconds",

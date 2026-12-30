@@ -73,7 +73,23 @@ pub(crate) fn drive(
     let now = Instant::now();
     rtc.handle_input(Input::Timeout(now)).map_err(|e| e.to_string())?;
     loop {
-        match rtc.poll_output().map_err(|e| e.to_string())? {
+        let output = match rtc.poll_output() {
+            Ok(output) => output,
+            // A unit str0m could not put together (a NAL type it does not read,
+            // a broken fragment) is that unit lost and no more: str0m has
+            // dropped it and goes on, as go2rtc and MediaMTX go on past a bad
+            // packet. Its picture is asked for again.
+            Err(RtcError::Packet(mid, _, error)) => {
+                debug!(%error, "a unit from the publisher could not be read");
+                if feed.videos.contains(&mid) {
+                    feed.publisher.lost(mid);
+                    state.keyframes.want(mid, now);
+                }
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        match output {
             Output::Timeout(at) => {
                 if state.keyframes.next_due().is_some_and(|due| now >= due) {
                     ask_for_pictures(rtc, state, feed, now);
@@ -91,7 +107,10 @@ pub(crate) fn drive(
                     feed.publication.connected();
                     want_pictures(rtc, state, feed, now, false);
                 }
-                Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                // Lost, once it was there. Before that str0m says the same of
+                // a peer it has not heard yet (about 15 s): the handshake's own
+                // deadline ends that one, which the file sets.
+                Event::IceConnectionStateChange(IceConnectionState::Disconnected) if state.connected.is_some() => {
                     return Err("ice disconnected".into());
                 }
                 Event::Closed => return Err("closed by the peer".into()),

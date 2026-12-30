@@ -133,6 +133,11 @@ impl OfferedPeer {
         self.commands.send(Command::Send(units)).await.unwrap();
     }
 
+    /// [`Self::send`] to a peer whose session may be gone.
+    pub async fn try_send(&self, units: Vec<Unit>) {
+        let _ = self.commands.send(Command::Send(units)).await;
+    }
+
     pub async fn hang_up(&self) {
         let _ = self.commands.send(Command::Close).await;
     }

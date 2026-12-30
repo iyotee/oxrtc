@@ -471,6 +471,22 @@ impl OfferForm {
     }
 }
 
+/// The body of a request that carries an offer: at most [`MAX_BODY_BYTES`],
+/// all of it within `api.request_timeout_seconds` (MediaMTX's `readTimeout`,
+/// 10 s): the route's own deadline is the long one, for a source that has to
+/// start, and a body sent a byte at a time must not have all of it.
+pub(crate) async fn offer_body(
+    state: &ApiState,
+    request: Request,
+) -> Result<axum::body::Bytes, (StatusCode, &'static str)> {
+    let read = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES);
+    match tokio::time::timeout(state.timeouts.request(), read).await {
+        Ok(Ok(body)) => Ok(body),
+        Ok(Err(_)) => Err((StatusCode::PAYLOAD_TOO_LARGE, "offer too large")),
+        Err(_) => Err((StatusCode::REQUEST_TIMEOUT, "the offer took too long to arrive")),
+    }
+}
+
 async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     let stream = query.stream_read(&state, &request)?;
@@ -480,9 +496,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let form = OfferForm::of(request.headers());
     let prefix = crate::resource::public_prefix(&state, request.headers());
-    let body = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
-        .await
-        .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;
+    let body = offer_body(&state, request).await.map_err(|(status, why)| text(status, why))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
     match answerer.answer(stream, offer, remote, user_agent, state.talk_off()).await {
