@@ -45,6 +45,39 @@ def frozen():
             + camera(UP + 900, UP + 6000, 900))
 
 
+class Cutover(unittest.TestCase):
+    """AA04's figures: pictures shown twice, lip sync after the return, bytes."""
+
+    def test_the_stale_keyframe_presented_again_is_a_picture_shown_twice(self):
+        record = {"label": "cam1-1"}
+        frames = [[DOWN - 5000 + 40 * i, 100 + i, i, "c"] for i in range(128)]
+        shown = frames + [[UP + 400, frames[-1][1], 0, "c"]] + camera(UP + 900, UP + 6000, 900)
+        record["frames"] = shown
+        event = {"down_wall_ms": DOWN, "up_wall_ms": UP}
+        self.assertEqual(am.viewer(record, [event])["outages"][0]["repeated_pictures"], 1)
+        record["frames"] = with_slate()
+        self.assertEqual(am.viewer(record, [event])["outages"][0]["repeated_pictures"], 0)
+
+    def test_the_skew_after_the_return_is_the_worst_pair_of_the_five_seconds_after_it(self):
+        # A flash at every code that is a multiple of 25 (25 fps); beeps 30 ms and 90 ms after two of them,
+        # one heard during the outage and one long after the window are not the cutover's.
+        frames = camera(DOWN - 5000, DOWN, 100) + camera(UP + 100, UP + 9000, 1000)
+        flashes = [f[0] for f in frames if f[1] % 25 == 0 and f[0] > UP]
+        beeps = [DOWN + 500, flashes[0] + 30, flashes[1] + 90, flashes[-1] + 200]
+        record = {"label": "cam1-1", "frames": frames, "beeps": beeps}
+        out = am.viewer(record, [{"down_wall_ms": DOWN, "up_wall_ms": UP}], frame_ms=40.0)
+        self.assertAlmostEqual(out["outages"][0]["av_after_ms"], 90.0, places=3)
+        record["beeps"] = []
+        silent = am.viewer(record, [{"down_wall_ms": DOWN, "up_wall_ms": UP}], frame_ms=40.0)
+        self.assertIsNone(silent["outages"][0]["av_after_ms"])
+
+    def test_received_is_the_last_count_of_each_kind(self):
+        stats = [{"kind": "video", "bytesReceived": 1 << 20}, {"kind": "audio", "bytesReceived": 1 << 19},
+                 {"kind": "video", "bytesReceived": 3 << 20}]
+        self.assertAlmostEqual(am.received_mb(stats), 3.5)
+        self.assertIsNone(am.received_mb([]))
+
+
 class Outage(unittest.TestCase):
     def test_a_slate_is_the_first_picture_after_the_stop_and_the_camera_comes_back(self):
         got = am.outage(with_slate(), DOWN, UP)

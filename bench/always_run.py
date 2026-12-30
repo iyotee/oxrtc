@@ -68,7 +68,8 @@ def finish(record: dict, data: dict, profile, events: list[dict], readers: list,
     if always is None:
         return
     raw = ((record.get("browser") or {}).get("raw") or {}).get("viewers") or []
-    figures = [always_metrics.viewer(v, events, run_end_ms, always_keys.never_started(data)) for v in raw]
+    figures = [always_metrics.viewer(v, events, run_end_ms, always_keys.never_started(data), profile.frame_ms)
+               for v in raw]
     by_label = {v.get("label"): f for v, f in zip(raw, figures)}
     for shown in (record.get("browser") or {}).get("viewers") or []:
         if shown.get("label") in by_label:
