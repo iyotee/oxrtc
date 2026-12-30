@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tptz:SetPreset xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><tptz:ProfileToken>profile</tptz:ProfileToken><tptz:PresetName>Door</tptz:PresetName></tptz:SetPreset></s:Body></s:Envelope>

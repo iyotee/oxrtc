@@ -136,6 +136,12 @@ pub fn resource_error(error: SessionError) -> ResourceError {
     }
 }
 
+/// A `PATCH` of a viewer's or a publisher's session, as the API answers it.
+pub async fn trickle(server: &WebRtcServer, resource: &str, fragment: &str) -> Result<Option<IceRestart>, ResourceError> {
+    let done = server.trickle(resource, fragment).await.map_err(resource_error)?;
+    Ok(done.map(|restart| IceRestart { fragment: restart.fragment, ufrag: restart.ufrag }))
+}
+
 /// `webrtc.ice_servers` as the WebRTC server takes them.
 pub fn ice_servers(servers: &[IceServer]) -> Vec<oxrtc_webrtc::IceServer> {
     servers
@@ -234,10 +240,7 @@ impl WebRtcAnswerer for Answerer {
         fragment: String,
     ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         let server = self.0.clone();
-        Box::pin(async move {
-            let done = server.trickle(&resource, &fragment).await.map_err(resource_error)?;
-            Ok(done.map(|restart| IceRestart { fragment: restart.fragment, ufrag: restart.ufrag }))
-        })
+        Box::pin(async move { trickle(&server, &resource, &fragment).await })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

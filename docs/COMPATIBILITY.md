@@ -1055,7 +1055,7 @@ below). Messages are JSON text frames `{"type": ..., "value": ...}`:
 | `{"type":"hls","value":"<codecs>"}` | `{"type":"hls","value":"<master playlist>"}`: go2rtc's master playlist of a new fMP4 session in the list's codecs (read as `mse`'s, the H.265 rule with them, D44), its media playlist at `hls/playlist.m3u8?id=`, which go2rtc's player rewrites to the server's `/api/hls/` and plays from a `data:` URL (F6, D47); an error before it (`hls: stream not found`, `hls: codecs not matched`) moves the player on to its next mode | as go2rtc (its handler answers the same master playlist) |
 | `{"type":"mp4","value":"<codecs>"}` | `{"type":"mse","value":"video/mp4; codecs=\"avc1.42c01f\""}` (go2rtc answers an `mp4` with an `mse` message too), then one binary frame per keyframe of the picture, each a whole MP4 file: the init segment and that keyframe's one-sample fragment | go2rtc's player in `mp4` mode, which sets each file as a hidden `<video>`'s `data:` URL and shows its first picture as the poster. The picture alone (the list's video codecs; none or not a string: H.264 or H.265, go2rtc's default); `mp4: stream not found`, `mp4: codecs not matched` before the answer; counted with the offers, one stream a socket; `start=next` as for `mse` (D42 as amended, M5 D2). go2rtc 1.9.15's own page cannot ask it in Edge or Chrome: its `onmp4` calls `canPlayType` unbound (`Illegal invocation`, measured on its embedded `video-rtc.js` and the refs clone), on either server |
 | any other type | nothing | as go2rtc |
-| `GET /api/ws?dst=<stream>`, then `webrtc/offer` or `webrtc` (D173) | the same answers and candidate messages, the offer handed to the publisher backend: a publisher's (go2rtc's `asyncHandler`: the role is the query's, `src` read first, `dst` an existing stream, whatever directions the offer's lines have) | the browser as a camera (go2rtc's `webrtc.html?dst=`). Measured on go2rtc 1.9.15: an unknown `dst` `webrtc/offer: stream not found`, a garbage offer `webrtc/offer: sdp: syntax error at pos 1: "a"` (oxrtc: `bad offer: ...`), an offer with no `ice-ufrag` `webrtc/offer: SetRemoteDescription called with no ice-ufrag`, the socket open after each; `mse` on a `dst` socket `mse: stream not found` (the same). A caller's `ice_servers` are read and **not used** (go2rtc builds its peer connection with them). The session outlives the socket. Until the ingest engine exists (F11 WHIPE2) every offer is answered `publishing over WebRTC is not supported by this server yet` |
+| `GET /api/ws?dst=<stream>`, then `webrtc/offer` or `webrtc` (D173) | the same answers and candidate messages, the offer handed to the publisher backend: a publisher's (go2rtc's `asyncHandler`: the role is the query's, `src` read first, `dst` an existing stream, whatever directions the offer's lines have) | the browser as a camera (go2rtc's `webrtc.html?dst=`). Measured on go2rtc 1.9.15: an unknown `dst` `webrtc/offer: stream not found`, a garbage offer `webrtc/offer: sdp: syntax error at pos 1: "a"` (oxrtc: `bad offer: ...`), an offer with no `ice-ufrag` `webrtc/offer: SetRemoteDescription called with no ice-ufrag`, the socket open after each; `mse` on a `dst` socket `mse: stream not found` (the same). A caller's `ice_servers` are read and **not used** (go2rtc builds its peer connection with them). The session outlives the socket. The offer is answered by the WebRTC ingest and the stream takes what the caller sends (D252) |
 | text that is not a message / a binary frame | close `1007` / `1003` | go2rtc closes with no close frame. The frame is read whole as JSON: a lone surrogate escape (`\ud800`) anywhere in it, even in a field no handler reads, makes it not a message (go2rtc reads it as U+FFFD; no client of go2rtc's writes one). Only an object is a message (`["mp4",""]` is not one), as for go2rtc. A key given twice is read at its last value, as go2rtc reads it |
 
 A failed offer is `{"type":"error","value":"<type>: <reason>"}`, `<type>`
@@ -2273,6 +2273,19 @@ The six depacketizers of D195 read the MPG1 captures of FFmpeg 8.0.1's RTP muxer
 | E-AC-3 | no payloader | not carried | not carried | RFC 4598 read on packets cut from FFmpeg's encoder output (no server sends it) |
 | MP4A-LATM | `cpresent=0;config=`, one element a packet | `config=; cpresent=0; object=2; profile-level-id=41` | the same | all three: access units equal the payloads without their length, the ASC from `config=` |
 
+## MPEG codecs served over RTSP: what oxrtc writes (F30 MPG4, D251)
+
+| Codec | SDP | Packets | go2rtc 1.9.15 and MediaMTX 1.21.3 as servers |
+|---|---|---|---|
+| MPEG-4 Visual | `96 MP4V-ES/90000`, `profile-level-id=N; config=HEX` | RFC 3016: the VOP and what comes ahead of it, cut at a start code where one falls in the second half of a packet, marker on the last; the configuration ahead of a key frame that lacks it | go2rtc writes `m= 0` (FFmpeg opens nothing); MediaMTX writes the same lines |
+| MPEG-1/2 video | `32 MPV/90000` (static type, with its rtpmap) | RFC 2250: 4-byte header (temporal reference, S, B, E, type, vector codes), whole slices while they fit, a cut slice ends its packet, marker on the picture's last | go2rtc writes `96 32/0` (refused by strict clients); MediaMTX writes static 32 without rtpmap |
+| MPEG audio | `14 MPA/90000` | RFC 2250 section 3.5: fragmentation offset, whole frames of one access unit together, dates exact to the sample | go2rtc `MPA/90000` on a dynamic type; MediaMTX static 14 |
+| AC-3 | `96 AC3/48000/2` | RFC 4184: FT 0 with NF whole frames; a frame too large in pieces (FT 1 or 2 by the 5/8 rule, then 3), marker on the last | MediaMTX cuts at 1448 bytes, not at frame boundaries (FT 1, NF 2 over three frames); go2rtc writes `m= 0` |
+| E-AC-3 | `96 EAC3/48000/2` | RFC 4598: F 0 whole syncframes, F 1 pieces; the frames of one access unit share its time | neither carries E-AC-3 |
+
+A frame the codec's parser does not read (a damaged one from MPEG-TS, RTMP or WHIP) is not sent; it is counted and
+said in the log at the first, second, fourth... An AAC stream that came in as LATM leaves as `mpeg4-generic`, like any other.
+
 ## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
 
 Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
@@ -2376,7 +2389,8 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
 -i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
 MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
-playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags; the first is left out for
+an FFmpeg whose HLS demuxer does not list it, such as Ubuntu 24.04's 6.1.1, which refuses the option). Measured
 2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
 bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
 builds were using, so the figures are said to the tenth of a second only):
@@ -2606,6 +2620,25 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The HTTP authentication backend against MediaMTX 1.21.3 (F20X4, D260)
+
+A backend written for MediaMTX's `authHTTPAddress` receives the same ten keys
+with the same values (measured on nine requests, `scripts/auth_backend_mtx.py`),
+and `authMethod: http`, `authHTTPAddress`, `authHTTPFingerprint` and
+`authHTTPExclude` are read under those names. What differs:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| a 3xx from the backend | followed as a `GET`, the page's status decides | refused |
+| a 200 whose body is not JSON, or whose `expireAt` cannot be read | allowed | refused (MediaMTX's documentation says so too) |
+| a backend that is down or answers 5xx | 401 | 503 with `Retry-After` |
+| `authHTTPFingerprint` written with colons | never matches | matches |
+| connections to the backend | one per question | kept and reused |
+| Digest over RTSP | refused at start | never offered |
+
+A backend that answers `200 OK` with a text body must send an empty body or a
+JSON object. go2rtc has no such method.
 
 ## The RTMP listener today (`rtmp.listen`, F10 SRV3)
 

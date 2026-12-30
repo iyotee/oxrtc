@@ -3864,6 +3864,17 @@ before: the first playlist answered 6.4 s after the first picture), `an_mpeg_ts_
 decodes both forms of a camera with AAC sound with `-xerror` and no line; every segment of 13 s read one after
 the other holds its pictures 40 ms apart, the first keyframe twice).
 
+**Amended 2026-12-30: a reader past that first picture waits for the next segment.** FFmpeg 6.1.1 (Ubuntu
+24.04's) read one picture and ended, on every cold start: its `max_reload` is 3 (100 from FFmpeg 7), its first
+reload comes after the last segment's length (one picture) and the next two half a target duration apart, so
+it gave up some two seconds in, before the second keyframe. go2rtc 1.9.15 (`mp4`) and MediaMTX 1.21.3, measured
+the same day on the same camera, gave it 12 s of 12. A playlist asked for again with no `_HLS_msn`, by a reader
+that has read segment 0 while nothing follows it, is now answered once segment 1 is complete, `FIRST_WAIT` at
+most (`after_the_first_picture`, the DASH manifest's `at_live_edge` rule); the first playlist is still answered
+at the first keyframe. Proven by `crates/api/tests/hls/first.rs`
+`a_reader_past_the_first_picture_is_given_the_list_once_it_has_the_next_segment` and, with the real FFmpeg 6.1.1
+in CI's Ubuntu job, `apps/oxrtc/tests/paths_http.rs`.
+
 MPEG-TS: segment 0's copied packets have their continuity counters moved back (`oxrtc_mpegts::rewound`), so that
 segment 1, which starts with the same packets, runs on from them: FFmpeg 8.0.1 read the same counters twice as
 lost packets ("Packet corrupt (stream = 0, dts = 63000)", one line under `-v warning`, in each TS run of the
@@ -13904,6 +13915,158 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D251 - The MPEG and Dolby codecs over RTSP: frames checked before they are packetized (F30 MPG4, 2026-12-30)
+
+`packetize/{mpeg4v,mpeg12v,mpa,ac3}.rs` serve MPEG-4 Visual, MPEG-1/2 video, MPEG audio, AC-3 and E-AC-3 to RTSP
+readers and accept them from publishers (the depacketizers of D195).
+
+- **The types the references use.** MPEG audio is static type 14 and MPEG video static type 32, as FFmpeg and MediaMTX
+  1.21.3 send them; an `a=rtpmap` is written too (go2rtc 1.9.15 writes `96 32/0` for video, which strict clients refuse,
+  and `m= 0` for MPEG-4 and AC-3, which FFmpeg cannot open).
+- **RFC framing, not MediaMTX's.** MediaMTX cuts AC-3 at 1448 bytes whatever the frames; oxrtc puts whole syncframes in
+  a packet and cuts only a frame that does not fit, with the piece types of RFC 4184.
+- **Validation first.** A frame may come from MPEG-TS, RTMP or WHIP: each payloader reads it with the parser of
+  `oxrtc-codec` (start codes and picture header, MPEG audio headers, syncframes) and does not send what does not parse.
+  An E-AC-3 frame on an AC-3 track is refused (its description says `ac3`). The refusals are counted and logged at
+  powers of two.
+- **No aggregation across frames.** MPEG audio and Dolby packets hold the frames of one access unit: waiting for the
+  next one would add delay.
+- **Not done.** No MPEG-2 header extension (`T` = 0), which neither FFmpeg nor MediaMTX sends. The refusal count is in
+  the log only, not in `GET /api/streams`.
+
+## D252 - A WebRTC publisher is let in as the API let it in, into a declared stream (F11 WHIPQ3, 2026-12-30)
+
+- **What was missing**: the binary still answered every publisher `not supported`
+  (`NoPublishers`): the API's routes (WHIPR2, WHIPR3) and the engine (WHIPE2)
+  had landed apart and neither wired the other.
+- **Decision**: `apps/oxrtc` hands a publisher's offer to
+  `WebRtcServer::accept_publisher` through the registry RTSP and HTTP ingest
+  already use, as protocol `whip`. The registry asks for no second credential:
+  the API has checked its own, and the `Publish` permission on the name, before
+  the offer reaches it. Only a stream the file declares is taken.
+- **The references**: go2rtc 1.9.15 takes a publisher only into a stream that
+  exists, behind the API's credential (`webrtc/offer: stream not found`, D173).
+  MediaMTX 1.21.3 judges a publisher per path and makes the path if its file
+  allows it. oxrtc follows go2rtc's rule for the name, and its own permissions
+  (`auth`, per path) judge who publishes, as MediaMTX's do.
+- **Bounds**: `webrtc.max_publishers` and `_per_ip` count first; the registry's
+  `rtsp.max_publishers` and `_per_ip` count every protocol together, and
+  `rtsp.override_publisher` says whether a newcomer replaces the publisher.
+
+## D257 - ONVIF PTZ, imaging and events messages: one codec, what a client reads as "supported", and what a topic means (F18 OVA5, 2026-12-30)
+
+Measured on the reference binaries: go2rtc 1.9.15's `/onvif/` answers `GetNodes`, `GetImagingSettings` and
+`CreatePullPointSubscription` with HTTP 400 "unsupported operation", and its `GetCapabilities` advertises no PTZ, imaging
+or events; MediaMTX 1.21.3 has no ONVIF code. oxrtc types all three services in both roles (client and device).
+
+- **PTZ defaults travel with the profile.** Home Assistant offers a continuous, relative or absolute move only when the
+  profile's `PTZConfiguration` carries the matching `Default...Space` element, so `config::PtzConfig` holds the six
+  spaces and the default timeout, and `ptz_nodes::PtzConfiguration` adds the default speed and the limits.
+- **Topics.** `topics::kind_of` knows the `tns1:` topics of the ONVIF specifications and the vendor shapes that
+  `onvif_parsers` 2.5.0 (Home Assistant's) handles. A topic in neither list is `Other` with its raw path: it is kept,
+  never dropped and never guessed. The ONVIF topic namespace is written `tns1:` whatever prefix the camera chose;
+  `soap::Envelope` keeps the namespace declarations of the envelope on the body for that.
+- **Times.** `duration` is the one `xs:duration` reader (the client crate's moved into it), capped at 30 days. A
+  termination time is a duration or an instant, both read: onvif-zeep-async switches to instants for a camera whose
+  relative times are broken.
+- **Lenient reading, strict writing.** A camera's missing times, `wsnt:Message` wrapper or vector halves are accepted;
+  what is written validates against the WSDLs in onvif-zeep-async's strict mode. Every list is bounded (256 presets,
+  1024 messages a pull, 64 items a message, 512 topics, 64 nodes or configurations).
+
+## D254 - The Home Assistant app image is made by the release, and its repository by a script (F33 PB1, 2026-12-30)
+
+`release.yml` builds **one** image, `ghcr.io/iyotee/oxrtc-app:<version>`, for
+linux/amd64 and linux/arm64, for both apps of the repository (only their
+`config.yaml` differs).
+
+- **Made from this run's ffmpeg image, by digest.** `app-smoke` builds and runs
+  it on each architecture first (arm64 under qemu-user, as the images' own
+  smoke jobs), with `scripts/addon_smoke.sh`: the binary and FFmpeg answer, and,
+  once the app wires the Ingress listener, the stand-in Supervisor of
+  `scripts/addon/` starts it with a camera and takes a still of it through
+  Ingress. `app` then pushes it, signs it by digest, attests it and verifies the
+  signature against the workflow's identity, after `images` and before the
+  release (D64: the release is last, so a failure leaves the tag re-runnable).
+- **A tag without an app is released as before**: `guard` looks for
+  `packaging/home-assistant-addon/oxrtc/Dockerfile`; when it is there, a release
+  needs the app image built and signed.
+- **A manual run publishes nothing** (as for the other images): the app image
+  and the ffmpeg image under it go to a registry inside the job, where the app
+  image is signed and the signature verified. The signature is recorded in
+  Sigstore's public log, as the archives' are on a manual run.
+- **The repository is written, not created.** `scripts/addon_export.py <tag>
+  <outdir>` writes `repository.yaml`, the README and the app folders with the
+  release's version, the published image and the bases pinned by digest, and
+  prints the commands the owner runs. It creates no repository and pushes
+  nothing.
+
+go2rtc 1.9.15's add-on (`AlexxIT/hassio-addons`, `go2rtc/config.yaml`, read
+2026-12-30) names the project's Docker Hub image `alexxit/go2rtc`, whose tags
+carry no cosign signature (the first 100 of 225 looked at); it has no build or
+test of its own for the add-on. MediaMTX 1.21.3 publishes no add-on.
+
+## D260 - The HTTP authentication backend: MediaMTX's payload, a strict reading of the answer, a bounded number of questions (F20X4, 2026-12-30)
+
+**Decision.** `auth.method: http` (or MediaMTX's `authMethod: http` with
+`authHTTPAddress`, `authHTTPFingerprint`, `authHTTPExclude`) asks a backend about
+every request with `POST application/json` of MediaMTX's ten keys: `ip`, `user`,
+`password`, `token` (the bearer, else the password, else for RTSP and RTMP the
+query's `token` or `jwt`), `action`, `path`, `protocol` (empty for the `api`,
+`metrics`, `pprof` and `config` actions), `id` (the session, or `null`), `query`
+and `userAgent`. `extended: true` adds `listener`, `secure`, `host` and
+`forwardedFor`. A 2xx allows; `expireAt` ends the session; a `user` in the answer
+names the client in logs (oxrtc's). The answer is read as MediaMTX's
+documentation describes it, not as its binary does.
+
+**Measured** (`scripts/auth_backend_mtx.py`, MediaMTX 1.21.3 and oxrtc's binary
+in front of the same Python backend): nine requests (ffprobe over RTSP with a
+password and with a query token, FFmpeg publishing over RTSP, HLS with Basic, a
+Bearer token, a Bearer `user:password` and a query token, the API with Basic and
+with nothing) posted the same nine payloads field for field (`id` aside: the dry
+run has no session). Twelve answers and four certificate pins:
+
+| the backend answers | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| 200 empty, 204, `{"x":1}`, `null`, a future `expireAt` | allow | allow |
+| a past `expireAt` (either case of the key) | deny | deny |
+| 200 with the text `OK` | allow | deny |
+| 200 `{"expireAt":"nope"}` | allow | deny |
+| 302 to a page that answers 200 to a `GET` | **allow** | deny |
+| 401 | deny (401) | deny |
+| 500, or no answer | deny (401) | deny, 503 with `Retry-After` |
+
+| `authHTTPFingerprint` of a self-signed backend | MediaMTX | oxrtc |
+|---|---|---|
+| none | deny | deny |
+| the SHA-256, hex | allow | allow |
+| the same with colons, upper case (as `openssl x509 -fingerprint` prints it) | deny | allow |
+| another | deny | deny |
+
+**Why it is the same or better.** The payload and the three keys are MediaMTX's,
+so a backend written for it works unchanged. Where they differ oxrtc refuses what
+MediaMTX lets in: its `http.Client` follows a redirect as a `GET` with no payload
+and takes that page's 200 as a yes, so a backend behind a login portal lets
+everyone in; and an answer it cannot read allows, against its own documentation.
+A backend that answers 200 with a text body has to send an empty body or JSON.
+An outage is a 503, so a client can tell it from a wrong password. oxrtc adds:
+connections kept (MediaMTX opens one transport per question), `max_in_flight`
+(32, 1 to 256) with 64 more waiting and 503 beyond, `timeout_ms` over the queue
+and the call together (10 s, MediaMTX's `readTimeout`), `headers` sent to the
+backend, `cache_ttl_ms` and `deny_cache_ttl_ms` (both 0: every request asks, as
+MediaMTX), `ask_without_credentials`. A Digest response is never turned into a
+question: a backend cannot check it, and the user name alone would let a backend
+that knows the name say yes with no proof, so the method offers Basic and Bearer
+only (MediaMTX refuses to start with Digest and a backend). The body quoted in a
+refusal's log line is bounded and withheld when it repeats a credential
+(MediaMTX logs the whole body). go2rtc has no backend method.
+
+**The grant** covers the action, the stream and the protocol that were asked,
+and nothing else: the backend said yes to that. A listener asks again for
+another, as MediaMTX does for every request.
+
+**Not decided here.** The listeners do not ask an `Authorizer` built from the file
+yet (F20A5, H1, P1); `oxrtc auth check` does, and posts the question as they will.
 
 ## D256 - An ICE restart by PATCH, and a publisher that is silent is waited for (2026-12-30)
 

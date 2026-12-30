@@ -35,16 +35,16 @@ impl CapsProbe {
     }
 }
 
-/// One listing: FFmpeg's standard output for `-hide_banner <option>`, bounded
+/// One listing: FFmpeg's standard output for `-hide_banner <question>`, bounded
 /// in time and in size, `None` when it failed.
-async fn ask(launch: &Launch, option: &str) -> Option<String> {
-    let args = ["-hide_banner".to_owned(), option.to_owned()];
+async fn ask(launch: &Launch, question: &str) -> Option<String> {
+    let args: Vec<String> = ["-hide_banner"].into_iter().chain(question.split(' ')).map(str::to_owned).collect();
     read_stdout(launch, &args, ASK_LIMIT, LISTING_BYTES).await
 }
 
-/// The seven commands, side by side.
+/// The eight commands, side by side.
 async fn ask_all(launch: &Launch) -> Option<Arc<Caps>> {
-    let (version, encoders, decoders, filters, hwaccels, devices, protocols) = tokio::join!(
+    let (version, encoders, decoders, filters, hwaccels, devices, protocols, hls) = tokio::join!(
         ask(launch, "-version"),
         ask(launch, "-encoders"),
         ask(launch, "-decoders"),
@@ -52,8 +52,10 @@ async fn ask_all(launch: &Launch) -> Option<Arc<Caps>> {
         ask(launch, "-hwaccels"),
         ask(launch, "-devices"),
         ask(launch, "-protocols"),
+        ask(launch, "-h demuxer=hls"),
     );
-    let caps = Caps::from_listings(&Listings { version, encoders, decoders, filters, hwaccels, devices, protocols });
+    let caps =
+        Caps::from_listings(&Listings { version, encoders, decoders, filters, hwaccels, devices, protocols, hls });
     caps.version.as_ref()?;
     tracing::info!(target: "oxrtc::ffmpeg", "{}", caps.summary());
     for warning in caps.warnings() {
