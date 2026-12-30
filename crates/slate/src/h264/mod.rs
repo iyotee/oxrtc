@@ -14,6 +14,7 @@
 
 pub mod bitwriter;
 pub mod cavlc;
+pub mod dc;
 pub mod params;
 pub mod picture;
 pub mod run;
