@@ -23,8 +23,9 @@ use crate::xml::Limits;
 
 /// The longest `wsse:Security` element read from bytes.
 pub const MAX_HEADER_BYTES: usize = 4096;
-/// Nonces a [`NonceCache`] holds by default.
-pub const NONCE_CACHE_MAX: usize = 4096;
+/// Nonces a [`NonceCache`] holds by default: 218 authenticated calls a second
+/// for the whole 300 s window before an entry has to be forgotten early.
+pub const NONCE_CACHE_MAX: usize = 65_536;
 /// The default half-width of the accepted `Created` window, in seconds.
 pub const WINDOW_SECS: i64 = 300;
 /// The longest username or password text read.

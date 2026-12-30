@@ -13,6 +13,10 @@ use axum::response::{IntoResponse, Response};
 use tower::ServiceExt;
 
 /// `inner` under `base` (not empty, normalised: `/rtc`).
+/// The request's URI before the base path was taken off it.
+#[derive(Debug, Clone)]
+pub(crate) struct WrittenUri(pub(crate) Uri);
+
 pub(crate) fn mount(inner: Router, base: &str) -> Router {
     let base: std::sync::Arc<str> = base.into();
     Router::new().fallback(move |request: Request| {
@@ -22,6 +26,10 @@ pub(crate) fn mount(inner: Router, base: &str) -> Router {
 }
 
 async fn serve(inner: Router, base: &str, mut request: Request) -> Response {
+    // What the client wrote, for what signs or echoes it (HTTP Digest signs
+    // the whole target; the ONVIF device advertises under the base path).
+    let original = WrittenUri(request.uri().clone());
+    request.extensions_mut().insert(original);
     let path = request.uri().path();
     let Some(rest) = path.strip_prefix(base) else { return not_found() };
     let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();

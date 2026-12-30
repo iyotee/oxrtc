@@ -222,20 +222,34 @@ fn a_replay_is_refused_until_its_created_leaves_the_window_and_then_by_skew() {
 }
 
 #[test]
-fn a_full_cache_refuses_a_new_nonce_and_forgets_no_old_one() {
+fn a_full_cache_takes_the_new_nonce_and_still_refuses_every_recorded_token() {
     let mut c = NonceCache::with_capacity(3);
-    for i in 0..3u8 {
-        assert_eq!(check(&token(PasswordForm::Digest, [i; 16], NOW), NOW, &mut c), Ok(()));
+    let tokens: Vec<Token> = (0..6u8).map(|i| token(PasswordForm::Digest, [i; 16], NOW + i64::from(i))).collect();
+    for (i, t) in tokens.iter().enumerate() {
+        // A client that knows the password is never refused for being busy.
+        assert_eq!(check(t, NOW + 6, &mut c), Ok(()), "token {i}");
     }
-    assert_eq!(check(&token(PasswordForm::Digest, [9; 16], NOW), NOW, &mut c), Err(AuthFault::CacheFull));
     assert_eq!(c.len(), 3);
-    for i in 0..3u8 {
-        assert_eq!(
-            check(&token(PasswordForm::Digest, [i; 16], NOW), NOW + 1, &mut c),
-            Err(AuthFault::Replay),
-            "nonce {i} still remembered"
-        );
+    for (i, t) in tokens.iter().enumerate() {
+        assert_eq!(check(t, NOW + 7, &mut c), Err(AuthFault::Replay), "recorded token {i} is not taken twice");
     }
+    // A token never seen but as old as one the cache had to forget cannot be
+    // told from a recorded one.
+    let old = token(PasswordForm::Digest, [77; 16], NOW + 2);
+    assert_eq!(check(&old, NOW + 7, &mut c), Err(AuthFault::Replay));
+    let new = token(PasswordForm::Digest, [78; 16], NOW + 7);
+    assert_eq!(check(&new, NOW + 7, &mut c), Ok(()));
+}
+
+#[test]
+fn a_client_that_calls_all_the_time_is_never_refused() {
+    // ONVIF load: more requests inside one window than the cache holds.
+    let mut c = NonceCache::new();
+    for i in 0..(3 * NONCE_CACHE_MAX as u64) {
+        let now = NOW + (i / 2000) as i64;
+        assert_eq!(c.insert(&i.to_le_bytes(), now + WINDOW_SECS, now), Ok(()), "request {i}");
+    }
+    assert!(c.len() <= NONCE_CACHE_MAX);
 }
 
 #[test]
@@ -324,6 +338,5 @@ fn faults_say_only_the_class() {
         assert_eq!(f.reason, AuthFault::BadCredentials.fault().reason, "{e} says no more than a wrong password does");
     }
     assert_eq!(AuthFault::Malformed("x").fault().subcode.as_deref(), Some("wsse:InvalidSecurity"));
-    let busy = AuthFault::CacheFull.fault();
-    assert_eq!((busy.side, busy.http_status()), (Side::Receiver, 500));
+    assert_eq!(AuthFault::Replay.fault().side, Side::Sender);
 }

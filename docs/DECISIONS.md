@@ -9354,10 +9354,16 @@ at all, any caller is served.
    the user and the digest in constant time, with no short circuit between
    them, before it reads the window; accepts `Created` within 300 s either
    way; records the nonce only after the credentials passed; and refuses a
-   replayed nonce, a full cache (4096 entries: it never forgets an old nonce
-   to make room, which would let a recorded token through) and a
+   replayed nonce and a
    `PasswordText` when the device is configured for digests only. The wire
    fault names a class and never the check (`AuthFault::fault`).
+   Amended 2026-12-30 (OVC3 review): the cache was 4096 entries and refused a
+   new nonce when full, which locked every client out with `500` after 4096
+   calls in 300 s (measured on the live listener: 6000 WS-Security calls, 4094
+   answered `200`, 1906 `500`; go2rtc 1.9.15 asks no credential and refuses
+   none). It is 65536 entries; a full cache forgets the entry that expires
+   first and refuses every token as old as that one, so nothing forgotten can
+   be replayed. MediaMTX 1.21.3 has no ONVIF.
 3. *No new crate is built.* `sha1`, `base64` and `subtle` are already in the
    graph (`rtsp-tunnel`, `api`/`http-client`, `http-auth`); SHA-1 is the
    protocol's digest, not a choice, and is used for nothing else.
@@ -11685,7 +11691,7 @@ name only the address and the one port allowed; four hostile candidates of an an
 **Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
 on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
 (`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
-ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 65536 that never refuses a right password: full, it forgets the oldest entry and refuses every token as old as that one; `PasswordText`
 while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
 300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
 and `api.password`.

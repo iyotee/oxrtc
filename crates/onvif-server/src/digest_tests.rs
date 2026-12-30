@@ -75,9 +75,44 @@ fn a_right_answer_is_granted_with_either_algorithm_and_nc_must_grow() {
         assert_eq!(
             check(&t, &answer(alg, &nonce, "00000001", uri, PASS), peer(1), 104),
             Outcome::Rejected,
-            "an older nc after a newer one"
+            "the first nc again, after a newer one"
         );
     }
+}
+
+/// One client, several connections: the requests of one nonce arrive in any
+/// order (78 % of 640 were refused on the live listener when `nc` had to rise).
+#[test]
+fn requests_of_one_nonce_that_overtake_each_other_are_each_granted_once() {
+    let t = table();
+    let nonce = nonce_of(&t.challenge(peer(1), 100, false)[0]);
+    let nc = |n: u32| answer(Algorithm::Md5, &nonce, &format!("{n:08x}"), "/onvif/device_service", PASS);
+    for n in [3, 1, 2, 70, 7] {
+        assert_eq!(check(&t, &nc(n), peer(1), 101), Outcome::Granted, "nc {n}");
+    }
+    for n in [3, 1, 2, 70, 7] {
+        assert_eq!(check(&t, &nc(n), peer(1), 102), Outcome::Rejected, "nc {n} replayed");
+    }
+    assert_eq!(check(&t, &nc(6), peer(1), 103), Outcome::Rejected, "64 behind the newest: no longer remembered");
+    assert_eq!(check(&t, &nc(1_000_000), peer(1), 104), Outcome::Granted);
+    assert_eq!(check(&t, &nc(70), peer(1), 105), Outcome::Rejected);
+}
+
+/// An NVR opens all its channels at once from one address: every challenge it
+/// was just given must still be good, and the nonces it is already using must
+/// outlive a burst of new challenges.
+#[test]
+fn a_burst_of_clients_behind_one_address_keeps_its_nonces() {
+    let t = table();
+    let request = |nonce: &str, nc: &str| answer(Algorithm::Md5, nonce, nc, "/onvif/device_service", PASS);
+    let nonces: Vec<String> = (0..128).map(|_| nonce_of(&t.challenge(peer(1), 100, false)[0])).collect();
+    for nonce in &nonces {
+        assert_eq!(check(&t, &request(nonce, "00000001"), peer(1), 101), Outcome::Granted);
+    }
+    for _ in 0..1000 {
+        let _ = t.challenge(peer(1), 102, false);
+    }
+    assert_eq!(check(&t, &request(&nonces[0], "00000002"), peer(1), 103), Outcome::Granted, "a session in use");
 }
 
 #[test]
