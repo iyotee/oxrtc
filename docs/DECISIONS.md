@@ -9597,6 +9597,16 @@ count), and MediaMTX's behaviour on the same volume.
 Changes if: a collector needs compressed rotated files (a `flate2` dependency, owner question 6) or an operator wants the
 default file limit on (one line and one test).
 
+**Corrected at review (F22LG3).** Four things the first build got wrong, each with a test now:
+the empty `log.format` chose colour from standard output alone, so a `file` destination of a server started in a terminal
+was written with ANSI escapes (go2rtc asks the writer it writes to, MediaMTX writes its file plain): the choice is now made
+per destination; a reload that left `stdout` and came back to it opened the process's standard output, which under a Windows
+service is nowhere, instead of the service's log file; the exit waited for ever for a sink that takes nothing (the unread
+pipe of D38), and now leaves it after 2 s; and a path that is not a plain file (`/dev/null`, `/dev/stdout` in a container)
+would have been renamed by a rotation, and is now only written to.
+`--validate-conf` also said a configuration was valid whose log file a start refuses: it now asks, without creating
+anything (a directory that is not writable is still only seen by the start).
+
 ## D145 - TLS verified by default for Home Assistant, a token only to its own host, read from its file at each connection, and a ban-safe count of wrong logins (N-HASS HASAPI2, 2026-12-15)
 
 **Decision.** (1) `https://` and `#tls` are `wss://`, the certificate verified against the system's roots plus `hass.ca_file` and

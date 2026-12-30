@@ -631,6 +631,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "flv_tags"
+path = "fuzz_targets/flv_tags.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "amf_values"
 path = "fuzz_targets/amf_values.rs"
 test = false

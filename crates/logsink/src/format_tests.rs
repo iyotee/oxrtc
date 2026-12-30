@@ -240,3 +240,16 @@ fn the_jsonl_line_has_the_shape_of_the_real_mediamtxs() {
         assert!(["DEB", "INF", "WAR", "ERR"].contains(&level.as_str()), "{level}");
     }
 }
+
+#[test]
+fn a_painted_line_without_its_colours_is_the_text_line() {
+    let fields = listen();
+    for level in [Level::ERROR, Level::WARN, Level::INFO, Level::DEBUG, Level::TRACE] {
+        // A message that carries its own escape is blanked by the painter, so
+        // only the painter's sequences are taken out.
+        let e = event(level, "rtsp", "listen \u{1b}[31m[m=1", &fields);
+        let painted = color(TimeStyle::Default, stamp(), &e, &unscrubbed);
+        assert!(painted.contains('\u{1b}'), "{painted:?}");
+        assert_eq!(unpainted(painted.as_bytes()), text(TimeStyle::Default, stamp(), &e, &unscrubbed).into_bytes());
+    }
+}

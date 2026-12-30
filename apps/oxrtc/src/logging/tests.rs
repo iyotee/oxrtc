@@ -251,7 +251,9 @@ fn the_profiler_reads_its_spans_through_the_real_stack_and_nothing_else_does() {
         }
     }
     let out = Memory::default();
-    let (subscriber, handle) = build(Box::new(out.clone()), Terminal::default()).unwrap();
+    let sink = out.clone();
+    let standard = move || Ok(Box::new(sink.clone()) as Box<dyn oxrtc_logsink::sink::Sink>);
+    let (subscriber, handle) = build(Box::new(standard), Terminal::default()).unwrap();
     let work = || {
         let span = oxrtc_core::prof_span!("stack_test_span");
         tracing::info!(target: "oxrtc_api::routes", "api: inside the span");

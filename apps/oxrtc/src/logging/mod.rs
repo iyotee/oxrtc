@@ -38,7 +38,7 @@ pub use oxrtc_logsink::line::level_word;
 use std::sync::Arc;
 
 use filter::{Levels, ModuleFilter};
-use oxrtc_logsink::sink::{Plain, Sink};
+use oxrtc_logsink::sink::Plain;
 use sinks::{Fanout, SinkSet};
 use style::{Style, Terminal, choose};
 
@@ -215,7 +215,8 @@ impl LogApplier {
         let (layout, time, style_said) = choose(section, self.terminal);
         said.extend(style_said);
         said.extend(sinks::destinations(section).1);
-        self.style.set(layout, time);
+        let named = oxrtc_logsink::format::Format::parse(&section.format).is_some();
+        self.style.set(layout, time, !named);
         let most_verbose = levels.most_verbose();
         if let Err(error) = self.reload.reload(ModuleFilter::new(levels)) {
             tracing::warn!("cannot change the log levels: {error}");
@@ -241,17 +242,18 @@ pub fn check(section: &LogSection) -> Vec<String> {
 /// Installs the logger at `info` (until [`LogHandle::apply`]). Fails if a
 /// logger is already installed.
 pub fn init() -> Result<LogHandle, String> {
-    init_with(Box::new(Plain(std::io::stdout())), Terminal::detect())
+    init_with(Box::new(|| Ok(Box::new(Plain(std::io::stdout())))), Terminal::detect())
 }
 
-/// [`init`], with the lines of the `stdout` destination written to `sink`
-/// (a file: the Windows service, which has no console).
-pub fn init_to(sink: Box<dyn Sink>) -> Result<LogHandle, String> {
-    init_with(sink, Terminal::default())
+/// [`init`], with the lines of the `stdout` destination written to what
+/// `standard` opens (a file: the Windows service, which has no console). It is
+/// asked again when a reload brings `stdout` back after leaving it.
+pub fn init_to(standard: Box<sinks::Standard>) -> Result<LogHandle, String> {
+    init_with(standard, Terminal::default())
 }
 
-fn init_with(first: Box<dyn Sink>, terminal: Terminal) -> Result<LogHandle, String> {
-    let (subscriber, handle) = build(first, terminal)?;
+fn init_with(standard: Box<sinks::Standard>, terminal: Terminal) -> Result<LogHandle, String> {
+    let (subscriber, handle) = build(standard, terminal)?;
     tracing::subscriber::set_global_default(subscriber).map_err(|e| e.to_string())?;
     log::set_boxed_logger(Box::new(Bridge)).map_err(|e| e.to_string())?;
     log::set_max_level(log_max(LevelFilter::INFO));
@@ -268,14 +270,14 @@ fn init_with(first: Box<dyn Sink>, terminal: Terminal) -> Result<LogHandle, Stri
 /// "never" to a profiler's span: a span of a hot path is `tracing`'s cached
 /// disabled-callsite check, as F21D1 measured it.
 fn build(
-    first: Box<dyn Sink>,
+    standard: Box<sinks::Standard>,
     terminal: Terminal,
 ) -> Result<(impl tracing::Subscriber + Send + Sync + 'static, LogHandle), String> {
     let style = Arc::new(Style::default());
     let (filter, reload) = reload::Layer::new(ModuleFilter::new(Levels::default()));
     // Never on the sink directly: a slow reader of a pipe would block the
     // runtime's workers (writer.rs).
-    let sinks = SinkSet::new(first, &style).map_err(|e| format!("cannot start the log writer: {e}"))?;
+    let sinks = SinkSet::new(standard, terminal, &style).map_err(|e| format!("cannot start the log writer: {e}"))?;
     let format =
         tracing_subscriber::fmt::layer().event_format(ConsoleFormat(style.clone())).with_writer(Fanout(sinks.clone()));
     let memory = Arc::new(oxrtc_api::LogRing::default());
