@@ -81,6 +81,12 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
         listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
     }
     crate::recordings::addresses(config)?;
+    // A start refuses a log file it cannot open (F22LG3, D149).
+    for destination in crate::logging::sinks::destinations(&config.log).0 {
+        if let crate::logging::sinks::Destination::File { path, .. } = destination {
+            oxrtc_logsink::file::probe(&path).map_err(|e| e.to_string())?;
+        }
+    }
     Ok(())
 }
 
@@ -139,6 +145,15 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         let path = temp("nothing", "api: {token: t, listen: ''}\n");
         assert!(check_file(&path).unwrap_err().contains("api.listen"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_log_file_a_start_would_refuse_is_an_error_of_the_check() {
+        let directory = std::env::temp_dir().display().to_string().replace('\\', "/");
+        let path = temp("logdir", &format!("api: {{token: t}}\nlog: {{output: 'file:{directory}'}}\n"));
+        let error = check_file(&path).unwrap_err();
+        assert!(error.contains("cannot open the log file"), "{error}");
         std::fs::remove_file(path).unwrap();
     }
 

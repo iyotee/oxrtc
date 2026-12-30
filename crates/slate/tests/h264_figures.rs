@@ -58,7 +58,7 @@ fn a_minute_of_the_slate_stays_in_its_bounds() {
 #[test]
 #[ignore = "a measurement: run in release, see the header"]
 fn figures_of_a_simulated_minute() {
-    for (w, h) in [(640, 360), (1920, 1080)] {
+    for (w, h) in [(640, 360), (1280, 720), (1920, 1080), (3840, 2160)] {
         for clock in [true, false] {
             let runs: Vec<_> = (0..3).map(|_| figures(w, h, clock, 60)).collect();
             let best = runs.iter().map(|r| r.1).fold(f64::MAX, f64::min);
@@ -68,5 +68,22 @@ fn figures_of_a_simulated_minute() {
                 best * 100.0
             );
         }
+    }
+}
+
+/// MediaMTX 1.21.3's offline slate is 147 kbit/s (18 KB a second), 1920x1080 whatever the
+/// camera; oxrtc's, clock ticking and at the camera's own size, must cost less up to 1440p
+/// and stay within a kilobyte and a half of it at 4K, four times the picture.
+#[test]
+fn the_slate_costs_fewer_bytes_than_mediamtx_s() {
+    for (w, h, most) in [
+        (640, 360, 18_000.0),
+        (1280, 720, 18_000.0),
+        (1920, 1080, 18_000.0),
+        (2560, 1440, 18_000.0),
+        (3840, 2160, 19_500.0),
+    ] {
+        let (bytes, _, idr, _) = figures(w, h, true, 12);
+        assert!(bytes < most, "{w}x{h}: {bytes:.0} bytes a second, IDR {idr} bytes");
     }
 }

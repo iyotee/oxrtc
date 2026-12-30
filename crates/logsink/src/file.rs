@@ -24,7 +24,26 @@ use crate::sink::Sink;
 /// How often a problem with the file is said in the log.
 const SAY_EVERY: Duration = Duration::from_secs(60);
 
-/// A file the log appends to, rotated at a size.
+/// Whether [`FileSink::open`] can open `path`, as far as that can be told
+/// without creating or changing anything (`--validate-conf`): a directory, a
+/// file that cannot be appended to, or a directory two levels short.
+pub fn probe(path: &Path) -> io::Result<()> {
+    let missing = |p: &Path| !p.as_os_str().is_empty() && !p.exists();
+    match std::fs::metadata(path) {
+        // A pipe is left alone: opening one waits for its reader.
+        Ok(found) if !found.is_file() && !found.is_dir() => Ok(()),
+        Ok(_) => OpenOptions::new().append(true).open(path).map(drop),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match path.parent() {
+            _ if path.as_os_str().is_empty() => Err(e),
+            Some(parent) if missing(parent) && parent.parent().is_some_and(missing) => Err(e),
+            _ => Ok(()),
+        },
+        Err(e) => Err(e),
+    }
+    .map_err(|e| with_path(path, &e))
+}
+
+/// A file the log appends to, rotated at a size if it is a plain file.
 #[derive(Debug)]
 pub struct FileSink {
     path: PathBuf,
@@ -32,6 +51,9 @@ pub struct FileSink {
     limit: u64,
     keep: u32,
     file: File,
+    /// Whether the path names a plain file: a device or a pipe (`/dev/null`,
+    /// `/dev/stdout`) is written to and never renamed.
+    plain: bool,
     written: u64,
     /// After a refused rotation: the size at which it is tried again.
     retry_at: u64,
@@ -66,8 +88,10 @@ impl FileSink {
             std::fs::create_dir(parent).map_err(|e| with_path(path, &e))?;
         }
         let file = open_file(path).map_err(|e| with_path(path, &e))?;
-        let written = file.metadata().map_err(|e| with_path(path, &e))?.len();
+        let metadata = file.metadata().map_err(|e| with_path(path, &e))?;
+        let written = metadata.len();
         Ok(Self {
+            plain: metadata.is_file(),
             path: path.to_owned(),
             limit,
             keep: keep.min(MAX_KEEP),
@@ -137,7 +161,8 @@ impl FileSink {
 impl Sink for FileSink {
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
         let size = u64::try_from(line.len()).unwrap_or(u64::MAX);
-        let due = self.limit > 0
+        let due = self.plain
+            && self.limit > 0
             && self.written > 0
             && self.written.saturating_add(size) > self.limit
             && self.written >= self.retry_at;
@@ -161,7 +186,9 @@ impl Sink for FileSink {
     /// cannot be opened the old handle stays, so no line is lost.
     fn reopen(&mut self) -> io::Result<()> {
         let file = open_file(&self.path).map_err(|e| with_path(&self.path, &e))?;
-        self.written = file.metadata()?.len();
+        let metadata = file.metadata()?;
+        self.written = metadata.len();
+        self.plain = metadata.is_file();
         self.retry_at = 0;
         self.file = file;
         Ok(())

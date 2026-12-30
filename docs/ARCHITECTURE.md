@@ -342,8 +342,8 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 4:2:0 BT.709 picture, the text laid out centred in up to 4 lines) and `audio.rs` (silence of every sound codec a slate
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 `h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
-its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
-`update.rs` writes the P picture that changes the text (the macroblocks that differ as `I_PCM`, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
+its profile, level and size, `picture.rs` writes the IDR picture and the skipped P picture, `dc.rs` the macroblock of flat quadrants (Intra16x16 DC, exact at QP 16: the background and the text `layout.rs` puts on the 8-pixel grid; other macroblocks are `I_PCM`), `cavlc.rs` its few codes,
+`update.rs` writes the P picture that changes the text (the macroblocks that differ, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
 for each cause (and the clock line). The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
@@ -2135,7 +2135,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 | `amf/amf0.rs`, `amf/amf3.rs` | the two readers (AMF3 behind AMF0's switch marker `0x11`, with reference tables of its own for each switch) |
 | `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
 | `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
-| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `fuzzing.rs` | the harnesses of `fuzz/fuzz_targets/amf_values.rs` and `flv_tags.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_flv_tests.rs`) |
 | `demux.rs` | `Demuxer`: an FLV byte stream in reads of any size; a tag that lies whole in one read is sliced, not copied |
 | `reader.rs`, `tag_media.rs` | `TagDemuxer::push_tag`: one tag (an RTMP message of type 8, 9 or 18 is one); the probe, the tracks, the frames |
 | `header.rs` | the 9-byte file header and the 11-byte tag header |
@@ -2147,7 +2147,7 @@ with (FMT1, D85) and the reader (FMT2, D246); the writer is FMT4:
 The reader is sans I/O: bytes and the clock go in, `Event`s come out
 (`Tracks`, then `Frame`s; `TracksChanged`, `Metadata`, `Refused`, `End`).
 `Limits::default`: a tag of 16 MiB at most (a larger one is passed over as it
-arrives), 5 s of probe for the second track, 8 MiB of frames held during it, a
+arrives), 5 s of probe for the second track, 8 MiB and 1,024 frames held during it, a
 header of 64 KiB, 64 unknown tags in a row, one video and one audio track.
 
 What a message may hold (`Limits::default`, each reached by a test in

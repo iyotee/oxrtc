@@ -268,7 +268,8 @@ impl TagDemuxer {
         });
         let waited =
             self.probe_start.is_some_and(|start| now.saturating_duration_since(start) >= self.limits.probe_timeout);
-        let full = self.pending_bytes > self.limits.max_probe_bytes;
+        let full =
+            self.pending_bytes > self.limits.max_probe_bytes || self.pending.len() > self.limits.max_probe_frames;
         if !(complete || waited || full) {
             return Ok(());
         }

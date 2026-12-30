@@ -22,6 +22,9 @@ pub struct Limits {
     /// Bytes of frames held while the tracks are not yet announced: beyond
     /// it the tracks found are announced, never more frames are held.
     pub max_probe_bytes: usize,
+    /// The same bound in frames: each held frame keeps the read it is a slice
+    /// of alive, so many tiny ones cost far more than their bytes.
+    pub max_probe_frames: usize,
     /// Largest data offset a file header may ask the reader to skip.
     pub max_header_offset: u32,
     /// Tags of an unknown type in a row before the stream is given up.
@@ -39,6 +42,7 @@ impl Default for Limits {
             max_tag_bytes: 16 * 1024 * 1024,
             probe_timeout: Duration::from_secs(5),
             max_probe_bytes: 8 * 1024 * 1024,
+            max_probe_frames: 1024,
             max_header_offset: 64 * 1024,
             max_unknown_tags: 64,
             reorder_ms: 3000,
