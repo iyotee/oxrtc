@@ -9,6 +9,7 @@ says why), and the HTTP calls each adapter makes.
 from __future__ import annotations
 
 import sys
+import socket
 import time
 import unittest
 from pathlib import Path
@@ -25,6 +26,7 @@ import talk_keys  # noqa: E402
 import talk_rows  # noqa: E402
 from cams.speaker import SpeakerCamera  # noqa: E402
 from cams.speaker_config import SpeakerConfig  # noqa: E402
+from cams.speaker_formats import sdp_media  # noqa: E402
 from cams.speaker_wav import chosen_format  # noqa: E402
 from clients.rtsp_talk import RtspTalker  # noqa: E402
 from families import talk_common as tc  # noqa: E402
@@ -170,6 +172,32 @@ class Calls(unittest.TestCase):
         config = server.config({"copy"})
         self.assertEqual(config["talk"], {"media_dirs": ["C:/media"], "max_lines": 16})
         self.assertNotIn("talk", Go2rtc(Path("."), [], options={"talk": {"media_dirs": ["x"]}}).config({"copy"}))
+
+
+class Talker(unittest.TestCase):
+    def test_describe_keeps_the_urls_query_and_the_tracks_do_not(self):
+        """go2rtc lists its back channel only when `?backchannel=1` is on DESCRIBE's request line (TW04's flood)."""
+        asked = []
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            with RtspTalker(f"rtsp://127.0.0.1:{port}/cam?backchannel=1") as client:
+                client.request = lambda method, url=None, **_: asked.append((method, url))
+                client.describe()
+                control = client.track_url("trackID=1")
+        self.assertEqual(asked, [("DESCRIBE", f"rtsp://127.0.0.1:{port}/cam?backchannel=1")])
+        self.assertEqual(control, f"rtsp://127.0.0.1:{port}/cam/trackID=1")
+
+
+class FloodLine(unittest.TestCase):
+    def test_the_flood_sends_the_payload_type_the_contender_named(self):
+        # go2rtc 1.9.15's answer to DESCRIBE ?backchannel=1 for an A-law camera (measured)
+        sdp = ("v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=recvonly\r\na=control:trackID=0\r\n"
+               "m=audio 0 RTP/AVP 0\r\na=rtpmap:0 PCMA/8000\r\na=sendonly\r\na=control:trackID=1\r\n")
+        media, pt = talk_hostile.sending_line(sdp_media(sdp), "PCMA", 8)
+        self.assertEqual((media["control"], pt), ("trackID=1", 0))
+        other, pt = talk_hostile.sending_line(sdp_media(sdp), "L16", 96)
+        self.assertEqual((other["control"], pt), ("trackID=1", 96))
+        self.assertEqual(talk_hostile.sending_line(sdp_media("v=0\r\n"), "PCMA", 8), (None, 8))
 
 
 class Figures(unittest.TestCase):

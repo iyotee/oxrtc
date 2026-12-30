@@ -30,9 +30,18 @@ HANDLES_SHARE = 0.05
 THREADS = 4
 THREADS_SHARE = 0.10
 #: Delivery: a viewer must decode at least this share of the camera's rate over the whole run and over the
-#: closing window, and lose, drop or freeze no more than this share (frames, packets, time).
+#: closing window, and lose, drop or freeze no more than this share (frames, packets, time) over each of the two.
 DELIVERY_FLOOR = 0.98
 LOSS_CEILING = 0.001
+#: Sound: packets a second a viewer must at least receive (G.711 sends 50, AAC at 16 kHz 15.6), and the share of
+#: the decoder's samples it may have had to make up (ten times LOSS_CEILING: a jitter buffer conceals a little on a
+#: busy machine with no packet lost).
+SOUND_FLOOR_PPS = 10.0
+CONCEALED_CEILING = 0.01
+#: A viewer's readings start within this many seconds of the probe's launch and reach this close to its end: a
+#: session that was torn down reports nothing more, and its own span would still show the full rate.
+START_SLACK_S = 120.0
+END_SLACK_S = 60.0
 #: The samples must cover this share of the run's seconds (a stalled sampler is a hole in the evidence).
 COVERAGE_FLOOR = 0.98
 
@@ -98,32 +107,88 @@ def tree_checks(samples: list[dict], duration_s: float) -> list[dict]:
     return out
 
 
-def viewer_checks(viewers: list[dict], fps: float, duration_s: float) -> list[dict]:
+def _grew(a: dict, b: dict, key: str) -> float:
+    """How much the cumulative counter `key` grew from reading `a` to reading `b`."""
+    return (b.get(key) or 0) - (a.get(key) or 0)
+
+
+def _share(a: dict, b: dict, part: str, whole: str) -> float:
+    return _grew(a, b, part) / max(1, _grew(a, b, whole))
+
+
+def _spans(track: list[dict], win: float) -> list[tuple[dict, dict, float]]:
+    """The whole run and the closing window of one track's readings, each as (first, last, seconds)."""
+    tail = [s for s in track if s["wall"] >= track[-1]["wall"] - win * 1000.0]
+    return [(a, b, (b["wall"] - a["wall"]) / 1000.0) for a, b in ((track[0], track[-1]), (tail[0], tail[-1]))]
+
+
+def _covers(track: list[dict], launched: float | None, seconds: float) -> str:
+    """Why these readings do not cover the run, or "" when they do."""
+    if launched is None:
+        return "the probe's launch time is missing"
+    late = (track[0]["wall"] - launched) / 1000.0
+    early = (launched + seconds * 1000.0 - track[-1]["wall"]) / 1000.0
+    if late > START_SLACK_S:
+        return f"first reading {late:.0f} s after the launch"
+    return f"readings end {early:.0f} s before the run does" if early > END_SLACK_S else ""
+
+
+def _picture(label: str, track: list[dict], fps: float, win: float, gap: str) -> dict:
+    if len(track) < 2 or any(s.get("framesDecoded") is None for s in (track[0], track[-1])):
+        return _check(f"delivery {label}", False, f"{len(track)} video readings")
+    spans = _spans(track, win)
+    zero: dict = {}
+    figures = []
+    for name, (first, last, span) in zip(("overall", "closing"), spans):
+        # the run's ratios count from zero (the counters' start), the window's from its first reading
+        since = zero if name == "overall" else first
+        rate = _grew(first, last, "framesDecoded") / span if span > 0 else 0.0
+        frozen = _grew(since, last, "totalFreezesDuration") / span if span > 0 else 1.0
+        dropped = _share(since, last, "framesDropped", "framesDecoded")
+        lost = _share(since, last, "packetsLost", "packetsReceived")
+        ok = rate >= DELIVERY_FLOOR * fps and max(frozen, dropped, lost) <= LOSS_CEILING
+        figures.append((ok, f"{name} {rate:.2f} fps, frozen {frozen:.4%}, dropped {dropped:.4%}, lost {lost:.4%}"))
+    detail = f"camera {fps:g} fps; " + "; ".join(text for _, text in figures) + (f"; {gap}" if gap else "")
+    return _check(f"delivery {label}", all(ok for ok, _ in figures) and not gap, detail)
+
+
+def _sound(label: str, track: list[dict], win: float, gap: str) -> dict:
+    if len(track) < 2:
+        return _check(f"sound {label}", False, f"{len(track)} audio readings")
+    spans = _spans(track, win)
+    zero: dict = {}
+    (first, last, span), (tail_first, tail_last, tail_span) = spans
+    rate = _grew(first, last, "packetsReceived") / span if span > 0 else 0.0
+    tail_rate = _grew(tail_first, tail_last, "packetsReceived") / tail_span if tail_span > 0 else 0.0
+    lost = max(_share(zero, last, "packetsLost", "packetsReceived"),
+               _share(tail_first, tail_last, "packetsLost", "packetsReceived"))
+    concealed = max(_share(zero, last, "concealedSamples", "totalSamplesReceived"),
+                    _share(tail_first, tail_last, "concealedSamples", "totalSamplesReceived"))
+    ok = (rate >= SOUND_FLOOR_PPS and tail_rate >= DELIVERY_FLOOR * rate and lost <= LOSS_CEILING
+          and concealed <= CONCEALED_CEILING and not gap)
+    return _check(f"sound {label}", ok, f"{rate:.1f} packets/s overall, {tail_rate:.1f} closing; lost {lost:.4%}, "
+                                        f"concealed {concealed:.4%}" + (f"; {gap}" if gap else ""))
+
+
+def viewer_checks(viewers: list[dict], fps: float, duration_s: float, launched: float | None,
+                  sound: bool) -> list[dict]:
+    """One check of each viewer's picture, and one of its sound when the camera has any."""
     _, win = windows(duration_s)
     out = []
     for viewer in viewers:
         label = viewer.get("label", "?")
-        video = sorted((s for s in viewer.get("stats") or [] if s.get("kind") == "video" and "wall" in s),
-                       key=lambda s: s["wall"])
-        if len(video) < 2 or any(s.get("framesDecoded") is None for s in (video[0], video[-1])):
-            out.append(_check(f"delivery {label}", False, f"{len(video)} video readings"))
-            continue
-        first, last = video[0], video[-1]
-        span = (last["wall"] - first["wall"]) / 1000.0
-        decoded = last["framesDecoded"] - first["framesDecoded"]
-        rate = decoded / span if span > 0 else 0.0
-        tail = [s for s in video if s["wall"] >= last["wall"] - win * 1000.0]
-        tail_span = (tail[-1]["wall"] - tail[0]["wall"]) / 1000.0
-        tail_rate = (tail[-1]["framesDecoded"] - tail[0]["framesDecoded"]) / tail_span if tail_span > 0 else 0.0
-        frozen = (last.get("totalFreezesDuration") or 0) / span if span > 0 else 1.0
-        dropped = (last.get("framesDropped") or 0) / max(1, last["framesDecoded"])
-        lost = (last.get("packetsLost") or 0) / max(1, last.get("packetsReceived") or 1)
-        ok = (rate >= DELIVERY_FLOOR * fps and tail_rate >= DELIVERY_FLOOR * fps and frozen <= LOSS_CEILING
-              and dropped <= LOSS_CEILING and lost <= LOSS_CEILING and not viewer.get("error"))
-        out.append(_check(f"delivery {label}", ok,
-                          f"{rate:.2f} fps overall, {tail_rate:.2f} closing (camera {fps:g}); frozen {frozen:.4%}, "
-                          f"dropped {dropped:.4%}, lost {lost:.4%}; {len(video)} readings, stride "
-                          f"{viewer.get('statsStride', 1)} s"))
+        stats = sorted((s for s in viewer.get("stats") or [] if "wall" in s), key=lambda s: s["wall"])
+        for kind in ("video", "audio") if sound else ("video",):
+            track = [s for s in stats if s.get("kind") == kind]
+            gap = _covers(track, launched, duration_s) if track else ""
+            if viewer.get("error"):
+                gap = f"{gap}; error {viewer['error']}" if gap else f"error {viewer['error']}"
+            if kind == "video":
+                out.append(_picture(label, track, fps, win, gap))
+                if viewer.get("statsStride", 1) > 1:
+                    out[-1]["detail"] += f"; {len(track)} readings, stride {viewer['statsStride']} s"
+            else:
+                out.append(_sound(label, track, win, gap))
     return out
 
 
@@ -141,10 +206,11 @@ def judge(run: dict) -> list[dict]:
     checks += tree_checks(run.get("samples") or [], duration)
     raw = (run.get("browser") or {}).get("raw") or {}
     viewers = raw.get("viewers") or []
-    fps = float((run.get("profile") or {}).get("fps") or 25)
+    profile = run.get("profile") or {}
+    fps = float(profile.get("fps") or 25)
     checks.append(_check("viewers", bool(viewers) and not raw.get("error") and not raw.get("pageError"),
                          f"{len(viewers)} viewers, error {raw.get('error')!r}, page {raw.get('pageError')!r}"))
-    checks += viewer_checks(viewers, fps, duration)
+    checks += viewer_checks(viewers, fps, duration, raw.get("launchedAt"), profile.get("audio") != "none")
     return checks
 
 

@@ -89,6 +89,7 @@ python -m unittest discover -s bench/tests
 | `clients/stream_probe.mjs`, `stream_check.py` | one headless Edge whose player sets `video.srcObject = event.streams[0]` at EVERY track event, against each server (`python bench/stream_check.py --servers go2rtc,oxrtc,mediamtx`): passes when both track events name one stream and the `<video>` has a picture; also records the answer's `msid` lines, how long the browser held each presented picture (from its last packet to its display: the wait for the sound included) the browser's audio and video jitter buffers every 100 ms for 3 s, then every second (roadmap W1), how far the sound is behind the picture for the viewer and when the browser started to hold the picture for the sound (W1b: a browser synchronises only once it has a sender report of each track and then moves the picture a little each second, so the default 12 s shows no hold: `--seconds 60` or more does). `--camera-audio none` is a camera with no microphone, `--player own` the player that adds every track to a stream of its own; the header extensions the browser offered and the answer kept are recorded too (`offerExtmap`, the answer's `a=extmap` lines). `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, for this probe and for `run.py` alike |
 | `clients/framecode.js` | the probe's decoder - the JavaScript twin of `framecode.py`, checked against it by the tests |
 | `clients/ticks.js` | the probe's bounded record of `getStats()` readings: every one for the first hour, then every second one with the spacing doubled, the newest always kept (see "The 24 h soak") |
+| `clients/drain.mjs` | the probe's result out of the page: everything but the frame lists and `getStats()` readings in one call, then each list in slices of 20,000 as JSON text (one call for a day of ten viewers fails) |
 | `clients/rtsp_reader.py` | ffprobe readers over TCP: the packets of the first video stream stamped with when they arrived, or the frames decoded (`frames: true`) |
 | `clients/hostile.py`, `hostile_wire.py`, `families/hostile.py`, `hostile_attacks.py` | X01's misbehaving clients: connections held or dripped a byte at a time, oversized requests (an HTTP header, an RTSP request, a WHEP offer, a WebSocket message of 1 MiB), bursts of valid openings (WHEP offers left unfinished, RTSP PLAYs that never read), from 127.0.0.2 and up, never from the normal viewer's 127.0.0.1; loopback only (a non-loopback host is refused), every count, size, rate and time capped. The driver runs the phases of the scenario file one after the other, each with a fresh normal viewer, and keeps the figures a phase gives (`family_rows_x01.py` turns them into rows) |
 | `clients/rtmp_reader.py` | RTMP and HTTP-FLV readers: the RTSP reader's ffprobe with another input, or `ffmpeg -c copy -f null` counted by its `-progress` reports; both give the time to the first packet |
@@ -588,6 +589,10 @@ maxima of the whole run, which hide a slow climb; `bench/soak.py` reads the raw 
   a gigabyte of readings in the page, and `JSON.stringify` of that output fails (V8's longest string is 2^29 - 24
   characters) after 24 h, at the very end, with nothing written. `OXRTC_BENCH_MAX_STATS_TICKS=<n>` sets the
   bound for a test of the thinning on a short run; an acceptance run leaves it unset.
+- **The result leaves the page in pieces** (`clients/drain.mjs`). One `page.evaluate` cannot return a day of ten
+  viewers: measured on headless Edge, three viewers (600,000 frames) take 30 s and ten fail with "Execution
+  context was destroyed", at the very end of the run, with nothing written. In slices of 20,000 the same ten
+  viewers leave in 3.5 s (90 MB of JSON; `run.py` reads and analyses it in 7 s).
 - **Not delivery evidence**: `frames_presented`, `presented_fps` and every row built on the frame list. The probe
   keeps at most 200,000 frames a viewer (`maxFramesPerViewer`, 2.2 h at 25 fps) and S01 decodes no frame code
   (`decode_first: 0`), so those figures describe the first 2.2 h. Delivery is read from the counters of
@@ -611,7 +616,8 @@ maxima of the whole run, which hide a slow climb; `bench/soak.py` reads the raw 
    in every sample says what the machine was doing.
 3. Node, Playwright, headless Edge and the three binaries as for any run (see "Requirements"). `OXRTC_BIN` names
    the build to judge: the tag under test, not a binary a lane is rebuilding.
-4. The lock (next section) and the quiet machine: `bash K:/LABS/CascadeProjects/oxrtc-lanes/bench-lock.sh status`
+4. The lock (next section; `bench/.bench-hook` present in this clone) and the quiet machine:
+   `bash K:/LABS/CascadeProjects/oxrtc-lanes/bench-lock.sh status`
    must show no busy marker and no compiler.
 
 ### The lock and the lanes
@@ -623,27 +629,20 @@ which it holds the lock anyway and says so). Every lane command goes through `la
 lock exists (9 min a call, then exit 75 "still held" and the lane calls again). For a 24 h run this is what is
 wanted: the lanes build and test nothing beside it.
 
-One rule breaks it. **A lock older than 90 minutes is stale**: `lane-run.sh` and `acquire` both delete it
-(`5400` s in each). The first lane command that looks after 90 minutes removes the soak's lock and starts a
-compiler beside it, for the remaining 22 hours. The hook has no verb to say "this one is long", so the soak
-holds its lock by renewing it: while the runner lives, rewrite the lock's time stamp (keeping the holder's name,
-which `release` must find again) every 30 minutes.
+**A lock older than 90 minutes is stale**: `lane-run.sh` and `acquire` both delete it (`5400` s in each). A run
+longer than that stamps its own lock again, and nothing has to be started beside it: `quiet.py` rewrites the stamp
+every 10 minutes while the run lasts (`<who> <now>`, whole or not at all), for its duration and two hours at most,
+so that a hung run's lock still goes stale. It finds the lock as `bench.lock` beside a hook script named
+`bench-lock.sh`; another hook names its file in `OXRTC_BENCH_LOCK_FILE`. The runner's log says so if the lock is
+found removed (it takes it again: something may have run beside the soak) or held by another (it leaves it: a
+second bench run takes the lock after waiting 20 minutes, holder or not).
 
-```sh
-# started once, after run.py has taken the lock (its log says "quiet machine: held after ..."), in its own shell
-LOCK=/k/LABS/CascadeProjects/oxrtc-lanes/bench.lock
-while kill -0 "$RUNNER_PID" 2>/dev/null; do
-  who=$(awk '{print $1}' "$LOCK" 2>/dev/null)
-  case "$who" in "$SESSION"/*) echo "$who $(date +%s)" > "$LOCK" ;; esac   # only the soak's own lock
-  sleep 1800
-done
-```
+Two ways to get this wrong:
 
-`RUNNER_PID` is the pid of `python bench/run.py`, `SESSION` the `--session` name. The `case` renews only a lock whose
-holder starts with the session's name: if the lock is gone or another run took it, nothing is written. Stop the
-renewal if the runner is stopped; a lock left behind is then stale 90 minutes later by itself. A proper fix is
-one more verb in `bench-lock.sh` (`keep <who>`), which belongs to the orchestrator's scripts, not to this
-repository: recorded in the ROADMAP item SK2.
+- **No hook configured.** `bench/.bench-hook` is git-ignored: a fresh clone has none, the run takes no lock at all
+  and prints no `quiet machine:` line. Look for `quiet machine: held after ... s` under `run ...` in the log.
+- **Starting the soak through `lane-run.sh`.** That marks the machine busy with the soak's own command, so
+  `acquire` waits its full 20 minutes for it before holding the lock anyway. `run.py` is started directly.
 
 ### Starting a run
 
@@ -680,11 +679,12 @@ a shorter run scales both down to a twelfth, so a smoke run exercises the same c
 | RSS growth | mean RSS of the closing hour minus that of the baseline hour is at most the larger of 10 MiB and 10 % of the baseline | the allocator's plateau and a slow climb are told apart by two windows, not by the whole-run mean; the slope (MiB/h) is printed beside it for the reader |
 | handles, threads | the peak of the closing hour is at most the baseline hour's plus the larger of 20 (handles) or 4 (threads) and 5 % or 10 % | a leak per connection or per task is a straight line; this bound is some minutes of one |
 | viewers | ten viewers, no page or browser error | |
-| delivery, per viewer | decoded frames a second at least 98 % of the camera's rate over the whole run and over the closing hour; frozen time, dropped frames and lost packets each at most 0.1 % | a viewer that slowly stops is caught by the closing window, which the whole-run rate would hide |
+| delivery, per viewer (picture) | decoded frames a second at least 98 % of the camera's rate over the whole run and over the closing hour; frozen time, dropped frames and lost packets each at most 0.1 % of the whole run and of the closing hour; readings from the first two minutes to the last minute of the probe | a viewer that slowly stops, or starts to freeze late in the day, is caught by the closing window, which the whole-run ratios would average away; a session torn down reports nothing more, so its readings must reach the end |
+| sound, per viewer | when the camera has sound: at least 10 packets a second, the closing hour's rate at least 98 % of the run's; packets lost at most 0.1 % and samples concealed at most 1 % (both over the run and the closing hour); the same coverage of the run | sound that stops or breaks up leaves the picture's figures untouched; the concealment bound is ten times the loss bound, because a jitter buffer conceals a little on a busy machine with nothing lost |
 
 The thresholds are constants at the top of `soak.py`, held by `tests/test_soak.py` (a flat day passes; a leak of
-3 MiB an hour, a handle every ten minutes, a thread an hour, a stalled viewer, freezes, drops and a holed sampler
-each fail). Read them with the references' runs beside oxrtc's: a failing check on a reference is reported as
+3 MiB an hour, a handle every ten minutes, a thread an hour, a stalled, torn-down or late viewer, freezes or drops
+in the closing hour only, sound that stops and a holed sampler each fail). Read them with the references' runs beside oxrtc's: a failing check on a reference is reported as
 theirs, and oxrtc's figures are "no worse" when each of its growth and peak figures is at most the reference's
 (one run each has no interval: a difference inside the thresholds above is called a tie, never a win).
 
@@ -693,8 +693,8 @@ is in each sample: `machine_cpu_pct`); one viewer's, or one camera's, is the ser
 
 ### After the run
 
-`bash .../bench-lock.sh status` (the soak's lock released by the runner; stop the renewal loop if it is still
-alive), restore what was changed for the day (sleep and update settings), the owner's NVR started again by whoever
+`bash .../bench-lock.sh status` (the soak's lock released by the runner; after a runner that was killed, the lock
+goes stale 90 minutes later or is released by hand: `bench-lock.sh release <session>/<run id>`), restore what was changed for the day (sleep and update settings), the owner's NVR started again by whoever
 stopped it, and the figures written into `docs/BENCHMARKS.md` and the ROADMAP row from `soak.py`'s output.
 `bench/results/` stays git-ignored: publish the lines of `soak.py`, never the run folder.
 
