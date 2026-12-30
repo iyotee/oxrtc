@@ -172,8 +172,11 @@ impl RawVideo {
             return Err(RawError::Width);
         }
         let permit = self.limiter.try_acquire().map_err(|_| RawError::Busy(MAX_READERS))?;
-        let want =
-            Want { video: MediaWant::OneOf(vec![Codec::H264, Codec::H265, Codec::Jpeg]), audio: MediaWant::Skip };
+        let want = Want {
+            video: MediaWant::OneOf(vec![Codec::H264, Codec::H265, Codec::Jpeg]),
+            audio: MediaWant::Skip,
+            ..Want::default()
+        };
         let mut subscription = stream.subscribe(&want, tag).await?;
         let split = |name: &str, fallback: &str| {
             quote_split(self.templates.get(name).unwrap_or(fallback)).map_err(|e| RawError::Config(e.to_string()))

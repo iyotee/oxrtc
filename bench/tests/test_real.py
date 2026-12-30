@@ -372,6 +372,8 @@ class OneCameraSetPerSession(unittest.TestCase):
         ]
 
         class Fake:
+            duration = 60.0
+
             def __init__(self, data, server_cls, rep, session_dir, duration, pinned=None):
                 self.run_id = f"r{len(made)}"
                 made.append(pinned)

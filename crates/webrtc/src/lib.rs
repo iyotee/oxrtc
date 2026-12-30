@@ -41,6 +41,7 @@ mod payload;
 mod registry;
 mod replay;
 mod resource;
+pub(crate) mod rfc4571;
 mod server;
 mod session;
 mod socket;

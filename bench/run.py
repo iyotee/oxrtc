@@ -63,7 +63,7 @@ from clients.preload import Preload  # noqa: E402
 from clients.rtsp_reader import RtspReader, reader_label  # noqa: E402
 from common import RESULTS, binary, binary_version, machine_facts  # noqa: E402
 import framecode  # noqa: E402
-from quiet import quiet_machine  # noqa: E402
+from quiet import KEEP_MARGIN_S, quiet_machine  # noqa: E402
 from sample import TreeSampler, background_load, summarize  # noqa: E402
 from servers.base import Camera  # noqa: E402
 
@@ -223,7 +223,8 @@ class Run:
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
             if prepared := rec_run.prepare(self, server):  # F19B2: the tree a scenario reads, the volume it fills
                 record["rec_prepared"] = prepared
-            order = None if away or not always_keys.wanted(self.data) else always_run.camera_order(
+            # a publisher's tracks are FFmpeg's own order (video first): the profile's
+            order = None if away or fed or not always_keys.wanted(self.data) else always_run.camera_order(
                 cam_server.url(stream_names(1)[0]))
             server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
             server.start(wants)
@@ -632,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
             extra = {"pinned": pinned} if scenarios.layout(data) == "real" else {}
             run = run_class(data, adapter(name), rep, session_dir, ns.duration, **extra)
             print(f"run {run.run_id} ...", flush=True)
-            with quiet_machine(f"{session}/{run.run_id}"):
+            with quiet_machine(f"{session}/{run.run_id}", keep_s=run.duration + KEEP_MARGIN_S):
                 record = run.execute()
             print(f"  {record['status']} {record.get('error', '')}".rstrip(), flush=True)
             statuses.append(record["status"])

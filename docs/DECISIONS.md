@@ -13271,6 +13271,40 @@ stream tells `Closed` once and nothing after; the observer is set once and a hub
 Changes if: the undemand has to be per source, or the observatory (F21O1) brings the event bus the application would rather read these
 from (the observer then becomes a producer on it and nothing else changes).
 
+## D234 - Data tracks are a third kind of media in the core, asked for by name, bounded by their own limit and never in a group of pictures (F30 CDC4, 2026-12-30)
+
+**What the references do.** go2rtc 1.9.15 has no data tracks: its MPEG-TS demuxer ignores stream type 0x06 and its `Consumer` interface knows
+video and audio (`pkg/core`). MediaMTX 1.21.3 carries KLV as a format of the stream (`internal/protocols/mpegts/to_stream.go`,
+`hls/from_stream.go`, `webrtc/from_stream.go` as a data channel labelled `KLV`, `recorder/format_mpegts.go`): every reader of the path
+is offered it by each of its protocols' own rules, and none of them bounds a unit or a queue of units apart from the stream's.
+
+**What oxrtc does.** `MediaKind::Data` (CDC1's vocabulary) goes through the whole core: `Want` gains `data: MediaWant`, `Skip` in
+`Want::all()` and in every query that does not name it, so no egress that does not ask for data ever sees a data track. `select.rs`,
+`subscription.rs` (its lost-media reselection) and `subscription_tracks.rs` (the track list: video, audio, then data) carry the third
+kind; `Slot::offers` already answers by track kind and codec, so a slot offers `Yes` for a data wish only when its running or
+declared tracks hold one. The query is `data` or `data=klv` (the existing codec-list parser); it **adds** to what the rest of the
+query wants and excludes nothing (`?data` is everything and the data, `?video&data` the picture and the data), where `video` and
+`audio` exclude each other: a reader that wants KLV beside what it already reads should not have to name every media again.
+In the channel a unit is a keyframe of its own (`keyframe = true` is set when it is admitted), is **not** put in the cached group
+of pictures or its byte count (a late consumer would be handed stale units, and the floor of a pooled reader's queue is a picture's
+group), and is refused above `Limits::max_data_unit` (64 KiB, a constant of the core's limits, no configuration key yet) with
+`Counters::data_refused`, also counted in the source's `rejected`. In a consumer's queue it costs its bytes and its age like any
+frame; a queue that drops a picture back to a keyframe drops the units older than it with it, and a route holds a picture back for
+its keyframe but never a data unit.
+
+**Why a third kind and not an attachment to the video track.** An attachment would tie a unit's life to a picture: no picture, no
+KLV (a KLV-only source, a camera whose encoder restarts), a unit dated by the picture's clock instead of its own, a queue that
+cannot tell the two apart. A kind of its own gives each egress its own yes or no (MPG7 carries it over RTSP, MPEG-TS, a WebRTC
+data channel and HLS TS; MSE and fMP4 skip it, as MediaMTX's do) and leaves `Want` the one place that says who gets what.
+
+**Changes if** an egress wants units replayed to a late consumer (a "last value" cache per data track would be added beside the
+group, not in it), or if the 64 KiB bound proves too small for a real sensor stream (the key would be added then).
+
+**Not done here.** No source produces a data track yet and no egress sends its units: an egress that hands the query's wish to the core
+(the RTSP server, the probe, the recorder) would treat such a track as it treats a codec it cannot carry, so the step that first
+produces one (MPG7) also writes each egress' answer for it. KLV in and out is MPG7's, the data path of each egress
+is its lane's; the `data_refused` counter is not in `GET /api/streams` (MPG7 shows its own counters under the track).
+
 ## D239 - Media fragments of an HLS source: how a sample becomes a frame (HSFM2, 2026-12-30)
 
 `FragmentReader` (`crates/hls-media`) reads the `moof`/`mdat` pairs of a segment, an LL-HLS part or parts
@@ -13325,6 +13359,99 @@ time and the error never grows). Fuzz target `cmaf_segment` with its proptest tw
 segments cut and mutated, a cut at every byte), 30000 cases of each run clean. Not proven yet: MediaMTX's
 LL-HLS parts and go2rtc's `&mp4` segments (HSPR1's origin harness; HSFM7's corpus), the frame's `dts` as a
 field of the core (TSDMX4).
+
+## D236 - WS-Discovery datagrams are typed messages in `oxrtc-onvif`, read once for everyone (F18 OVA4, 2026-12-30)
+
+`crates/onvif` gains `wsd` (the six messages, both dialects), `wsd_device` (what a discovered device is) and the
+fuzz target `wsd_message`. `crates/wsd` (OVD1/OVD2) was written before this step with a bounded stopgap reader
+(`message.rs`, `request.rs`, `announce.rs`); D97 says it moves onto these types, and the move is that lane's
+(see ROADMAP OVA4). What the reference projects do, read in their sources (`refs/go2rtc/pkg/onvif/helpers.go`,
+`refs/mediamtx`) and the library Home Assistant uses (`WSDiscovery` 2.1.2, read and run):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | `WSDiscovery` 2.1.2 | oxrtc |
+|---|---|---|---|---|
+| Messages | one Probe written as a string, answers cut by tag name (`FindTagValue`) | no WS-Discovery at all (no 3702 anywhere in its source) | six messages, `minidom` | six messages, parsed and built, one `Datagram` |
+| Which answer is a camera | the text contains `onvif` anywhere: a printer with the word in a scope passes | - | none | an `onvif://www.onvif.org/` scope or an ONVIF type (`DiscoveredDevice::is_onvif`); the printer fixture is refused |
+| `XAddrs` | the whole string kept as one URL: two addresses do not parse | - | split on spaces | split, 16 kept, each `http`/`https`, 512 bytes at most; `xaddrs_from` ranks them (IPv4, name, IPv6, scoped link-local) and rebases an unreachable host onto the sender, not only `http://0.0.0.0` |
+| `Types` | not read | - | prefix resolved against the ancestors' `xmlns` | the same, then ONVIF's own prefixes (`dn`, `tds`, `trt`, `tt`) for a camera that never declares them |
+| Dialects | 1.0, WS-A 2004/08 | - | 1.0 only | 1.0 and 1.1 (2009/01, WS-A 1.0), SOAP 1.1 and 1.2, any prefix |
+| Bounds | 8 KiB read buffer, nothing else | - | none | 64 KiB datagram, 16 addresses, 128 scopes, 64 types, 64 matches, 512 bytes an item; a cut sets `truncated` |
+
+Decisions: (1) one `Datagram { soap, dialect, header, message, truncated }` for the six messages, parse and build
+both ways, the `wsa:Action` written is always the message kind's, whatever the header holds; (2) the body decides
+the kind (an answer with a wrong action and a right body is read); (3) `d:AppSequence` that does not read is
+dropped, not an error (a camera's counter must not hide its `XAddrs`); (4) an endpoint reference with no address
+reads as an empty endpoint, except in a `Resolve`, which is refused; (5) the tree builder now keeps each element's
+own `xmlns` declarations (`Node::decls`), the one thing a qualified name held in text needs.
+
+**Why this is the same or better.** Every row above is either go2rtc's behaviour made correct (two addresses, a
+printer, a leading `0.0.0.0`) or something neither reference has. Proven on the real path: the library's own
+messages (hello, bye, probes, `ProbeMatches` with two `ProbeMatch`, `ResolveMatches`) are read
+(`tests/wsd_library.rs`, fixtures written by the library), and the library reads every message oxrtc writes in
+dialect 1.0 (`tests/wsd/wsdiscovery_lib.py check`: 6 of 6).
+
+## D237 - Scope matching and ONVIF scopes: the specification's rules, the reference libraries' reading of them (F18 OVA4, 2026-12-30)
+
+`match_rules` and `scope`. The default rule (`rfc3986`) is WS-Discovery's: scheme and host compare without regard to
+case, the path segment by segment and case-sensitively, after RFC 3986 6.2.2 normalisation (unreserved escapes
+decoded, other escapes' hex upper-cased, dot segments removed, a trailing slash dropped); a query in the Probe must
+equal the target's. `strcmp0` is equality. `uuid` is equality of UUIDs without regard to case or `urn:uuid:` (the
+whole text without regard to case for anything that is not a UUID). `ldap` is the target's distinguished name equal
+to the probe's or below it, host and attribute names and values without regard to case. `none` and a rule the crate
+does not know match nothing (the specification leaves `none` to an out-of-band mechanism; `WSDiscovery` 2.1.2 and
+`oxrtc-wsd` answer false for both); a Probe with no scope matches everything. Types match by resolved name; a name
+with no namespace on either side (the camera that never declared `dn`) by its local name.
+
+Measured against `WSDiscovery` 2.1.2's `matchScope` on 240 pairs (`tests/fixtures/wsdiscovery_2.1.2/match_vectors.txt`,
+generated by the library): wherever the library matches, this crate does; the pairs where this crate matches and the
+library does not are the case of the scheme or host only (the library compares the host as part of the path, so
+`ONVIF://WWW.ONVIF.ORG/name` fails there). `strcmp0` agrees on all 120. go2rtc never matches a scope (it sends an
+empty Probe); MediaMTX has no discovery.
+
+ONVIF scopes (`OnvifScopes`): `name`, `hardware`, `location/...`, `type`, `Profile/<S|T|G|C|A|M|Streaming|other>`,
+decoded by RFC 3986 (`%XX` only). go2rtc's `findScope` uses `url.QueryUnescape`, which turns `+` into a space (a name
+`Cam+1` reads `Cam 1`) and, because it cuts the value at the next space with `core.Between`, reads an empty name when
+the scope is the last one of the list (test `a_name_that_is_the_last_scope_is_read`).
+
+**Why this is the same or better.** Never narrower than the library Home Assistant uses and never narrower than what
+`oxrtc-wsd` already answers; where it differs it is the specification's reading (host case) and a name go2rtc loses.
+
+segments cut and mutated, a cut at every byte), 30000 cases of each run clean. MediaMTX 1.21.3's
+Low-Latency HLS (both renditions: whole segments, and each segment's parts against the segment) and go2rtc
+1.9.15's `stream.m3u8?mp4` segments read the same way (`tests/reference_fragments.rs`). Not proven yet: the
+frame's `dts` as a field of the core (TSDMX4).
+
+## D241 - A pulled WebRTC session goes through a network with no UDP: ICE over TCP as the active side (F29 WP4, 2026-12-30)
+
+**What the references do** (read in their sources, and run against on this PC). go2rtc 1.9.15 and MediaMTX
+1.21.3 are pion: as a WHEP or WebSocket *server* each can listen on TCP (`webrtc.listen: ':8555/tcp'`,
+`webrtcLocalTCPAddress`) and lists `tcptype passive` candidates. As a *client* neither has a setting for ICE
+over TCP.
+
+**What oxrtc does.** str0m 0.25 has no sockets and pairs candidates of the same protocol (`is-0.12`,
+`form_pairs`), so the connections are the session's I/O (`client/tcp_active.rs`): each admitted `tcp` candidate of
+`tcptype passive` is connected to, the connection's local address becomes a local `tcptype active` candidate, and
+str0m checks, nominates and keeps the pair as any other. The peer is told `tcptype active` candidates (port 9,
+RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the server's listener and the client
+(`crates/webrtc/src/rfc4571.rs`, fuzz target `rfc4571_stream`).
+
+- **When**: after 2 s without a connection (`PeerTimeouts::tcp_after`); at once when nothing can go over UDP
+  (`webrtc.pull_networks` names only `tcp4` or `tcp6`, or the peer's SDP lists TCP candidates and no UDP one).
+  A session that connects over UDP first opens no TCP connection.
+- **Admission first**: only candidates the rule of D188 took are dialled, so a public peer cannot make this
+  server connect to a loopback or a private port.
+- **Bounds**: 8 connections a session, one per candidate, 5 s to connect, frames of at most 65535 bytes, 256
+  frames waiting per connection (beyond, dropped).
+- **A dead TCP connection that carried the media ends the session at once** (the source reconnects).
+- Before the peer connection is up, ICE saying "no pair can work" no longer ends the session: a TCP connection
+  that opens makes a new pair, and `webrtc.pull_handshake_timeout_ms` bounds the wait.
+- `stats().transport` says `udp` or `tcp`, from the pair media and feedback actually leave on.
+
+**Proof on the real path** (`crates/webrtc/tests/pull_tcp.rs`): MediaMTX 1.21.3 with no UDP address and go2rtc
+1.9.15 listening on `/tcp` with `networks: [tcp4]`, each with an FFmpeg 8.0.1 camera: 60 pictures decoded by
+FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
+receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
+candidate is never connected to.
 
 ## D243 - A peer's candidate lines are rewritten before str0m reads them (F29 WQ3, 2026-12-30)
 
