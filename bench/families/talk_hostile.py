@@ -22,8 +22,10 @@ import time
 from collections import Counter
 
 import audio
+import speaker_analysis as sa
 import talk_keys
 from cams.speaker_formats import FORMATS
+from cams.speaker_wav import chosen_format
 from clients.rtsp_talk import RtspTalker, rtp_packet, sleep_until
 
 from . import talk_common as tc
@@ -121,6 +123,32 @@ def takeover(server, speaker, stream: str, wav: str, talkers: int, codec: str) -
     return out
 
 
+def sending_line(medias: list[dict], encoding: str, pt: int) -> tuple[dict | None, int]:
+    """The contender's sending line for `encoding` and the payload type it gave it (go2rtc 1.9.15 lists A-law as type 0, and
+    drops what is sent as 8); the first sending line and `pt` when none names the encoding."""
+    sending = [m for m in medias if m["direction"] == "sendonly"]
+    for media in sending:
+        for number, name in media["rtpmap"].items():
+            if name.upper().startswith(f"{encoding.upper()}/"):
+                return media, number
+    return (sending[0] if sending else None), pt
+
+
+def rtp_channel(transport: str) -> int:
+    """The interleaved RTP channel the SETUP answer gave the track: the server's choice, not the one asked for (go2rtc
+    1.9.15 numbers it from the track, 2 for the sending line, and ignores what arrives on 0)."""
+    for part in transport.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == "interleaved" and value.partition("-")[0].isdigit():
+            return int(value.partition("-")[0])
+    return 0
+
+
+def sound_seconds(talks: list) -> float:
+    """How much sound the camera heard, by its payload: a contender may pack the talker's 20 ms packets into longer ones."""
+    return sum(sa.duration(t.packets, chosen_format(t))["payload_s"] or 0.0 for t in talks)
+
+
 def flood(server, speaker, stream: str, codec: str, seconds: float, speed: float) -> dict:
     fmt = FORMATS[codec]
     step = fmt.rate // 50
@@ -131,23 +159,26 @@ def flood(server, speaker, stream: str, codec: str, seconds: float, speed: float
     try:
         with RtspTalker(f"rtsp://127.0.0.1:{server.rtsp_port}/{stream}?backchannel=1", timeout=10) as client:
             reply = client.describe()
-            media = next((m for m in reply.medias if m["direction"] == "sendonly"), None)
+            media, pt = sending_line(reply.medias, fmt.encoding, fmt.pt)
             if reply.status != 200 or media is None:
                 return {"error": f"DESCRIBE answered {reply.status} with no sending line", "sent": 0}
-            if client.setup(media["control"], "tcp").status != 200 or client.play().status != 200:
+            setup = client.setup(media["control"], "tcp")
+            if setup.status != 200 or client.play().status != 200:
                 return {"error": "SETUP or PLAY refused", "sent": 0}
+            channel = rtp_channel(setup.headers.get("transport", ""))
             start = time.perf_counter_ns()
             step_ns = int(step * 1e9 / fmt.rate / speed)
             while time.perf_counter_ns() - start < seconds * 1e9:
                 sleep_until(start + sent * step_ns)
-                client.send_packet(rtp_packet(chunk, fmt.pt, 1000 + sent, sent * step, 0x1234ABCD), None, 0)
+                client.send_packet(rtp_packet(chunk, pt, 1000 + sent, sent * step, 0x1234ABCD), None, channel)
                 sent += 1
     except OSError as err:
         error = f"{type(err).__name__}: {err}"[:200]
     time.sleep(1.0)
-    got = sum(len(t.packets) for t in tc.talks_since(speaker, began))
+    talks = [t for t in tc.talks_since(speaker, began) if t.packets]
+    got = sum(len(t.packets) for t in talks)
     return {"seconds": seconds, "speed": speed, "sent": sent, "received": got, "error": error,
-            "received_x_real_time": round(got * 0.02 / seconds, 2) if seconds else None}
+            "received_x_real_time": round(sound_seconds(talks) / seconds, 2) if seconds else None}
 
 
 def requests_phase(server, stream: str, wav: str, count: int, window_s: float, codec: str) -> dict:

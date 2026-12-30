@@ -13326,3 +13326,35 @@ segments cut and mutated, a cut at every byte), 30000 cases of each run clean. M
 Low-Latency HLS (both renditions: whole segments, and each segment's parts against the segment) and go2rtc
 1.9.15's `stream.m3u8?mp4` segments read the same way (`tests/reference_fragments.rs`). Not proven yet: the
 frame's `dts` as a field of the core (TSDMX4).
+
+## D241 - A pulled WebRTC session goes through a network with no UDP: ICE over TCP as the active side (F29 WP4, 2026-12-30)
+
+**What the references do** (read in their sources, and run against on this PC). go2rtc 1.9.15 and MediaMTX
+1.21.3 are pion: as a WHEP or WebSocket *server* each can listen on TCP (`webrtc.listen: ':8555/tcp'`,
+`webrtcLocalTCPAddress`) and lists `tcptype passive` candidates. As a *client* neither has a setting for ICE
+over TCP.
+
+**What oxrtc does.** str0m 0.25 has no sockets and pairs candidates of the same protocol (`is-0.12`,
+`form_pairs`), so the connections are the session's I/O (`client/tcp_active.rs`): each admitted `tcp` candidate of
+`tcptype passive` is connected to, the connection's local address becomes a local `tcptype active` candidate, and
+str0m checks, nominates and keeps the pair as any other. The peer is told `tcptype active` candidates (port 9,
+RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the server's listener and the client
+(`crates/webrtc/src/rfc4571.rs`, fuzz target `rfc4571_stream`).
+
+- **When**: after 2 s without a connection (`PeerTimeouts::tcp_after`); at once when nothing can go over UDP
+  (`webrtc.pull_networks` names only `tcp4` or `tcp6`, or the peer's SDP lists TCP candidates and no UDP one).
+  A session that connects over UDP first opens no TCP connection.
+- **Admission first**: only candidates the rule of D188 took are dialled, so a public peer cannot make this
+  server connect to a loopback or a private port.
+- **Bounds**: 8 connections a session, one per candidate, 5 s to connect, frames of at most 65535 bytes, 256
+  frames waiting per connection (beyond, dropped).
+- **A dead TCP connection that carried the media ends the session at once** (the source reconnects).
+- Before the peer connection is up, ICE saying "no pair can work" no longer ends the session: a TCP connection
+  that opens makes a new pair, and `webrtc.pull_handshake_timeout_ms` bounds the wait.
+- `stats().transport` says `udp` or `tcp`, from the pair media and feedback actually leave on.
+
+**Proof on the real path** (`crates/webrtc/tests/pull_tcp.rs`): MediaMTX 1.21.3 with no UDP address and go2rtc
+1.9.15 listening on `/tcp` with `networks: [tcp4]`, each with an FFmpeg 8.0.1 camera: 60 pictures decoded by
+FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
+receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
+candidate is never connected to.

@@ -3,7 +3,7 @@
 //! [`super::io`] drives it.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -12,14 +12,17 @@ use oxrtc_core::{LocalCandidate, PeerConfig, PeerError, PeerMedia, ProducerSink}
 use str0m::RtcError;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, Mid};
-use str0m::net::{Protocol, Receive, Transmit};
+use str0m::net::{Protocol, Receive, TcpType, Transmit};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::{mpsc, watch};
 
 use super::admit::Admission;
 use super::frames::{Incoming, Publisher};
 use super::keyframe::Keyframes;
-use super::offer::{answer_config, check_sdp, host_line, offer_config, remote_lines, rtc_direction, rtc_kind};
+use super::offer::{
+    active_line, answer_config, check_sdp, host_line, offer_config, remote_lines, rtc_direction, rtc_kind,
+};
+use super::remote::Remotes;
 use super::session::Shared;
 use super::stats::Reception;
 use super::timing::Report;
@@ -29,6 +32,7 @@ pub(crate) struct Engine {
     pub(crate) connected: watch::Sender<Option<Result<(), PeerError>>>,
     candidates: mpsc::Sender<LocalCandidate>,
     hosts: Vec<SocketAddr>,
+    tcp_hosts: Vec<IpAddr>,
     config: PeerConfig,
     pub(crate) publisher: Publisher,
     rtc: Option<Rtc>,
@@ -41,8 +45,8 @@ pub(crate) struct Engine {
     reception: Reception,
     is_connected: bool,
     last_seq: HashMap<Mid, u64>,
-    peer: Option<SocketAddr>,
     admission: Admission,
+    pub(crate) remotes: Remotes,
 }
 
 impl Engine {
@@ -50,6 +54,7 @@ impl Engine {
         config: PeerConfig,
         sink: ProducerSink,
         hosts: Vec<SocketAddr>,
+        tcp_hosts: Vec<IpAddr>,
         candidates: mpsc::Sender<LocalCandidate>,
         connected: watch::Sender<Option<Result<(), PeerError>>>,
         shared: Arc<Shared>,
@@ -61,6 +66,7 @@ impl Engine {
             connected,
             candidates,
             hosts,
+            tcp_hosts,
             config,
             publisher,
             rtc: None,
@@ -72,8 +78,8 @@ impl Engine {
             reception: Reception::default(),
             is_connected: false,
             last_seq: HashMap::new(),
-            peer: None,
             admission,
+            remotes: Remotes::default(),
         }
     }
 
@@ -89,6 +95,11 @@ impl Engine {
             if rtc.add_local_candidate(candidate).is_some() {
                 let _ = self.candidates.try_send(LocalCandidate::Line(line));
             }
+        }
+        // The TCP active candidates are said to the peer, not given to ICE:
+        // their port is not known until a connection opens (RFC 6544).
+        for line in self.tcp_hosts.iter().filter_map(|ip| active_line(*ip)) {
+            let _ = self.candidates.try_send(LocalCandidate::Line(line));
         }
         let _ = self.candidates.try_send(LocalCandidate::End);
         Ok(self.rtc.insert(rtc))
@@ -122,6 +133,7 @@ impl Engine {
         self.count_refused();
         let sdp = sdp.as_str();
         let pending = self.pending.take().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
+        self.remotes.note_sdp(sdp);
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         let rtc = self.rtc.as_mut().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
         rtc.sdp_api().accept_answer(pending, answer).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
@@ -135,6 +147,7 @@ impl Engine {
         let sdp = self.admission.filter_sdp(sdp);
         self.count_refused();
         let sdp = sdp.as_str();
+        self.remotes.note_sdp(sdp);
         let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         let rtc = self.build(answer_config())?;
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
@@ -154,6 +167,7 @@ impl Engine {
             }
             let candidate = Candidate::from_sdp_string(line).map_err(|e| PeerError::Protocol(format!("{e}")))?;
             rtc.add_remote_candidate(candidate);
+            self.remotes.note(line);
         }
         self.count_refused();
         Ok(())
@@ -173,21 +187,36 @@ impl Engine {
         self.shared.candidates_refused.store(self.admission.refused(), Ordering::Relaxed);
     }
 
-    /// A datagram from the network, at `now`.
+    /// A TCP connection opened from `local`: a local candidate of ICE from
+    /// now on.
+    pub(crate) fn tcp_open(&mut self, local: SocketAddr) {
+        let candidate = Candidate::builder().tcp().host(local).tcptype(TcpType::Active).build();
+        if let (Some(rtc), Ok(candidate)) = (self.rtc.as_mut(), candidate) {
+            rtc.add_local_candidate(candidate);
+        }
+    }
+
+    /// Whether the SDP is exchanged and the peer connection is not up yet.
+    pub(crate) fn connecting(&self) -> bool {
+        self.handshake_at.is_some()
+    }
+
+    pub(crate) fn is_connected(&self) -> bool {
+        self.is_connected
+    }
+
+    /// A datagram or a TCP frame from the network, at `now`.
     pub(crate) fn receive(
         &mut self,
         now: Instant,
+        proto: Protocol,
         source: SocketAddr,
         destination: SocketAddr,
         data: &[u8],
     ) -> Result<(), PeerError> {
         let Some(rtc) = self.rtc.as_mut() else { return Ok(()) };
         let Ok(contents) = data.try_into() else { return Ok(()) };
-        if self.is_connected && self.peer != Some(source) {
-            self.peer = Some(source);
-            *self.shared.peer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(source.to_string());
-        }
-        rtc.handle_input(Input::Receive(now, Receive { proto: Protocol::Udp, source, destination, contents }))
+        rtc.handle_input(Input::Receive(now, Receive { proto, source, destination, contents }))
             .map_err(|e| PeerError::Protocol(e.to_string()))
     }
 
@@ -236,7 +265,10 @@ impl Engine {
                 self.connected.send_replace(Some(Ok(())));
                 self.want_pictures(now, false);
             }
-            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+            // Before the peer connection is up, "no pair can work" is not the
+            // end: a TCP connection that opens brings a new one, and the
+            // handshake's time limit bounds the wait.
+            Event::IceConnectionStateChange(IceConnectionState::Disconnected) if self.is_connected => {
                 return Err(PeerError::Unreachable("ICE disconnected".to_owned()));
             }
             Event::Closed => return Err(PeerError::Unreachable("closed by the peer".to_owned())),

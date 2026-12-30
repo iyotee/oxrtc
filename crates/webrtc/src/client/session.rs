@@ -2,6 +2,7 @@
 //! [`PeerSession`] whose every method is a message to the task that owns the
 //! `Rtc` and its socket ([`super::io`]).
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -32,7 +33,9 @@ pub(crate) struct Shared {
     pub(crate) rtt_ms: AtomicU64,
     pub(crate) bitrate_bps: AtomicU64,
     pub(crate) candidates_refused: AtomicU64,
-    pub(crate) peer: Mutex<Option<String>>,
+    /// The address of the selected pair and how it is carried (`udp`, `tcp`,
+    /// `relay`).
+    pub(crate) peer: Mutex<Option<(SocketAddr, &'static str)>>,
 }
 
 pub(crate) enum Command {
@@ -138,10 +141,10 @@ impl PeerSession for ClientSession {
 
     fn stats(&self) -> PeerStats {
         let shared = &self.shared;
-        let peer = shared.peer.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let peer = *shared.peer.lock().unwrap_or_else(PoisonError::into_inner);
         PeerStats {
-            transport: peer.as_ref().map(|_| "udp".to_owned()),
-            peer,
+            transport: peer.map(|(_, transport)| transport.to_owned()),
+            peer: peer.map(|(addr, _)| addr.to_string()),
             packets: shared.packets.load(Ordering::Relaxed),
             bytes: shared.bytes.load(Ordering::Relaxed),
             lost: shared.lost.load(Ordering::Relaxed),
