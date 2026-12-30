@@ -89,6 +89,12 @@ impl Scope for Asked {
     fn actions(&self) -> Vec<Action> {
         Action::ALL.into_iter().filter(|action| self.action.covers(*action)).collect()
     }
+
+    // The backend answered for one question: only an action no stream names
+    // is known to hold for every stream.
+    fn everywhere(&self, action: Action, protocol: Protocol) -> bool {
+        !self.action.needs_path() && self.action.covers(action) && protocol == self.protocol
+    }
 }
 
 fn grant(request: &AuthRequest<'_>, user: &str, expires_at: Option<SystemTime>) -> Grant {

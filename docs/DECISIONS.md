@@ -12751,6 +12751,18 @@ has no login page and no session: a browser's Basic prompt, one credential per
 request, every route the `api` action (measured in F20's plan, section 2). Both
 let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
 
+**Amended by the review (2026-12-30).** The row's checks were not enough:
+with `read` on every stream a principal made the server open any source named
+in `src` (go2rtc's `GetOrPatch`); `except: [cam2]` was passed by a link to the
+server's own RTSP and by the listings that are not filtered (`""` is in no
+`except` list); a permission limited to `hls` got a WebRTC session over
+`/api/ws`; a viewer's microphone and `POST /api/streams?dst=` asked no `talk`.
+Each was shown by a test that failed (`crates/api/tests/authz_sources.rs`).
+Now `GetOrPatch` needs `streams` on the name it sets and `read` on the stream
+a link names; a request naming no stream needs a permission on every stream
+(`Scope::everywhere`); the socket asks each message by its protocol; two-way
+audio needs `talk`.
+
 **Not done here.** The failed-login limiter of D58 is not yet the contract's
 failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
 table is shared across protocols when A4 does); the `Authorization` header of

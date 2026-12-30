@@ -121,6 +121,7 @@ pub mod fuzzing;
 
 /// The reason a page is told when `api.allow_talk` is off.
 pub const TALK_OFF: &str = "talking is switched off (api.allow_talk)";
+const TALK_NOT_ALLOWED: &str = "this user may not talk on this stream";
 
 pub use auth::{Auth, Users};
 pub use backend::IceRestart;
@@ -321,8 +322,15 @@ impl ApiState {
     /// Why a page's microphone is refused for this request, when
     /// `api.allow_talk` is off (read now: a reload applies it to the next
     /// offer), for [`WebRtcAnswerer::answer`].
-    pub(crate) fn talk_off(&self) -> Option<String> {
-        (!self.settings().permissions.talk).then(|| TALK_OFF.to_owned())
+    pub(crate) fn talk_off(&self, grant: Option<&oxrtc_core::auth::Grant>, stream: &str) -> Option<String> {
+        use oxrtc_core::auth::{Action, Protocol};
+        if !self.settings().permissions.talk {
+            return Some(TALK_OFF.to_owned());
+        }
+        // Two-way audio is the Talk action, not the Read that lets a viewer in.
+        grant
+            .is_some_and(|g| !g.allows_through(Action::Talk, stream, Protocol::Webrtc))
+            .then(|| TALK_NOT_ALLOWED.to_owned())
     }
 
     /// What the binary's reload component applies a new `api:` section
