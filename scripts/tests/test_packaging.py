@@ -112,6 +112,9 @@ class Workflow(unittest.TestCase):
         self.assertIn("arch: [amd64, arm64]", smoke)
         self.assertIn("scripts/addon_smoke.sh", smoke)
         self.assertNotIn("push: true", smoke)
+        # A platform set before setup-qemu makes it run its helper for a
+        # machine it has not registered yet (exec format error).
+        self.assertGreater(smoke.index("DOCKER_DEFAULT_PLATFORM:"), smoke.index("docker/setup-qemu-action"))
         app = RELEASE.split("\n  app:\n", 1)[1].split("\n  release:\n", 1)[0]
         self.assertIn("needs: [checksums, app-smoke, images]", app)
         self.assertIn("needs.app-smoke.result == 'success'", app)
