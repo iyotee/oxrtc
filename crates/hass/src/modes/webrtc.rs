@@ -25,7 +25,7 @@ use oxrtc_core::{
 use tokio::time::Instant;
 use tracing::{debug, info};
 
-use super::webrtc_wire::{Event, parse_event};
+use super::webrtc_wire::{Event, bundle_mid, parse_event};
 use crate::api::HassApi;
 use crate::error::HassError;
 use crate::ws::Client;
@@ -135,6 +135,7 @@ pub(crate) async fn run(dial: Dial) -> Result<(), SourceError> {
     aim(&mut config, &host);
     let session = peers.connector.open(config, sink, cancel.child_token()).map_err(peer)?;
     let offer = session.offer(&offer_media()).await.map_err(peer)?;
+    let mid = bundle_mid(&offer).to_owned();
     let mut local = session.local_candidates();
     let mut subscription = api.webrtc_offer(&entity, &offer).await?;
     let _end = Unsubscribe { client: api.client().clone(), id: subscription.id };
@@ -177,7 +178,7 @@ pub(crate) async fn run(dial: Dial) -> Result<(), SourceError> {
                     Event::Session(id) => {
                         session_id = Some(id);
                         for line in std::mem::take(&mut waiting_to_send) {
-                            send(&api, &entity, session_id.as_deref(), &line, &mut sent).await;
+                            send(&api, &entity, session_id.as_deref(), &mid, &line, &mut sent).await;
                         }
                     }
                     Event::Answer(sdp) if !answered => {
@@ -209,7 +210,7 @@ pub(crate) async fn run(dial: Dial) -> Result<(), SourceError> {
                     if session_id.is_none() && waiting_to_send.len() < MAX_LOCAL_CANDIDATES {
                         waiting_to_send.push(line);
                     } else {
-                        send(&api, &entity, session_id.as_deref(), &line, &mut sent).await;
+                        send(&api, &entity, session_id.as_deref(), &mid, &line, &mut sent).await;
                     }
                 }
                 Some(LocalCandidate::Line(_)) => {}
@@ -222,15 +223,15 @@ pub(crate) async fn run(dial: Dial) -> Result<(), SourceError> {
         }
         if end_pending && session_id.is_some() {
             end_pending = false;
-            send_end(&api, &entity, session_id.as_deref()).await;
+            send_end(&api, &entity, session_id.as_deref(), &mid).await;
         }
     }
 }
 
 /// Tells Home Assistant this side has no more candidates (an empty one).
-async fn send_end(api: &HassApi, entity: &str, session_id: Option<&str>) {
+async fn send_end(api: &HassApi, entity: &str, session_id: Option<&str>, mid: &str) {
     if let Some(id) = session_id {
-        let _ = tokio::time::timeout(CANDIDATE_WITHIN, api.webrtc_candidate(entity, id, None)).await;
+        let _ = tokio::time::timeout(CANDIDATE_WITHIN, api.webrtc_candidate(entity, id, mid, None)).await;
     }
 }
 
@@ -243,13 +244,13 @@ fn hand(session: &dyn oxrtc_core::PeerSession, line: &str) {
 }
 
 /// Sends one of this side's candidates, within the bound of them.
-async fn send(api: &HassApi, entity: &str, session_id: Option<&str>, line: &str, sent: &mut usize) {
+async fn send(api: &HassApi, entity: &str, session_id: Option<&str>, mid: &str, line: &str, sent: &mut usize) {
     let Some(id) = session_id else { return };
     if *sent >= MAX_LOCAL_CANDIDATES {
         return;
     }
     *sent += 1;
-    match tokio::time::timeout(CANDIDATE_WITHIN, api.webrtc_candidate(entity, id, Some(line))).await {
+    match tokio::time::timeout(CANDIDATE_WITHIN, api.webrtc_candidate(entity, id, mid, Some(line))).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => debug!(%error, "hass: a candidate was not accepted by Home Assistant"),
         Err(_) => debug!("hass: a candidate got no answer from Home Assistant"),

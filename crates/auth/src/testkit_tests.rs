@@ -73,3 +73,27 @@ fn every_principal_of_another_method_is_named_and_every_target_of_a_row_is_tried
         assert!(someone, "nobody could pass {target:?}");
     }
 }
+
+/// MediaMTX 1.21.3 with the same users, from the same address, gives the same
+/// verdict for every attempt it has a message for
+/// (`scripts/auth_matrix_mtx.py`; it has no `streams` and no `talk` action).
+#[test]
+fn golden_mediamtx_gives_the_tables_verdicts() {
+    let golden: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/golden/mediamtx_matrix.json")).expect("the golden is JSON");
+    let rows = golden["rows"].as_array().expect("rows");
+    let mut differ = Vec::new();
+    for row in rows {
+        let text = |key: &str| row[key].as_str().expect("a text");
+        let who = Who::ALL.into_iter().find(|who| format!("{who:?}") == text("who")).expect("a principal");
+        let action = Action::parse(text("action")).expect("an action");
+        let wanted = who.expected(action, text("name"));
+        if format!("{wanted:?}") != text("outcome") {
+            differ.push(format!("{row}: the table says {wanted:?}"));
+        }
+    }
+    assert_eq!(differ, Vec::<String>::new());
+    // Eight principals: nine reads, four publishes, the API and the playback
+    // server. A recording cut short would pass the loop above.
+    assert_eq!(rows.len(), 8 * 15);
+}

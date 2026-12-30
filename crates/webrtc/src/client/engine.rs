@@ -34,6 +34,9 @@ pub(crate) struct Engine {
     candidates: mpsc::Sender<LocalCandidate>,
     hosts: Vec<SocketAddr>,
     tcp_hosts: Vec<IpAddr>,
+    /// What the ICE servers gave before the SDP was made.
+    relayed: Vec<SocketAddr>,
+    reflexive: Vec<(SocketAddr, SocketAddr)>,
     config: PeerConfig,
     pub(crate) publisher: Publisher,
     rtc: Option<Rtc>,
@@ -68,6 +71,8 @@ impl Engine {
             candidates,
             hosts,
             tcp_hosts,
+            relayed: Vec::new(),
+            reflexive: Vec::new(),
             config,
             publisher,
             rtc: None,
@@ -95,6 +100,18 @@ impl Engine {
             let Some((candidate, line)) = host_line(*addr) else { continue };
             if rtc.add_local_candidate(candidate).is_some() {
                 let _ = self.candidates.try_send(LocalCandidate::Line(line));
+            }
+        }
+        let servers = self.reflexive.iter().map(|(mapped, base)| Candidate::server_reflexive(*mapped, *base, "udp"));
+        let relays = self.relayed.iter().map(|relayed| {
+            let base = self.hosts.iter().find(|h| h.is_ipv4() == relayed.is_ipv4()).copied().unwrap_or(*relayed);
+            Candidate::relayed(*relayed, base, "udp")
+        });
+        for candidate in servers.chain(relays).filter_map(Result::ok) {
+            if let Some(added) = rtc.add_local_candidate(candidate) {
+                let line = added.to_sdp_string();
+                let _ =
+                    self.candidates.try_send(LocalCandidate::Line(line.strip_prefix("a=").unwrap_or(&line).to_owned()));
             }
         }
         // The TCP active candidates are said to the peer, not given to ICE:
@@ -186,6 +203,13 @@ impl Engine {
 
     fn count_refused(&self) {
         self.shared.candidates_refused.store(self.admission.refused(), Ordering::Relaxed);
+    }
+
+    /// The relayed addresses, and the reflexive ones with the socket's own,
+    /// that the SDP and the candidate stream are to carry.
+    pub(crate) fn gathered(&mut self, relayed: Vec<SocketAddr>, reflexive: Vec<(SocketAddr, SocketAddr)>) {
+        self.relayed = relayed;
+        self.reflexive = reflexive;
     }
 
     /// A TCP connection opened from `local`: a local candidate of ICE from

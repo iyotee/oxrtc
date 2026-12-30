@@ -1,0 +1,13 @@
+v=0
+s=first
+s=second
+c=IN IP4
+this is not a line
+b=AS:fast
+m=video 0 RTP/AVP 96
+b=AS:fast
+c=0.0.0.0
+a=rtpmap:96 H264/90000
+a=control:*
+m=audio 0 RTP/AVP 0
+k=clear:x

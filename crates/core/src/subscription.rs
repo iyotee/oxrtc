@@ -316,15 +316,16 @@ impl Subscription {
         self.reselect(Duration::ZERO);
     }
 
-    /// Resolves the lost media again in this stream, `after` from now.
+    /// Resolves the lost media again in this stream, `after` from now
+    /// (`resume_cached` is off while what was lost is a replaced source's).
     fn reselect(&mut self, after: Duration) {
         let (stream, want, feeds) = (self.stream.clone(), self.lost.clone(), self.tag.feeds_transcode);
+        let swapped = !self.resume_cached;
         self.reselection = Some(Box::pin(async move {
             if !after.is_zero() {
                 tokio::time::sleep(after).await;
             }
-            let deadline = Instant::now() + stream.track_timeouts().0;
-            stream.select(&want, feeds, deadline).await
+            crate::reselect::reselect(stream, want, feeds, swapped).await
         }));
     }
 

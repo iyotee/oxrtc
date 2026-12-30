@@ -13,13 +13,14 @@ repository.workspace = true
 fuzzing = []
 
 [dependencies]
+oxrtc-codec.workspace = true
 oxrtc-core.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs", "net", "io-util"] }
 # The shared FFmpeg helper of the real-path tests
 # (crates/rtsp-server/tests/common/tools.rs) writes its clips with it.
 tempfile = "3"

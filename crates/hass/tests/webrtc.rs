@@ -316,3 +316,19 @@ async fn an_answer_that_is_followed_by_no_connection_gives_up_after_fifteen_seco
     let error = gave_up(&stream).await;
     assert!(error.contains("ICE did not connect within 15 s"), "{error}");
 }
+
+#[tokio::test]
+async fn a_trickled_candidate_names_the_first_media_line_of_the_offer() {
+    let ha = ha_with(FakeWebrtc::default()).await;
+    let mut script = script(3);
+    // The engine picks its own mids (str0m's are three random characters), never "0".
+    script.offer_sdp = "v=0\r\ns=oxrtc offer\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:x7K\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:Qp2\r\n".to_owned();
+    let peer = FakePeer::with_script(script);
+    let hub = rig(&ha, &peer);
+    let stream = hub.upsert("door", &["hass:camera.front_door"]).unwrap();
+    let viewer = stream.subscribe(&Want::all(), ConsumerTag::new("t")).await.unwrap();
+    until("this side's candidates", || ha.candidate_mids_received().len() >= 2).await;
+    let mids = ha.candidate_mids_received();
+    assert!(mids.iter().all(|mid| mid == "x7K"), "{mids:?}");
+    drop(viewer);
+}

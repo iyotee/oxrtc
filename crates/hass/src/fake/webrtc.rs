@@ -75,6 +75,8 @@ pub(crate) struct Seen {
     pub offers: std::sync::Mutex<Vec<String>>,
     /// `(session_id, candidate line)` of each `camera/webrtc/candidate`; an empty line ends them.
     pub candidates: std::sync::Mutex<Vec<(String, String)>>,
+    /// The `sdpMid` of each of them.
+    pub candidate_mids: std::sync::Mutex<Vec<String>>,
     /// Offer subscriptions open now.
     pub sessions: std::sync::atomic::AtomicUsize,
     /// Offer subscriptions ever opened.
@@ -182,6 +184,9 @@ pub(super) async fn handle(socket: &mut Socket, state: &State, open: &mut Vec<u6
             let line = command["candidate"]["candidate"].as_str().unwrap_or_default();
             if let Ok(mut seen) = seen.candidates.lock() {
                 seen.push((session.to_owned(), line.to_owned()));
+            }
+            if let Ok(mut mids) = seen.candidate_mids.lock() {
+                mids.push(command["candidate"]["sdpMid"].as_str().unwrap_or_default().to_owned());
             }
             send(socket, &ok(id, Value::Null)).await
         }
