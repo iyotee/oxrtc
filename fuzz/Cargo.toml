@@ -981,6 +981,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "route_tail"
+path = "fuzz_targets/route_tail.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtsp_target"
 path = "fuzz_targets/rtsp_target.rs"
 test = false

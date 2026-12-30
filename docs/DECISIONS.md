@@ -13716,6 +13716,14 @@ written once by hand, and asked on each wire, shows the drift as a test failure.
 
 candidate is never connected to.
 
+## D244 - MediaMTX's web addresses take a name with slashes; its HLS address is a redirect (N-PATHS-REGEX PE3, 2026-12-30)
+
+**What the references do.** MediaMTX 1.21.3 reads its WebRTC routes with `^/(.+?)/(whip|whep)$` and the same with an id, so a path name holds slashes. Its HLS listener serves `GET /<path>/index.m3u8` (measured: `302` to `?cookieCheck=1`, then the multivariant playlist, H.264 and Opus; `500` for a path that is not configured). go2rtc 1.9.15 has neither layout.
+
+**Decision.** `core::paths::split_route_tail` reads a path once for both the authorization lookup and the router's fallback. The offers, the session routes and `/<name>/index.m3u8` take a name of several segments (256 bytes, no percent-decoding, no dot segment, the first segment none of another route's). The HLS address is a `307` to `/api/stream.m3u8?src=`, not a second HLS; a query that names no media asks for fMP4 with AAC and Opus. Equal for a client, and without MediaMTX's cookie round trip being required.
+
+**Not yet.** The pages `/<name>/`, `/<name>/publish` and `/<name>` of a name with slashes. The precedence of `src` over a path table's patterns (dynamic streams) waits for PC3 (`Hub::resolve`).
+
 ## D245 - A stream made from a `paths:` pattern: who makes it, its bounds and its end (N-PATHS-REGEX PC3)
 
 **What the references do** (MediaMTX 1.21.3 measured, plan M1 and M6; go2rtc 1.9.15 has no pattern). MediaMTX makes a
@@ -13833,3 +13841,40 @@ and takes 600 connections.
 **Why.** Same as MediaMTX on time, and a cap where neither has one. The deadline to `publish` or
 `play` is absolute and not per read, so pings do not hold a place. A connection has nothing to send
 before `publish` but commands, so it is held to far less than a publisher's frame.
+
+## D248 - The store of the recordings: MediaMTX's list rules, and no file that can fail a list (F19S3, 2026-12-30)
+
+**What the references do.** go2rtc 1.9.15 records nothing and lists nothing.
+MediaMTX 1.21.3, measured on the binary (its playback server over trees made of
+one of its own segments, `mtxi` rewritten), not read from its code:
+
+- glues two segments with `mtxi` when the run is the same and the number follows,
+  whatever their times; two without it when the tracks are the same and the
+  second starts within 1 s of the first's end, either side; never one with and
+  one without;
+- a span lasts from its first segment's start to its last segment's end;
+- `start` picks from the last segment that starts by then, `end` keeps those that
+  start by then; the first span is cut at `start` (dropped when it ends before
+  it), the last one at `end`, and a clamped start is written in the offset of the
+  request;
+- reads every header again at every request;
+- answers 500 to the whole list when one file in the range is empty, holds a
+  header and no part, or is not a recording; answers a negative duration when
+  `end` is before `start` inside a file.
+
+**Chosen.** `oxrtc-recstore`'s `concatenate` and `clamp` are those rules:
+thirty-four ranges over twelve segments answer byte for byte what MediaMTX
+answers (`crates/mp4/tests/store_mediamtx.rs`). Three differences, each in the
+reader's favour:
+
+- a file that says nothing is passed over and the rest is listed (a segment
+  cannot stand for the one before it: the range is looked for further back);
+- a range that ends before it starts holds nothing;
+- of a file cut in the middle of a part, the complete parts are listed (D156):
+  MediaMTX also counts the part whose media is missing.
+
+A header is read once per size and time of its file (100 000 kept), at most 8 at
+once; a file being written takes its duration from its parts (from the first
+decode time of any track to the last end, as MediaMTX says it). On this PC a
+list of 1000 segments takes 74 ms with no header held (the files still in the
+system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.

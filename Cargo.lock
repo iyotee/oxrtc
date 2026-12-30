@@ -2158,6 +2158,7 @@ dependencies = [
  "bytes",
  "oxrtc-audio",
  "oxrtc-core",
+ "oxrtc-playback",
  "oxrtc-recstore",
  "proptest",
  "tempfile",

@@ -112,6 +112,39 @@ pub(super) fn strip_control(path: &str) -> Option<&str> {
     (!head.is_empty() && is_control(last)).then_some(head)
 }
 
+/// A web route read in MediaMTX's layout: `/<name>/<action>`, or
+/// `/<name>/<action>/<id>` for a session's resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteTail<'a> {
+    /// The stream's name: one segment or several, none empty, `.` or `..`.
+    pub name: &'a str,
+    /// One of the actions asked for.
+    pub action: &'a str,
+    /// The resource's id, for a session route.
+    pub id: Option<&'a str>,
+}
+
+/// Whether `name` is segments that may name a stream in a URL.
+fn plain_segments(name: &str) -> bool {
+    !name.is_empty() && name.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+}
+
+/// The name, action and id of `path`, as MediaMTX reads its web routes
+/// (`^/(.+?)/(whip|whep)$`, then `^/(.+?)/(whip|whep)/(.+?)$`): the last
+/// segment as one of `actions`, else the one before it as one of
+/// `session_actions` with the last as the id. The name takes every segment
+/// before, so `/a/b/c/whep` is `a/b/c`. Nothing is decoded: the caller holds
+/// the path to the characters a name may have.
+pub fn split_route_tail<'a>(path: &'a str, actions: &[&str], session_actions: &[&str]) -> Option<RouteTail<'a>> {
+    let (head, last) = path.strip_prefix('/')?.rsplit_once('/')?;
+    if actions.contains(&last) && plain_segments(head) {
+        return Some(RouteTail { name: head, action: last, id: None });
+    }
+    let (name, action) = head.rsplit_once('/')?;
+    let session = session_actions.contains(&action) && plain_segments(name) && !matches!(last, "" | "." | "..");
+    session.then_some(RouteTail { name, action, id: Some(last) })
+}
+
 #[cfg(test)]
 #[path = "route_tests.rs"]
 mod tests;

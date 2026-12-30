@@ -642,15 +642,17 @@ charset=utf-8`), and so do these. The credential is an `Authorization` header
 (Basic, or the token as a Bearer, which is where OBS puts it) or the web
 interface's session cookie for the pages; **a credential in the query
 (`?user=&pass=`) is not read** (MediaMTX does not either), a URL being logged by proxies and browsers.
-The name is one segment of letters, digits, `-`, `_` and `.` (128 bytes at
-most); a name that is the first segment of another route (`api`, `ui`,
+The name is letters, digits, `-`, `_` and `.`: one segment of 128 bytes at
+most, or, for the offers, the session routes and the HLS address, several
+joined by slashes, 256 bytes in all, none of them `.` or `..`, as MediaMTX
+reads `/a/b/c/whep` (D244). A name that is the first segment of another route (`api`, `ui`,
 `stream`, `streams`, `static`, `v3`, `metrics`, a page of the interface such as
 `index.html`, `favicon.ico`) is never one of these, and a stream so named is
 reached through `/api/webrtc` only, and so is a stream whose name has a
 character this layout does not take (`streams:` allows `a b` and `ü`, D136). A
-name with a slash (MediaMTX's `cam/sub`, which `streams:` allows too) is not
-matched by one segment: it is `404 not found` here and reached through
-`/api/webrtc` (ROADMAP). `api.mediamtx_routes: false` answers `404 not found`
+name with a slash (MediaMTX's `cam/sub`) has no page yet: `/<name>/`,
+`/<name>/publish` and `/<name>` take one segment (ROADMAP). Nothing is
+percent-decoded in a name with slashes. `api.mediamtx_routes: false` answers `404 not found`
 for all of it.
 
 ### `POST /{name}/whip`
@@ -707,6 +709,17 @@ As `PATCH /{name}/whip/{id}`, for a viewer's session (the one
 ### `DELETE /{name}/whep/{id}`
 
 As `DELETE /{name}/whip/{id}`, for a viewer's session.
+
+### `GET /{name}/index.m3u8`
+
+MediaMTX's HLS address, for a name of one segment or several: `307` to
+`/api/stream.m3u8?src=<name>` (under the proxy's prefix), this server's own
+HLS session, with `Cache-Control: no-store`. A query that names no media asks
+for fragmented MP4 with AAC and Opus (`video&audio=aac,opus`, what MediaMTX's
+HLS carries); one with `mp4`, `video` or `audio` is kept as written; a `src`
+in it is dropped. `HEAD` as `GET`. `404 stream not found` for a name no stream
+has. The permission is `Read` on the name by HLS, checked here and again on
+the address it leads to.
 
 ### `GET /{name}/publish`
 
