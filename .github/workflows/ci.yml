@@ -20,11 +20,15 @@ on:
 permissions:
   contents: read
 
-# A pull request's older run is cancelled by its next push. A run on main is
-# never cancelled: its group is its own commit, so every commit pushed to main
-# gets a complete result, even when many lanes push within minutes of each other.
+# One group per ref. On main a run that has started always goes to its end, and
+# a new push takes the place of the run still waiting, whose commit is in the
+# newer one: many lanes push within minutes, and one full run per commit left
+# ten of them (about 50 min each) queued in front of the newest. A commit in
+# between may so have no result of its own. A pull request's older run is
+# cancelled by its next push. A run asked for by hand has its own group: nothing
+# replaces it.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
