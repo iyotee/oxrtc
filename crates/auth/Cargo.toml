@@ -11,6 +11,9 @@ repository.workspace = true
 # The harness of the fuzz targets (`fuzz/`): a secret read from text and
 # verified with small bounds. Never enabled by a build of the server.
 fuzzing = []
+# The listener kit (F20P3): the principals and the decision table every
+# protocol's tests reproduce. Never enabled by a build of the server.
+testkit = []
 
 [dependencies]
 # The contract this crate implements (F20A1) and the path pattern dialect (Go's

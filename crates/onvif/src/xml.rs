@@ -144,6 +144,10 @@ pub enum Event {
         name: QName,
         /// Its attributes, `xmlns` declarations left out.
         attrs: Vec<(QName, String)>,
+        /// The namespace declarations this tag itself makes, as `(prefix,
+        /// uri)` (`""` for the default namespace): what a value that is a
+        /// qualified name in its text (WS-Discovery's `Types`) is read against.
+        decls: Vec<(String, String)>,
     },
     /// An end tag, with the name its matching start tag resolved to.
     End {
@@ -422,7 +426,8 @@ impl<'a> Reader<'a> {
         self.bump_event()?;
         self.stack.push(name.clone());
         self.owes_end = empty;
-        Ok(Event::Start { name, attrs })
+        let decls = self.scopes.last().cloned().unwrap_or_default();
+        Ok(Event::Start { name, attrs, decls })
     }
 }
 

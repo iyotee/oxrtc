@@ -134,6 +134,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rfc4571_stream"
+path = "fuzz_targets/rfc4571_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ice_candidate_line"
 path = "fuzz_targets/ice_candidate_line.rs"
 test = false
@@ -997,6 +1004,13 @@ bench = false
 [[bin]]
 name = "rtmp_reject"
 path = "fuzz_targets/rtmp_reject.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsd_message"
+path = "fuzz_targets/wsd_message.rs"
 test = false
 doc = false
 bench = false
