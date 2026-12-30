@@ -29,6 +29,8 @@ LEAD_S = 1.0
 #: How far ahead of the page's own hearing a packet may arrive: the page's audio graph hears a sound later than WebRTC takes it,
 #: so a figure can be a few tens of ms below zero. A latency of a whole period minus this or more would read one period low.
 EARLY_MS = 200.0
+#: The shortest sound a run plays, however much it is scaled down.
+MIN_SECONDS = 16.0
 #: What the page needs beyond the file's length: the page, the offer, ICE, the answer.
 SETUP_S = 6.0
 
@@ -84,7 +86,8 @@ def latency_figures(talk, fmt, freq: float, gum_wall_ms: float, burst_ms: float,
 def drive(run, _server, record) -> None:
     cfg, mic = talk_keys.settings(run.data), talk_keys.mic(run.data)
     scale = min(1.0, float(run.duration) / float(run.data["duration_s"]))
-    seconds = max(8.0, float(mic["seconds"]) * scale)
+    # a short smoke run still plays enough bursts for some to fall after the connection is made (seconds on a busy machine)
+    seconds = max(MIN_SECONDS, float(mic["seconds"]) * scale)
     freq = float(mic["freq"])
     count = bursts_for(seconds, mic["burst_ms"], mic["gap_ms"])
     wav = tc.media_dir(run) / "mic.wav"

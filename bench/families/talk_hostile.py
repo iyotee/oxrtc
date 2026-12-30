@@ -121,6 +121,17 @@ def takeover(server, speaker, stream: str, wav: str, talkers: int, codec: str) -
     return out
 
 
+def sending_line(medias: list[dict], encoding: str, pt: int) -> tuple[dict | None, int]:
+    """The contender's sending line for `encoding` and the payload type it gave it (go2rtc 1.9.15 lists A-law as type 0, and
+    drops what is sent as 8); the first sending line and `pt` when none names the encoding."""
+    sending = [m for m in medias if m["direction"] == "sendonly"]
+    for media in sending:
+        for number, name in media["rtpmap"].items():
+            if name.upper().startswith(f"{encoding.upper()}/"):
+                return media, number
+    return (sending[0] if sending else None), pt
+
+
 def flood(server, speaker, stream: str, codec: str, seconds: float, speed: float) -> dict:
     fmt = FORMATS[codec]
     step = fmt.rate // 50
@@ -131,7 +142,7 @@ def flood(server, speaker, stream: str, codec: str, seconds: float, speed: float
     try:
         with RtspTalker(f"rtsp://127.0.0.1:{server.rtsp_port}/{stream}?backchannel=1", timeout=10) as client:
             reply = client.describe()
-            media = next((m for m in reply.medias if m["direction"] == "sendonly"), None)
+            media, pt = sending_line(reply.medias, fmt.encoding, fmt.pt)
             if reply.status != 200 or media is None:
                 return {"error": f"DESCRIBE answered {reply.status} with no sending line", "sent": 0}
             if client.setup(media["control"], "tcp").status != 200 or client.play().status != 200:
@@ -140,7 +151,7 @@ def flood(server, speaker, stream: str, codec: str, seconds: float, speed: float
             step_ns = int(step * 1e9 / fmt.rate / speed)
             while time.perf_counter_ns() - start < seconds * 1e9:
                 sleep_until(start + sent * step_ns)
-                client.send_packet(rtp_packet(chunk, fmt.pt, 1000 + sent, sent * step, 0x1234ABCD), None, 0)
+                client.send_packet(rtp_packet(chunk, pt, 1000 + sent, sent * step, 0x1234ABCD), None, 0)
                 sent += 1
     except OSError as err:
         error = f"{type(err).__name__}: {err}"[:200]
