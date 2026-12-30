@@ -16,8 +16,14 @@ use tokio::time::{Instant, Sleep};
 /// How long a sender may write nothing before its ingest ends.
 pub(crate) const IDLE: Duration = Duration::from_secs(15);
 
+/// The most a sender that was quiet may write at once: what the ceiling allows
+/// in this long. Credit for silence longer than that is not kept, so that a
+/// camera that wrote a few megabits for an hour cannot then flood for minutes.
+const CREDIT: Duration = Duration::from_secs(1);
+
 /// The chunks of a request body as an `AsyncRead`, written at most `rate`
-/// bytes a second on average and ended after [`IDLE`] without a byte.
+/// bytes a second (with [`CREDIT`] of slack) and ended after [`IDLE`] without a
+/// byte.
 ///
 /// A sender above the rate is slowed, not cut: the next read is not polled
 /// until the bytes already taken are due, so the socket's window fills and the
@@ -26,8 +32,8 @@ pub(crate) struct Paced<S> {
     chunks: S,
     chunk: Bytes,
     rate: u64,
-    started: Instant,
-    taken: u64,
+    /// When the bytes taken so far are due at the ceiling.
+    paid_until: Instant,
     /// The next read waits for this, when the sender is ahead of the ceiling.
     due: Option<Pin<Box<Sleep>>>,
     idle: Pin<Box<Sleep>>,
@@ -43,18 +49,20 @@ impl<S> Paced<S> {
             chunks,
             chunk: Bytes::new(),
             rate: rate.max(1),
-            started: now,
-            taken: 0,
+            paid_until: now,
             due: None,
             idle: Box::pin(tokio::time::sleep_until(now + idle_after)),
             idle_after,
         }
     }
 
-    /// When `taken` bytes are due at the ceiling.
-    fn due_at(&self) -> Instant {
-        // Whole milliseconds: a ceiling in megabits is never finer.
-        self.started + Duration::from_millis(self.taken.saturating_mul(1000) / self.rate)
+    /// Accounts for `n` bytes taken at `now`: when they are due.
+    fn pay(&mut self, n: usize, now: Instant) -> Instant {
+        if let Some(floor) = now.checked_sub(CREDIT) {
+            self.paid_until = self.paid_until.max(floor);
+        }
+        self.paid_until += Duration::from_nanos((n as u64).saturating_mul(1_000_000_000) / self.rate);
+        self.paid_until
     }
 }
 
@@ -93,10 +101,10 @@ where
         let n = this.chunk.len().min(buf.remaining());
         buf.put_slice(this.chunk.get(..n).unwrap_or_default());
         this.chunk.advance(n);
-        this.taken += n as u64;
-        this.idle.as_mut().reset(Instant::now() + this.idle_after);
-        let due = this.due_at();
-        if due > Instant::now() {
+        let now = Instant::now();
+        let due = this.pay(n, now);
+        this.idle.as_mut().reset(due.max(now) + this.idle_after);
+        if due > now {
             this.due = Some(Box::pin(tokio::time::sleep_until(due)));
         }
         Poll::Ready(Ok(()))
@@ -125,6 +133,29 @@ mod tests {
         assert_eq!(all.len(), 4000);
         let took = started.elapsed();
         assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_sender_banks_no_more_than_a_second_of_credit() {
+        // One chunk, ten seconds of silence, then 5000 bytes at once, at 1000
+        // bytes a second: one second of them passes, the rest is paced.
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Item>(8);
+        let chunks = Box::pin(stream::poll_fn(move |cx| rx.poll_recv(cx)));
+        let mut input = Paced::new(chunks, 1000, IDLE);
+        let started = Instant::now();
+        let sender = tokio::spawn(async move {
+            tx.send(Ok(Bytes::from(vec![7u8; 100]))).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            for _ in 0..5 {
+                tx.send(Ok(Bytes::from(vec![7u8; 1000]))).await.unwrap();
+            }
+        });
+        let mut all = Vec::new();
+        input.read_to_end(&mut all).await.unwrap();
+        sender.await.unwrap();
+        assert_eq!(all.len(), 5100);
+        let took = started.elapsed();
+        assert!(took >= Duration::from_secs(14) && took < Duration::from_secs(15), "{took:?}");
     }
 
     #[tokio::test(start_paused = true)]
