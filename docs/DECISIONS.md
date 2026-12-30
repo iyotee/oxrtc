@@ -13720,3 +13720,26 @@ files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
 only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
 id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
 `/api/stream.flv` of go2rtc 1.9.15.
+
+## D249 - MPEG-TS recording: one writer for a run, the tables at the start of every file (F19W3, 2026-12-30)
+
+`record.format: mpegts` writes each segment with `oxrtc-mpegts`'s `StreamMux`.
+
+- **One writer for the run, not one per segment.** Times and continuity counters
+  go on from file to file, so the files put end to end are one transport stream
+  that a decoder reads through. MediaMTX 1.21.3 keeps its times going the same
+  way. Fragmented MP4 keeps its own rule (each segment from zero, D206). A new
+  run (lost frames, silence, other tracks, a restart) starts both again.
+- **Every file starts with PAT, PMT and a keyframe**, so it plays alone. Measured
+  on one camera (1280x720 H.264 at 2 Mbit/s and Opus) recorded by both: MediaMTX
+  1.21.3's later segments start with a video packet and its tables come 500
+  times per 10 s; oxrtc writes them at the start, before each keyframe and every
+  500 ms at most (the TR 101 290 limit). The container costs 13.0 to 13.2 % over
+  the elementary streams with MediaMTX, 6.4 % with oxrtc.
+- **Tracks**: H.264, H.265, AAC and Opus. G.711 is left out (FFmpeg 8.0.1 reads
+  no stream type for it, and MediaMTX does not record it in `.ts`); a stream
+  with no track the container takes is `unsupported`. AAC whose configuration
+  has not come is waited for, as in MP4.
+- **No sidecar and no header to patch**: a segment's duration is until the next
+  one's keyframe when it was cut for it, else to the end of its last frame; the
+  time index of a `.ts` file is F19S6's scan.

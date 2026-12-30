@@ -29,11 +29,14 @@ fn picture(pts: i64, key: bool) -> Arc<Frame> {
 /// `seconds` of a 25 a second camera with a keyframe each second, cut in
 /// segments of 2 s and parts of 500 ms.
 fn camera(seconds: i64) -> Vec<Made> {
-    let settings = RecordSettings {
-        part: Duration::from_millis(500),
-        segment: Duration::from_secs(2),
-        ..RecordSettings::default()
-    };
+    camera_of(segmented(RecordSettings::default()), seconds)
+}
+
+fn segmented(settings: RecordSettings) -> RecordSettings {
+    RecordSettings { part: Duration::from_millis(500), segment: Duration::from_secs(2), ..settings }
+}
+
+fn camera_of(settings: RecordSettings, seconds: i64) -> Vec<Made> {
     let mut segmenter = Segmenter::new(&settings, UNIX_EPOCH + Duration::from_secs(1_800_000_000));
     let mut actions = Vec::new();
     let track = TrackInfo::video(Codec::H264).with_params(CodecParams::H264 { sps: hex(H264_SPS), pps: hex(H264_PPS) });
@@ -246,14 +249,42 @@ async fn a_stream_directory_that_is_a_link_out_of_the_root_takes_nothing() {
 }
 
 #[tokio::test]
-async fn a_bad_template_or_the_other_container_fails_at_open_naming_the_key() {
+async fn a_bad_template_fails_at_open_naming_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let made = &camera(3)[0];
     let (mut sink, _, _) = sinks(&dir, Some("./no-stream-name/%Y"));
     assert!(sink.open(&made.start).await.unwrap_err().0.contains("record.path"));
-    let settings = RecordSettings { format: Format::MpegTs, ..RecordSettings::default() };
-    let mut sink = FileSinks::new(Events::default(), TimeZone::UTC).sink("cam_1", &settings);
-    assert!(sink.open(&made.start).await.unwrap_err().0.contains("mpegts"));
+}
+
+#[tokio::test]
+async fn an_mpegts_segment_is_a_ts_file_of_its_parts_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings =
+        RecordSettings { format: Format::MpegTs, path: template_in(&dir), ..segmented(RecordSettings::default()) };
+    let events = Events::default();
+    let mut seen = events.subscribe();
+    let mut sink = FileSinks::new(events, TimeZone::UTC).sink("cam_1", &settings);
+    let segments = camera_of(settings.clone(), 5);
+    assert_eq!(segments.len(), 3);
+    for made in &segments {
+        record(&mut *sink, made).await;
+    }
+    let files = files_under(dir.path());
+    assert_eq!(files.len(), 3, "{files:?}");
+    for (file, made) in files.iter().zip(&segments) {
+        assert_eq!(file.extension().and_then(|e| e.to_str()), Some("ts"), "{file:?}");
+        let written = fs::read(file).unwrap();
+        let parts: Vec<u8> = made.parts.iter().flat_map(|p| p.bytes.to_vec()).collect();
+        assert_eq!(written, parts, "no header, no patch");
+        // The sync byte and the program association table's PID.
+        assert_eq!(written[..3], [0x47, 0x40, 0x00]);
+        assert!(matches!(seen.try_recv().unwrap(), RecordEvent::SegmentCreated { .. }));
+        let RecordEvent::SegmentComplete { bytes, duration, .. } = seen.try_recv().unwrap() else {
+            panic!("not complete")
+        };
+        assert_eq!(bytes, written.len() as u64);
+        assert_eq!(duration, made.end.duration);
+    }
 }
 
 #[tokio::test]
