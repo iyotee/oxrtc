@@ -27,6 +27,8 @@ mod reader;
 mod tag_media;
 mod timeline;
 
+pub mod publish;
+
 pub use demux::Demuxer;
 pub use error::{FlvError, Refusal};
 pub use events::{Counters, Event, Limits, Metadata};

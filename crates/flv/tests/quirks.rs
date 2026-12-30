@@ -318,3 +318,17 @@ fn what_is_not_flv_is_refused_and_stays_refused() {
     cut.push(now, Bytes::from_static(b"FLV\x01"), &mut events).unwrap();
     assert!(matches!(cut.finish(&mut events), Err(FlvError::BadHeader(_))));
 }
+
+#[test]
+fn a_picture_a_decoder_can_start_at_is_a_keyframe_whatever_the_header_says() {
+    // MediaMTX 1.21.3 writes Enhanced RTMP H.265 with no frame type: without
+    // this no picture of its stream ever passed the wait for a keyframe.
+    let mut run = Run::new();
+    run.demuxer.flag(true, false);
+    run.push(SCRIPT, 0, metadata(&[("videocodecid", 7.0)])).unwrap();
+    run.push(VIDEO, 0, avc_header(31)).unwrap();
+    // An IDR picture flagged as an inter frame.
+    run.push(VIDEO, 40, vec![0x27, 1, 0, 0, 0, 0, 0, 0, 2, 0x65, 1]).unwrap();
+    run.push(VIDEO, 80, avc_frame(false, 2)).unwrap();
+    assert_eq!(run.frames().iter().map(|f| f.keyframe).collect::<Vec<_>>(), [true, false]);
+}

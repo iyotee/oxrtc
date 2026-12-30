@@ -2153,8 +2153,8 @@ never a value.
 
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
-nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3). Its commands are read and answered by
+nothing. It is state machines on bytes with no socket and no clock, but for the
+pull source (`source.rs`, CLI3); nothing listens yet (SRV3). Its commands are read and answered by
 the server session (SRV2, D204). The client's address book (`url.rs`, `client_tls.rs`,
 CLI2, D92) is pure too - no socket - and depends on `oxrtc-core` for
 `SourceSpec`'s notation and redaction, which every other driver's URL already
@@ -2169,6 +2169,8 @@ uses.
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
 | `url.rs` | `RtmpUrl::parse` for `rtmp`/`rtmps`/`rtmpx` (CLI2, D92): host, port (scheme default when absent), `user:pass@`, the application/key split (the whole rest of the path and query is the key, unlike go2rtc's one segment), `#app=`/`#key=` overrides, `#flashver=`/`#swfurl=`/`#pageurl=`, `tc_url()` and `play_path()`; `Display`/`Debug` go through `SourceSpec::redacted` | the key and any password never shown outside `redacted()`; `tc_url` never carries the key |
 | `client_tls.rs` | the TLS policy of `rtmps`/`rtmpx` (CLI2, D92): verify a name by default, not an IP literal, never on `rtmpx`, `#verify`/`#insecure`/`#fingerprint=` override it; pure - `oxrtc_net::Tls` runs the handshake this decides (CLI3, CLI4) | `rtmp://` has no policy at all |
+| `session/client.rs` | the client command layer of a player (CLI3): `connect`, `createStream`, `play` once, `SetBufferLength`, pings and acknowledgements; media, data and aggregate messages out as FLV tags; sans-I/O | a server's text cut to 512 characters; 4096 parts of an aggregate; nothing after an end or a refusal |
+| `source.rs` | the pull source of `rtmp`/`rtmps`/`rtmpx` (CLI3), the one module of the crate with a socket: dial, TLS as `client_tls.rs` says, plain handshake, the two-connection authentication, tags into `oxrtc_flv::TagDemuxer` and `oxrtc_flv::publish` into the sink; a `connect` go2rtc cannot read is sent again without `fourCcList` | dial and TLS 10 s, a write 10 s, messages of the sink's frame limit, two authentication answers; connect and stall timeouts are the supervisor's |
 | `challenge.rs` | the answer to an authentication challenge (CLI2, D92): `parse_rejection` reads the description of a rejected `connect` (Adobe `authmod=adobe`, Limelight `authmod=llnw`), `Challenge::answer` builds the query of the next `connect` (the user step, or the response: `base64(md5(base64(md5(user+salt+password))+opaque+nonce))` for Adobe, matching FFmpeg 8.0.1), `with_query` joins it to the application; pure, no socket | description 2 KiB, a value 256 bytes of printable ASCII with no `?` or `#`, a user without `& ? #` or a space; the password only hashed, never shown |
 | `command.rs` | a command or data message as a `Command` (name, transaction, arguments) and a `Request` (one variant a command: `connect`, `publish`, `play`, `createStream`...), the `connect` object bounded (`ConnectInfo`, `fourCcList`), where a `play` starts (`PlayStart`, FFmpeg's milliseconds too) | text fields 2048 characters, 32 four-cc codes of 8, AMF within `oxrtc_flv::amf::Limits` |
 | `reply.rs` | `_result`, `_error`, `onStatus`, `onFCPublish`, `\|RtmpSampleAccess` as messages, the status codes as constants, the chunk stream ids | descriptions chosen by the session, never the key |

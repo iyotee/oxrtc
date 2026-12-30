@@ -2597,3 +2597,17 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## RTMP pull: what the servers do (F10 CLI3)
+
+Measured with FFmpeg 8.0.1 as the camera and `crates/rtmp/tests/pull.rs`
+(2026-12-30), oxrtc the player.
+
+| Server | What it does | What oxrtc does |
+|---|---|---|
+| go2rtc 1.9.15 | drops a `connect` that holds an AMF strict array (`fourCcList`) without a word; it says only its Set Chunk Size | sends the `connect` again without the list 150 ms later, and remembers |
+| go2rtc 1.9.15 | a stream it does not have: closes at `play`, no status | declined, the slow retry |
+| MediaMTX 1.21.3 | sends H.265 only to a player whose `connect` lists `hvc1` in `fourCcList` (an ECMA array or `videoFourCcInfoMap` is not read) | lists `avc1` and `hvc1` |
+| MediaMTX 1.21.3 | writes its Enhanced RTMP H.265 frames with no frame type (`0x83` for a keyframe too) | a picture that holds an IDR or IRAP NAL unit is a keyframe |
+| MediaMTX 1.21.3 | a path it does not have: closes at `play`, no status | declined, the slow retry |
+| FFmpeg 8.0.1 `-listen 1` | plays to one client | read as any server |

@@ -16,10 +16,12 @@
 
 mod aggregate;
 mod answers;
+mod client;
 mod data;
 mod server;
 
 pub use aggregate::split as split_aggregate;
+pub use client::{ClientAction, ClientConfig, ClientEvent, ClientSession};
 pub use server::ServerSession;
 
 use bytes::Bytes;

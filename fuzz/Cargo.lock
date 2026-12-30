@@ -2064,7 +2064,10 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-flv",
+ "oxrtc-net",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

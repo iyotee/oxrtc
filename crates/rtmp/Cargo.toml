@@ -27,6 +27,11 @@ aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sy
 # are in the lock through the other protocol crates: no new package.
 md-5 = "0.10"
 base64 = "0.22"
+# `source.rs` (CLI3): the client's socket, TLS and deadlines. All in the
+# workspace already.
+oxrtc-net.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util", "sync"] }
+tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

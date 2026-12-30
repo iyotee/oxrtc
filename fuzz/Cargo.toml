@@ -1002,6 +1002,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtmp_client_replies"
+path = "fuzz_targets/rtmp_client_replies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtmp_reject"
 path = "fuzz_targets/rtmp_reject.rs"
 test = false

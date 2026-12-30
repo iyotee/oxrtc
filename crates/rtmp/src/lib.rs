@@ -1,7 +1,8 @@
 //! RTMP: the wire, as state machines on bytes.
 //!
-//! No socket and no clock here: a caller feeds the bytes it read and writes the
-//! bytes it is handed, and puts its own deadlines around both. This crate holds
+//! The state machines hold no socket and no clock: a caller feeds the bytes it
+//! read and writes the bytes it is handed, and puts its own deadlines around
+//! both. [`source`] is such a caller, the one module with a socket. This crate holds
 //! what an RTMP server and an RTMP client share (D86):
 //!
 //! - [`handshake`]: the three-packet handshake of both ends, the plain form and
@@ -17,7 +18,8 @@
 //! - [`url`]: the client's address book - `rtmp(s|x)://` parsed into what a
 //!   `connect`/`play`/`publish` needs (CLI2, D92);
 //! - [`client_tls`]: the client's TLS policy - what `rtmps`/`rtmpx` verify,
-//!   from the URL alone (CLI2, D92).
+//!   from the URL alone (CLI2, D92);
+//! - [`source`]: the pull source, an RTMP stream as a source of the hub (CLI3).
 #![forbid(unsafe_code)]
 
 pub mod challenge;
@@ -30,6 +32,7 @@ pub mod message;
 pub mod names;
 pub mod reply;
 pub mod session;
+pub mod source;
 pub mod url;
 
 pub use chunk::{ChunkError, ChunkLimits, ChunkReader, ChunkWriter, ReaderStats};
@@ -39,13 +42,20 @@ pub use flow::Flow;
 pub use handshake::{ClientHandshake, Form, HandshakeError, Scheme, ServerHandshake};
 pub use message::{Control, LimitType, Message, UserControl};
 pub use names::Target;
-pub use session::{Action, CloseReason, Event, Refusal, ServerSession, SessionConfig};
+pub use session::{
+    Action, ClientAction, ClientConfig, ClientEvent, ClientSession, CloseReason, Event, Refusal, ServerSession,
+    SessionConfig,
+};
+pub use source::RtmpFactory;
 pub use url::{DEFAULT_FLASH_VER, RtmpScheme, RtmpUrl};
 
 /// The harness of the fuzz targets (`fuzz/`) and their property tests.
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+#[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_client;
 
 #[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_commands;
