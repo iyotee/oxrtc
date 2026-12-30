@@ -164,6 +164,7 @@
 
   function openForm(name, conf) {
     ui.editing = name;
+    ui.before = conf;
     const adding = name === null;
     const get = key => (conf && conf[key] !== undefined ? conf[key] : '');
     const key = el('input', { id: 'edit-key', type: 'text', value: adding ? '' : name, readOnly: !adding, autocomplete: 'off', spellcheck: 'false', required: true });
@@ -177,7 +178,7 @@
     parts.formStatus = el('p', { role: 'status', 'aria-live': 'polite' });
     fill(parts.form,
       el('h2', { id: 'edit-title', text: adding ? 'Add an entry' : 'Edit ' + name }),
-      el('p', { class: 'muted' }, 'A change is applied to the table this page and the dry run read. In this build it starts and stops no stream and is not written to the file. A source shown as ',
+      el('p', { class: 'muted' }, 'A change is applied to the server at once: a new name or pattern plays, a deleted one stops. It is not written to the file. A source shown as ',
         el('code', { text: SECRET }), ' keeps its secret when you leave it as it is.'),
       fieldRow('edit-key', 'Name or pattern', key, 'cam1, or a regular expression starting with ~ such as ~^cam(\\d+)$'),
       fieldRow('edit-source', 'Source', source, 'a URL; $G1 is the first capture of a pattern, $MTX_PATH the name asked'),
@@ -209,8 +210,16 @@
       Object.assign(body, parsed);
     }
     const lines = f.sources.value.split('\n').map(s => s.trim()).filter(Boolean);
-    if (lines.length) body.sources = lines;
-    else if (f.source.value.trim()) body.source = f.source.value.trim();
+    if (lines.length) {
+      body.sources = lines;
+    } else {
+      // A patch keeps what it does not name: a field the operator emptied is said.
+      const source = f.source.value.trim();
+      const had = ui.before || {};
+      if (source) body.source = source;
+      else if (had.source && had.source !== 'publisher') body.source = 'publisher';
+      if (had.sources && had.sources.length) body.sources = [];
+    }
     body.sourceOnDemand = f.demand.checked;
     body.maxReaders = parseInt(f.readers.value || '0', 10) || 0;
     return body;
@@ -222,8 +231,16 @@
     const name = parts.fields.key.value.trim();
     let body;
     try { body = bodyOf(); } catch (error) { fill(parts.formStatus, el('span', { class: 'error-text', text: error.message })); return; }
+    let method = adding ? 'POST' : 'PATCH';
+    if (!adding && body.sources && body.sources.length && !(ui.before.sources || []).length) {
+      // The entry writes `source`, which a patch cannot take away, and the two
+      // cannot stand together: the entry is replaced by itself without it.
+      method = 'PUT';
+      body = Object.assign({}, ui.before, body);
+      delete body.source;
+    }
     try {
-      await OX.api('api/paths/config?name=' + q(name), { method: adding ? 'POST' : 'PATCH', headers: JSON_TYPE, body: JSON.stringify(body) });
+      await OX.api('api/paths/config?name=' + q(name), { method, headers: JSON_TYPE, body: JSON.stringify(body) });
       OX.say((adding ? 'Added ' : 'Saved ') + name, 'ok');
       closeForm();
       await load();

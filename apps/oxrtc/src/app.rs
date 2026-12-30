@@ -625,6 +625,7 @@ impl App {
             return Err(StartError::Config("source factories set twice".into()));
         }
 
+        let live_paths = Arc::new(crate::paths_live::LivePaths::new(hub.clone(), config, &path_plan));
         let mut api = ApiState::new(hub.clone(), VERSION, auth)
             .with_rtsp_listen(config.rtsp.listen.clone())
             .with_permissions(config.api.permissions)
@@ -633,8 +634,8 @@ impl App {
             .with_v3(config.api.v3)
             .with_mediamtx_routes(config.api.mediamtx_routes)
             // The table `/api/paths/config` reads and changes: the file's own, kept in memory
-            // (nothing applies it to the streams until PC4, so a change answers what it would be).
-            .with_paths(Arc::new(oxrtc_api::MemoryPaths::new(config.paths.clone())))
+            // and applied to the hub at once (the settings of a stream that stays wait for PC4).
+            .with_paths(live_paths.clone())
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
@@ -679,6 +680,7 @@ impl App {
 
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
+        live_paths.attach(api.clone(), cancel.clone());
         let held = add_streams(&hub, config, &path_plan);
         if let Some(table) = &path_plan.table {
             hub.set_paths(table.clone());

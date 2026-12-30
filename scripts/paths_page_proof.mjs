@@ -6,7 +6,8 @@
 //   * the table lists the file's entries in lookup order;
 //   * the "Test a name" box returns the entry MediaMTX chose for 40 names of the
 //     golden (and explains a name no entry covers);
-//   * an entry added through the page is found, then deleted again;
+//   * an entry added through the page is found, edited (one source, a list, none),
+//     then deleted again;
 //   * the keyboard alone drives the box; no console error; no request to
 //     another origin; a phone's width does not overflow; the page is 404 when
 //     `api.web_ui` is false.
@@ -130,6 +131,27 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('rtsp://127.0.0.1:9/zone5'))
   check('a name it covers is expanded into its source', true)
   await shot('3-added')
+
+  // Edit it: a list in place of the one source, one source again, then none.
+  const row = () => page.locator('section table tbody tr').filter({ has: page.locator('td:nth-child(2) code', { hasText: '~^zz(\\d+)$' }) }).first()
+  const saveEdit = async (source, sources, demand) => {
+    await page.getByRole('button', { name: 'Edit ~^zz(\\d+)$', exact: true }).click()
+    await page.fill('#edit-source', source)
+    await page.fill('#edit-sources', sources)
+    await page.setChecked('#edit-demand', demand)
+    await page.click('form.stack button[type=submit]')
+    await page.waitForFunction(() => { const f = document.querySelector('form.stack'); return f.hidden || /Not saved/.test(f.innerText) })
+    const said = (await page.locator('form.stack').isHidden()) ? '' : await page.locator('form.stack').innerText()
+    if (said) await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await sleep(300)
+    return { said: said.split('Not saved:')[1] ?? '', shown: await row().innerText() }
+  }
+  let edited = await saveEdit('', 'rtsp://127.0.0.1:9/a$G1\nrtsp://127.0.0.1:9/b$G1', true)
+  check('an entry with one source takes a list', !edited.said && edited.shown.includes('/a$G1') && edited.shown.includes('/b$G1') && !edited.shown.includes('/zone'), edited.said)
+  edited = await saveEdit('rtsp://127.0.0.1:9/c$G1', '', true)
+  check('a list is replaced by one source', !edited.said && edited.shown.includes('/c$G1') && !edited.shown.includes('/a$G1'), edited.said)
+  edited = await saveEdit('', '', false)
+  check('an emptied source leaves a publisher path', !edited.said && edited.shown.includes('waits for a publisher'), edited.said)
   await page.getByRole('button', { name: 'Delete ~^zz(\\d+)$', exact: true }).click()
   await page.click('dialog button.danger')
   await page.waitForFunction(() => ![...document.querySelectorAll('section table tbody tr td:nth-child(2) code')].some(c => c.textContent === '~^zz(\\d+)$'))

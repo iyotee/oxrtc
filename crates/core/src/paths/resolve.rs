@@ -85,6 +85,15 @@ pub enum ResolveError {
     Hub(#[from] HubError),
 }
 
+/// Which limit is full ([`Hub::dynamic_full`]), with its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DynamicLimit {
+    /// `api.max_dynamic_streams`: every dynamic stream of the server.
+    Server(usize),
+    /// The entry's own `maxDynamic`.
+    Entry(u32),
+}
+
 /// Where a stream of the hub comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
@@ -262,10 +271,7 @@ impl Hub {
             return Err(ResolveError::RateLimited);
         }
         let conf_name = found.entry().text();
-        let of_entry = || made.streams.values().filter(|dynamic| dynamic.conf_name == conf_name).count();
-        if made.streams.len() >= self.limits().max_dynamic_streams
-            || conf.dynamic_limit().is_some_and(|most| of_entry() >= most as usize)
-        {
+        if self.full(&made, conf_name, conf).is_some() {
             return Err(ResolveError::TooManyDynamic);
         }
         let sources = expand_sources(conf, name, found.captures(), request.query)?;
@@ -283,6 +289,24 @@ impl Hub {
         tracing::debug!(stream = name, path = conf_name, "stream made from its path");
         self.start_path_sweeper();
         Ok(stream)
+    }
+
+    /// The limit that stops one more dynamic stream of the entry `conf_name`,
+    /// if one does: what [`Self::resolve`] would answer with
+    /// [`ResolveError::TooManyDynamic`], asked without making anything.
+    pub fn dynamic_full(&self, conf_name: &str, conf: &PathConf) -> Option<DynamicLimit> {
+        self.full(&self.paths.made(), conf_name, conf)
+    }
+
+    /// [`Self::dynamic_full`] under the lock the caller already holds.
+    fn full(&self, made: &Made, conf_name: &str, conf: &PathConf) -> Option<DynamicLimit> {
+        let most = self.limits().max_dynamic_streams;
+        if made.streams.len() >= most {
+            return Some(DynamicLimit::Server(most));
+        }
+        let of_entry = conf.dynamic_limit()?;
+        let held = made.streams.values().filter(|dynamic| dynamic.conf_name == conf_name).count();
+        (held >= of_entry as usize).then_some(DynamicLimit::Entry(of_entry))
     }
 
     /// Where the stream under `name` comes from, `None` when there is none.

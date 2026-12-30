@@ -1661,7 +1661,8 @@ the API that no entry covers) or `none`. `source` is `publisher`, `pull` or `red
 sets that this build reads, checks and does not apply to the stream yet. `reason` is `null` for an accepted name, else
 `{"code", "message"}` with the code `bad_name` (not a name a client may ask for), `no_entry`, `bad_source` (the template
 cannot be expanded for this name, or the hub refuses the source: the check `PUT /api/streams` ends in), `cap_reached`
-(the hub already holds `max_streams` streams) or `table_invalid` (the file's section cannot be turned into a table). A
+(the hub holds `max_streams` streams, or `api.max_dynamic_streams` made from paths, or the entry its `maxDynamic`),
+`redirect_not_served` (a redirect entry: no protocol answers a redirect yet) or `table_invalid` (the file's section cannot be turned into a table). A
 credential in a source, a template or a redirect is shown as `***`. The keys are snake_case, as the rest of the native
 API: only MediaMTX's runtime path object keeps its camelCase. `400` for no name or a name or a query over 1,024 bytes, `429`
 past 64 questions a minute from one address, `501` when the build holds no path table. The route is read-only, so it needs
@@ -1701,9 +1702,13 @@ the hub holds; a stream no entry covers has `conf_name: null`). `422` when the f
   1.21.3 returns all of these as they are (measured), so this is a difference on purpose. A `PATCH` or `PUT` that sends a
   value back as it was shown keeps the old secret, so an editor can read, change one key and write back the whole object;
   the word `<redacted>` with no secret behind it is refused.
-- **What it changes today.** The table is the file's, kept in memory: a change is read back, validated and counted, and
-  is lost at the next start. **It is not yet applied to the streams** (the table meets the hub in PC4) **and is not
-  written to the file** (PF5), which the section's own pages say too.
+- **What a change does** (D250). It is applied to the running server before the answer: a name or a pattern added
+  plays at the next request, a deleted one stops being found and the streams made from it end, a plain entry with a
+  source is a stream like one of the file's (held when `sourceOnDemand` is false), repointed without dropping its
+  readers and removed with its entry. A stream of `streams:` or of `PUT /api/streams` is never touched, and an entry
+  that gives a source to a name `streams:` gives one is `400`, as at start. Not yet: the other settings of an entry
+  (`maxReaders`, hooks, recording) on a stream that exists or is made later (PC4 and the family lanes); and the change
+  **is not written to the file** (PF5), so a restart reads the file again.
 
 ## MediaMTX's control API under /v3
 

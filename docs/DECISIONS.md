@@ -11881,7 +11881,7 @@ as it writes them, held to goldens recorded from the binary). Three choices that
 
 **Done and not.** The table behind the routes is the file's, kept in memory (`MemoryPaths`); the `PathsBackend` trait is the seam where
 `Hub::apply_paths` (PC4) applies a new table to the streams and PF5 writes the file. Until they land a change is validated, counted and read back
-but reaches no stream and is lost at the next start; the docs say so. The size units `P` and `E` that MediaMTX reads were added to the file's parser
+but reaches no stream and is lost at the next start; the docs say so. (The sources of a change reach the streams since D250; PF5 is still to come.) The size units `P` and `E` that MediaMTX reads were added to the file's parser
 on the way (PF1 stopped at `T`).
 
 ## D204 - RTMP names and replies: how an RTMP address reaches a stream, and what a server session says (F10 SRV2, 2026-12-26)
@@ -12742,11 +12742,11 @@ before, on demand, with the reason named and the expansion shown, and a refusal 
 bounded: 64 questions a minute per address, a name and a query of at most 1,024 bytes, the authenticated caller only,
 every source through the redaction of every other source.
 
-**Limits that are said, not hidden.** While PC3 is not on `main` the hub does not make a stream from a pattern, so the
-answer for such a name carries a note saying a request answers `404` until it does (`HUB_CREATES_FROM_PATTERNS`, one
-constant to flip); `unserved` is computed from the keys this build applies (`APPLIED` in `paths_resolve.rs`: `source`,
-`sources`, `sourceOnDemand`) and PC4 and the family lanes extend that list. The `api.max_dynamic_streams` cap is the hub's
-(PC3) and not in the answer yet; the hub's `max_streams` is (`cap_reached`). The keys are snake_case, as the native API;
+**Limits that are said, not hidden.** A redirect entry is refused (`redirect_not_served`) while no protocol answers a
+redirect (PE2, PE5); `unserved` is computed from the keys this build applies (`APPLIED` in `paths_resolve.rs`: `source`,
+`sources`, `sourceOnDemand`) and PC4 and the family lanes extend that list. `cap_reached` is asked of the hub with the
+function `Hub::resolve` itself uses (`Hub::dynamic_full`: `api.max_dynamic_streams` and the entry's `maxDynamic`), and of
+its count for `limits.max_streams`. The keys are snake_case, as the native API;
 MediaMTX's runtime path object keeps its camelCase.
 
 ## D222 - Amazon Kinesis Video Streams as a viewer: one WebSocket exchange for both dialects, the client id from the fragment or the signed URL, a candidate before the answer held, the socket kept five seconds past the connection (F29 WS3, 2026-12-27)
@@ -13770,3 +13770,24 @@ files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
 only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
 id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
 `/api/stream.flv` of go2rtc 1.9.15.
+
+## D250 - A change of the path table through the API is applied to the running server (N-PATHS-REGEX PA3 review, 2026-12-30)
+
+**The question.** PA2 kept the table it edits in memory and applied it to nothing. PC3 then gave the hub the file's table, so the
+two parted: an entry added through `/api/paths/config` or the paths page was listed, the dry run answered "would be served", and a
+reader got `404`.
+
+**What MediaMTX does** (1.21.3, the plan's M9): a path added, patched or deleted through `/v3/config/paths` is in force at once;
+a path whose configuration changes so that it must be recreated loses its readers.
+
+**What oxrtc does.** The binary's backend (`apps/oxrtc/src/paths_live.rs`) reads the two sections again with the start's own
+`paths::plan` (so the API refuses what the file would be refused for, `streams:` and `paths:` both giving a source included),
+hands the hub the new table (`Hub::set_paths`: a pattern's stream whose entry is gone or has other sources is closed, the others
+stay) and then creates, repoints (`Hub::upsert`: the readers stay on, from the next keyframe), holds (`sourceOnDemand: no`) or
+removes the streams that plain entries are. A stream made by `streams:` or by `PUT /api/streams` is never touched. A change that
+is refused changes nothing.
+
+**Why this is the same or better.** The same names exist after the same change as in MediaMTX, and a repointed plain path keeps its
+viewers. **Not yet the same:** the other settings of an entry (`maxReaders`, the hooks, recording) do not reach a stream (PC4 and
+the family lanes, `unserved` in the dry run says which), and the file is not written (PF5). The page's edit of an entry that goes
+from `source` to `sources` uses `PUT`, since a `PATCH` cannot take a written `source` away and the two cannot stand together.

@@ -1,9 +1,15 @@
 //! The harness of the `paths_query` fuzz target (N-PATHS-REGEX PA1): the query
-//! string of `GET /api/paths`.
+//! string of `GET /api/paths`, and of `GET /api/paths/resolve`, whose dry run
+//! is run on the `name` and `query` it gives.
+
+use std::sync::LazyLock;
 
 use axum::http::Uri;
+use oxrtc_core::paths::{MAX_QUERY_LEN, PathDefaults, PathPartial, PathTable};
+use oxrtc_core::{Drivers, Hub, Limits};
 
 use crate::paths_query::{MAX_ITEMS_PER_PAGE, PathsQuery};
+use crate::paths_resolve::{MAX_ASKED_NAME, resolve};
 use crate::routes::Query;
 
 /// A query string (any bytes, read as the text after the `?` of a request
@@ -18,6 +24,7 @@ pub fn paths_query(data: &[u8]) -> Result<(), String> {
     let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
     let Ok(uri) = format!("/api/paths?{text}").parse::<Uri>() else { return Ok(()) };
     let Ok(query) = Query::of(&uri) else { return Ok(()) };
+    dry_run(query.first("name").unwrap_or(""), query.first("query").unwrap_or(""))?;
     match PathsQuery::read(&query) {
         Ok(read) => {
             if read.items_per_page == 0 || read.items_per_page > MAX_ITEMS_PER_PAGE {
@@ -51,6 +58,48 @@ pub fn paths_query(data: &[u8]) -> Result<(), String> {
                 return Err(format!("a refusal that is long or not one line of text: {said:?}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// The password of the harness's sources: no answer of the dry run may hold it.
+const PASSWORD: &str = "hunter2";
+
+/// A table with an exact entry and a pattern that puts the reader's query into
+/// its source, or the reason it cannot be built.
+static TABLE: LazyLock<Result<std::sync::Arc<PathTable>, String>> = LazyLock::new(|| {
+    let entry =
+        |source: &str| PathPartial { source: Some(source.into()), on_demand: Some(true), ..PathPartial::default() };
+    let entries = [
+        ("cam1".to_owned(), entry(&format!("rtsp://admin:{PASSWORD}@127.0.0.1:9/one"))),
+        ("~^(.+)/(.*)$".to_owned(), entry(&format!("rtsp://admin:{PASSWORD}@127.0.0.1:9/$G1/$G2?$MTX_QUERY"))),
+    ];
+    PathTable::build(&PathDefaults::new(PathPartial::default()), &entries)
+        .map(std::sync::Arc::new)
+        .map_err(|error| error.to_string())
+});
+
+/// The dry run of a name and a query within the route's bounds: it answers (no
+/// panic), is accepted exactly when it gives no reason, makes no stream, and
+/// never shows the sources' password.
+fn dry_run(name: &str, sent: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > MAX_ASKED_NAME || sent.len() > MAX_QUERY_LEN {
+        return Ok(());
+    }
+    if let Err(why) = &*TABLE {
+        return Err(format!("the harness's table: {why}"));
+    }
+    let hub = Hub::new(Drivers::new(), Limits::default());
+    let answer = resolve(&TABLE, &hub, name, sent);
+    if answer.accepted != answer.reason.is_none() {
+        return Err(format!("accepted {} with the reason {:?}", answer.accepted, answer.reason));
+    }
+    if !hub.is_empty() {
+        return Err("the dry run made a stream".to_owned());
+    }
+    let shown = serde_json::to_string(&answer).map_err(|error| error.to_string())?;
+    if shown.contains(PASSWORD) && !name.contains(PASSWORD) && !sent.contains(PASSWORD) {
+        return Err(format!("the password is shown: {shown}"));
     }
     Ok(())
 }

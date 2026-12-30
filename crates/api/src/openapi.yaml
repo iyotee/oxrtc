@@ -1960,7 +1960,7 @@ paths:
                   reason:
                     type: [object, "null"]
                     properties:
-                      code: { type: string, enum: [bad_name, no_entry, bad_source, cap_reached, table_invalid] }
+                      code: { type: string, enum: [bad_name, no_entry, bad_source, cap_reached, redirect_not_served, table_invalid] }
                       message: { type: string }
                   notes: { type: array, items: { type: string } }
         "400": { description: No name, or a name or a query over 1024 bytes. }

@@ -8,9 +8,9 @@
 //! a failed patch in the running configuration and refuses every later change
 //! with its error, measured on the binary; oxrtc does not).
 //!
-//! What applies a section to the streams is the backend's: the binary gives one
-//! when the table is wired to them (PC4); [`MemoryPaths`] keeps the table and
-//! applies nothing, which is what the routes' tests run on.
+//! What applies a section to the streams is the backend's: the binary's hands
+//! it to the hub (`apps/oxrtc/src/paths_live.rs`, D250); [`MemoryPaths`] keeps
+//! the table and applies nothing, which is what the routes' tests run on.
 
 use std::sync::{Mutex, PoisonError};
 

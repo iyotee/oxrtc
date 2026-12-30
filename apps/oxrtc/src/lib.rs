@@ -30,6 +30,7 @@ mod observe;
 pub mod onvif;
 mod onvif_device;
 pub mod paths;
+mod paths_live;
 pub mod record;
 mod recordings;
 pub mod reload;

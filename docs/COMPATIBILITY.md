@@ -1979,7 +1979,7 @@ Measured on MediaMTX 1.21.3 (`GET /v3/config/paths/get/<name>` and `/v3/config/p
 | a `source` is checked as the file's rules do, an unsupported scheme at start | each source is also handed to the hub's check (`exec:`, `file:`, a bad URL, a `$Gn` past the groups: `400`, source redacted) | same or better |
 | the sizes `K` to `E` | the same (`P` and `E` added to the file's parser) | same |
 | a size past 2^63 wraps | refused | D141 |
-| the change reaches the running paths | **not yet**: the table is kept in memory (PC4 applies it) | missing until PC4 |
+| the change reaches the running paths | yes, for which names exist and where they pull from (D250): an added entry plays, a deleted one ends its streams, a repointed one keeps its readers; the other settings of an entry wait for PC4 | same for sources; better on a repoint (MediaMTX ends the readers); the rest until PC4 |
 | the file is never written | not yet written either (PF5 writes it when `allow_config_write` holds) | same until PF5 |
 | `/v3/config/paths/...`, `/v3/config/pathdefaults/...` | PA4 mounts the same handlers under `/v3` | PA4 |
 

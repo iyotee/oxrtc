@@ -672,6 +672,12 @@ impl ApiState {
         self.preloads.keep(&self.hub, items, self.preload_wait, stop);
     }
 
+    /// Releases the preload of one stream, when there is one (a `paths:`
+    /// entry that is gone, or is now on demand).
+    pub fn release_preload(&self, name: &str) -> bool {
+        self.preloads.release(name)
+    }
+
     /// Releases every preload (at shutdown).
     pub fn release_preloads(&self) {
         self.preloads.clear();

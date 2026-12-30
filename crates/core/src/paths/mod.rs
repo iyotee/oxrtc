@@ -29,7 +29,7 @@ pub use pattern::{
     MAX_GROUPS, MAX_PATTERN_BYTES, NEST_LIMIT, PathKey, PathPattern, PatternError, REPEAT_LIMIT, SIZE_LIMIT,
 };
 pub(crate) use resolve::PathState;
-pub use resolve::{Action, Origin, Resolve, ResolveError, expand_sources};
+pub use resolve::{Action, DynamicLimit, Origin, Resolve, ResolveError, expand_sources};
 pub use route::{RtspTarget, TargetError, rtsp_target};
 pub use template::{MAX_CAPTURES, MAX_EXPANSION_LEN, MAX_QUERY_LEN, PathContext, Template, TemplateError};
 

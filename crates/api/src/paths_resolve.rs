@@ -16,7 +16,7 @@
 //! only MediaMTX's runtime path object keeps its camelCase.
 
 use oxrtc_core::Hub;
-use oxrtc_core::paths::{ClientPathName, PathConf, PathTable, SourceKind, Via, expand_sources};
+use oxrtc_core::paths::{ClientPathName, DynamicLimit, PathConf, PathTable, SourceKind, Via, expand_sources};
 use oxrtc_core::spec::redact;
 use serde::Serialize;
 
@@ -34,7 +34,8 @@ pub(crate) const MAX_ASKED_NAME: usize = 1024;
 /// A refusal: a stable code and the words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Reason {
-    /// `bad_name`, `no_entry`, `bad_source`, `cap_reached` or `table_invalid`.
+    /// `bad_name`, `no_entry`, `bad_source`, `cap_reached`,
+    /// `redirect_not_served` or `table_invalid`.
     pub(crate) code: &'static str,
     /// What to change.
     pub(crate) message: String,
@@ -225,6 +226,12 @@ pub(crate) fn resolve(
         SourceKind::Redirect(target) => {
             answer.source = "redirect";
             answer.redirect = Some(redact(target.expose()));
+            // The hub says `Redirect` and no protocol turns it into an answer
+            // yet (PE2, PE5): a client gets "not found".
+            answer.reason = Some(Reason {
+                code: "redirect_not_served",
+                message: "this build reads sourceRedirect and no protocol answers a redirect yet".to_owned(),
+            });
         }
         SourceKind::Sources(templates) => {
             answer.source = "pull";
@@ -245,14 +252,16 @@ pub(crate) fn resolve(
                             code: "bad_source",
                             message: redact(&format!("the hub refuses the source: {error}")),
                         });
-                    } else if !live && hub.dynamic_len() >= hub.limits().max_dynamic_streams {
-                        answer.reason = Some(Reason {
-                            code: "cap_reached",
-                            message: format!(
-                                "the hub already holds {} streams made from paths, its limit (api.max_dynamic_streams)",
-                                hub.dynamic_len()
+                    } else if !live && let Some(limit) = hub.dynamic_full(entry.text(), conf) {
+                        let message = match limit {
+                            DynamicLimit::Server(most) => format!(
+                                "the hub already holds {most} streams made from paths, its limit (api.max_dynamic_streams)"
                             ),
-                        });
+                            DynamicLimit::Entry(most) => {
+                                format!("this entry already has {most} streams, its limit (maxDynamic)")
+                            }
+                        };
+                        answer.reason = Some(Reason { code: "cap_reached", message });
                     } else if !live && hub.len() >= hub.limits().max_streams {
                         answer.reason = Some(Reason {
                             code: "cap_reached",

@@ -323,13 +323,13 @@ only in its log, once, when a client asks (`path 'x' is not configured`).
 - `GET /api/paths/resolve?name=live/cam7&query=a=b` is a dry run: the entry the table selects (`kind` `plain`, `pattern`,
   `all_others`, `stream` or `none`), its captures, the sources as they would be expanded for that name and query (a credential
   shown as `***`), the settings in force, the keys the entry sets that this build reads and does not apply, and the first reason
-  the name would be refused (`bad_name`, `no_entry`, `bad_source`, `cap_reached`, `table_invalid`). It creates nothing and
+  the name would be refused (`bad_name`, `no_entry`, `bad_source`, `cap_reached`, `redirect_not_served`, `table_invalid`). It creates nothing and
   connects to nothing. [API.md](API.md) has the shape; at most 64 questions a minute per address.
 - `/paths.html` in the web interface shows the table in the order a lookup tries it (exact names, then each pattern in the byte order
   of its text, then `all_others`) with each entry's kind, source templates, settings and the families it sets keys of that are not
   applied yet; the live streams with the entry that covers them and their captures; a "Test a name" box that calls the dry run and
   prints the reason a name is refused; and, when `api.allow_path_changes` is on, add, edit and delete of an entry through
   `/api/paths/config` (a source shown redacted keeps its secret when left as it is; any other key is typed as JSON). A change made
-  there is applied to the table the page and the dry run read; in this build it starts and stops no stream and is not written to the
-  file. The page runs no inline script, builds every element with `textContent`, follows the light and dark themes, reflows to a phone's
+  there is applied to the server at once (a new name or pattern plays, a deleted one stops; [D250](DECISIONS.md)) and is not
+  written to the file. The page runs no inline script, builds every element with `textContent`, follows the light and dark themes, reflows to a phone's
   width, and answers `404` when `api.web_ui` is `false`. `links.html` says which entry serves the stream it lists.

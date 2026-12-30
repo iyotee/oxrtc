@@ -1649,7 +1649,7 @@ variants (`Credentials`, `Unauthenticated`) keep their own path unchanged.
 `paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
 `Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
 the parser, the closest-key suggestion, the defaults and the documentation test
-(`apps/oxrtc/tests/docs_paths.rs`) all read it. `apps/oxrtc/src/paths.rs` (PF2, D196) is where `streams:` and `paths:` meet: `plan(config)` gives the streams to create, the names to hold from the start and the notes of what is read and not served yet; `App::start`, `check::check_config` (so `--validate-conf` and a reload candidate) and `add_streams` all use it, and it builds every source template with a sample name. `paths_value.rs` reads a value
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `apps/oxrtc/src/paths.rs` (PF2, D196) is where `streams:` and `paths:` meet: `plan(config)` gives the streams to create, the names to hold from the start and the notes of what is read and not served yet; `App::start`, `check::check_config` (so `--validate-conf` and a reload candidate) and `add_streams` all use it, and it builds every source template with a sample name. `apps/oxrtc/src/paths_live.rs` (D250) runs the same `plan` over a change made through `/api/paths/config` and applies it to the hub. `paths_value.rs` reads a value
 of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
 with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
 word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,
@@ -1665,8 +1665,8 @@ builds the table from it.
 `paths_conf_json.rs` writes a path's configuration as MediaMTX's JSON (every key with its value in force, the durations as Go prints them with a day
 unit, the sizes as `bytefmt` does, secrets hidden) and reads a request body as Go's decoder reads it, then through the file's own value parser (`paths_value.rs`).
 `paths_store.rs` is `AddPath`, `PatchPath`, `ReplacePath`, `RemovePath` and `PatchPathDefaults` as functions of a `PathsSection`, the whole result checked by
-`paths_rules::check`, and the `PathsBackend` trait: `current()` and `update(next)` under one lock, the seam where `Hub::apply_paths` (PC4) applies the table
-and PF5 writes the file; `MemoryPaths` is the backend until then, and the binary's. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
+`paths_rules::check`, and the `PathsBackend` trait: `current()` and `update(next)` under one lock, the seam where the table is applied
+and where PF5 will write the file; `MemoryPaths` applies nothing (the routes' tests), and the binary's backend is `apps/oxrtc/src/paths_live.rs` (D250): the start's `plan` read again, `Hub::set_paths`, the entries that are streams created, repointed, held or removed. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
 bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz target `paths_body`.
 
 `paths_table.rs`, `paths_resolve.rs` and `paths_resolve_routes.rs` (N-PATHS-REGEX PA3, D219) are the dry run. `paths_table.rs` is the one conversion of the file's
