@@ -13322,6 +13322,7 @@ decode time (equal up to the one constant the edit list adds), presentation time
 keyframe flag equal what FFmpeg demuxes from the same bytes; oxrtc's own writer's fragments read back with the
 frames they were made from (the writer lays samples end to end, so a picture lands within one step of its source
 time and the error never grows). Fuzz target `cmaf_segment` with its proptest twins (random bytes, five valid
-segments cut and mutated, a cut at every byte), 30000 cases of each run clean. Not proven yet: MediaMTX's
-LL-HLS parts and go2rtc's `&mp4` segments (HSPR1's origin harness; HSFM7's corpus), the frame's `dts` as a
-field of the core (TSDMX4).
+segments cut and mutated, a cut at every byte), 30000 cases of each run clean. MediaMTX 1.21.3's
+Low-Latency HLS (both renditions: whole segments, and each segment's parts against the segment) and go2rtc
+1.9.15's `stream.m3u8?mp4` segments read the same way (`tests/reference_fragments.rs`). Not proven yet: the
+frame's `dts` as a field of the core (TSDMX4).
