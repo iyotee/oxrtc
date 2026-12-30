@@ -8,7 +8,7 @@ dated nightly is named on the command line.
 | Target | What it feeds | Harness |
 |---|---|---|
 | `rtsp_request` | bytes on an RTSP connection, cut into reads of a chosen size: requests, interleaved frames, keep-alives | `oxrtc_rtsp_server::fuzzing::rtsp_stream_bytes` |
-| `sdp_announce` | an `ANNOUNCE` body, then each kept track into its depacketizer | `fuzzing::sdp_announce` |
+| `sdp_announce` | an `ANNOUNCE` body: the repair pass (stable; a body it leaves with a media is never refused by the parser), then each kept track into its depacketizer; seeded with the recorded corpus (`corpus_*`) | `fuzzing::sdp_announce` |
 | `sdp_describe` | any track list through `DESCRIBE`'s SDP and back through `ANNOUNCE`'s parser | `fuzzing::sdp_roundtrip` |
 | `depacketize` | RTP packets from a publisher into the H.264, H.265, Opus, G.711, L16, AAC, VP8, VP9 and AV1 depacketizers, and the six MPEG ones (MP4V-ES, MPV, MPA, AC-3, E-AC-3, LATM; F30 MPG3, indices 9 to 14; seeds `fuzz/seeds/depacketize/{mpeg4_visual,mpv_mpeg2,mpa_*,ac3_*,eac3_*,latm}`) (the three web video ones, F30 WEB3: nothing before a key frame, never an empty unit, the same frames from the same packets; seeds `fuzz/seeds/depacketize/{vp8,vp9,av1}_*` cut from FFmpeg's RTP; the proptest twin `web_video_clips_damaged_keep_the_bounds` damages real clips) | `fuzzing::depacketize_bytes` |
 | `packetize` | frames through this server's packetizers and back through the depacketizers | `fuzzing::packetize_bytes` |

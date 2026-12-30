@@ -536,6 +536,23 @@ is the one `POST /api/webrtc?dst=` gives today).
   Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
   may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
   `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
+- **What publishers write in an `ANNOUNCE`** (F13P3, D233). The SDP is put right before it is read
+  (`oxrtc_depacketize::sdp_repair`): a repeated `s=`, a `c=` that cannot be read, a missing `o=` or `t=`, a line
+  that is no `x=value`, a `b=` that is text, bare line feeds, a media port that is no number. The first of each
+  single line is kept and `i= u= e= p= b= z= k= r=` are dropped; a media line too short to be one goes with its
+  attributes; at most 8192 bytes a line, 256 attributes a scope and 32 medias are read. A static payload type with no
+  `a=rtpmap` is named by RFC 3551 (0 PCMU, 8 PCMA, 9 G.722, 10 and 11 L16, 14 MPA, 26 JPEG, 32 MPV), several formats
+  on one `m=` line (`101 8 0`) give the first this server carries, `mpeg4-generic` and `MP4A-LATM` are AAC, an
+  `a=control` that is absent, empty or `*` names no track (the media are set up in order), an absolute control
+  matches on its path (an encoder that wrote its own address behind another host) and then on its last segment.
+  `m=application` (ONVIF metadata, KLV), secure profiles (`RTP/SAVP`) and a codec nobody carries are set up and
+  their data dropped, one log line naming them. Motion JPEG (type 26) is published as it is sent. Measured on the
+  corpus `crates/rtsp-server/tests/data/sdp_announce/` against go2rtc 1.9.15 and MediaMTX 1.21.3 (D233): both
+  accept the clean files (FFmpeg's, GStreamer's, ONVIF metadata, a secure profile); MediaMTX answers `400` to an
+  announce with a direction attribute (`a=sendrecv`, `a=recvonly`: a camera's), and to every one of the quirks
+  above (each removed alone: still `400`); go2rtc closes the connection on a `b=AS:` that is text and on nothing else
+  (the same file without that line is accepted: it reads the lines it needs by hand), and accepts the direction
+  attributes; oxrtc reads all eleven.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
