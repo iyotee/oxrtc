@@ -317,6 +317,20 @@ fn replacing_the_keys_forgets_what_the_old_ones_vouched_for() {
 }
 
 #[test]
+fn a_verdict_reached_on_the_old_keys_is_not_remembered_once_the_keys_were_replaced() {
+    let (old, new) = (Ed25519::generate(), Ed25519::generate());
+    let verifier = Verifier::new(Config::default(), vec![Key::from_ed25519(&old.public()).unwrap()]).unwrap();
+    let token = ed_token(&old, PAYLOAD);
+    let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    // a request that took its keys, then the identity server rotated, then the request finished
+    let started = verifier.snapshot();
+    verifier.set_keys(vec![Key::from_ed25519(&new.public()).unwrap()]).unwrap();
+    assert!(verifier.verify_in(&started, &token, digest, today()).is_ok(), "it was valid when it started");
+    assert_eq!(verifier.verify(&token, today()).unwrap_err(), JwtError::Signature, "the revoked key vouches no more");
+    assert_eq!(verifier.stats().cache_hits, 0);
+}
+
+#[test]
 fn the_memory_is_bounded() {
     let verifier = Verifier::new(
         Config { algorithms: vec![Algorithm::Hs256], ..Config::default() },
