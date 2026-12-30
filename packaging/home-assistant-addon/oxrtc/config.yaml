@@ -1,0 +1,9 @@
+name: oxrtc
+version: "0.0.0"
+slug: oxrtc
+description: A stand-in app for a release dry run, not to be installed
+url: https://github.com/iyotee/oxrtc
+arch:
+  - aarch64
+  - amd64
+init: false
