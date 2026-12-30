@@ -49,7 +49,7 @@ pub const COMMON_FRAGMENTS: [&str; 17] = [
 /// Longest `#token=`, in bytes.
 pub const MAX_TOKEN_BYTES: usize = 1024;
 /// Longest `#client_id=`, in bytes.
-pub const MAX_CLIENT_ID_BYTES: usize = 128;
+pub const MAX_CLIENT_ID_BYTES: usize = 256;
 /// Longest of the three connection timeouts a fragment may set, in seconds.
 pub const MAX_PHASE_SECS: u64 = 120;
 /// The stall timeout of a pulled source: no frame for this long ends the run

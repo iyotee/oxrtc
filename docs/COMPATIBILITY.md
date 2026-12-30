@@ -1005,6 +1005,8 @@ exchange the ways the service is known to. The owner may run it once on his own 
 | the socket | closed when the connection is up | stays 5 s more |
 | an expired URL | the upgrade fails, the error is the dialer's, with the URL | `authentication refused`, never the URL; the log says a signed URL expires |
 | the signed URL in logs and listings | printed (`prod.URL = rawURL`) | `X-Amz-Signature`, `X-Amz-Credential` and `X-Amz-Security-Token` are redacted everywhere |
+| the source's length | any | a `webrtc:` source holds 16 KiB (other schemes 4096 bytes): a signed URL with a session token and the service's TURN servers passes 4096; `#client_id` holds Amazon's 256 characters |
+| `format_name` in the listing | `webrtc/kinesis` | `webrtc` (not yet named per dialect) |
 
 ### A page's microphone (M6 F12B1, D68)
 

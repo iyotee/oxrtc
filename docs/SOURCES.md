@@ -453,7 +453,10 @@ out, `turns:` over TLS included; at most 8, none by default, never put in a
 message). The socket stays until ICE is up and 5 s more, so a candidate the
 master finds last is not lost (go2rtc closes at the connection). A signed URL
 expires: the upgrade refused with `401` or `403` is `authentication refused`
-and the log says a signed URL expires. Nothing signs a URL yet (WS4).
+and the log says a signed URL expires. A `webrtc:` source holds 16 KiB (other
+schemes 4096 bytes), since a signed URL with a temporary credential's session
+token and the TURN servers in `#ice_servers=` pass 4096; `#client_id` holds up
+to 256 characters, as Amazon allows. Nothing signs a URL yet (WS4).
 
 | Fragment | Default | What it does |
 |---|---|---|
@@ -467,11 +470,11 @@ and the log says a signed URL expires. Nothing signs a URL yet (WS4).
 | `#dtls_fingerprint=sha256:<hex>` | none | the one certificate the peer's DTLS may present |
 | `#stun_timeout=N`, `#handshake_timeout=N`, `#tracks_timeout=N` | 5, 10, 2 | MediaMTX's three timeouts, in whole seconds 1 to 120: how long a reflexive candidate may take to gather, how long ICE and DTLS may take to connect, how long the tracks may take to be known. go2rtc has none. The defaults are `webrtc.pull_stun_timeout_ms`, `pull_handshake_timeout_ms` and `pull_tracks_timeout_ms` (CONFIGURATION.md) |
 | `#trickle=auto\|0\|1` | `auto` | `0` sends a complete offer (go2rtc's way), `1` sends it at once and trickles (MediaMTX's), `auto` is the dialect's own |
-| `#ice=all\|relay` | `all` | `relay` never dials from an address of this side. The client does not allocate on a TURN server yet, so a `relay` source cannot connect (ROADMAP, F29) |
+| `#ice=all\|relay` | `all` | `relay` never dials from an address of this side: media goes through a TURN server (D241), and with no usable `turn:` or `turns:` server the source fails |
 | `#candidates=strict\|any` | `strict` | `strict` admits only the candidates whose address class the signalling host's own allows (a public peer cannot make this server probe a private address); `any` admits all |
 | `#media=video\|audio\|video,audio` | both | as for `rtsp://` |
 | `#codecs=<list>` | all | restricts the codecs offered: `h264`, `h265`, `opus`, `pcma`, `pcmu`; refused when with `#media` it leaves nothing to pull |
-| `#ice_servers=<json>` | none | read and checked, not used by the client yet (it gathers host candidates only; ROADMAP, F29): this source's own servers, after `webrtc.ice_servers`: `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
+| `#ice_servers=<json>` | none | this source's own STUN and TURN servers, used after `webrtc.ice_servers` (D241): `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
 | `#client_id=<id>` | none | the identity a signalling service asks for |
 | `#username=`, `#password=` | none | `#format=milestone`: the XProtect login (required; percent-decoded, `%23` is a `#`); the password is `***` in every listing |
 | `#cameraId=`, `#streamId=` | none | `#format=milestone`: the camera (required) and its stream |

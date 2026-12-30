@@ -12825,6 +12825,11 @@ for it); and a candidate before the answer is held because the service interleav
 The client id from the signed URL is accepted because a viewer URL cannot connect without `X-Amz-ClientId`: asking for it twice only invites
 a mismatch, and when both are written the fragment wins. `PeerError::Auth` carries no text, so the hint that a URL expires is a log line.
 
+**Review, 2026-12-31.** A `webrtc:` source holds 16 KiB, not 4096 bytes (`MAX_WEBRTC_SPEC_LEN`): a viewer URL signed with a
+temporary credential plus the service's TURN list passes 4096 and go2rtc takes any length; `#client_id` holds the 256 characters Amazon
+allows; the address a dialect is handed is redacted as a `webrtc:` one, so its signature and session token no longer show in a `Debug`;
+and both transports' `Authorization` is composed in one place (`source/http.rs`).
+
 **Not done.** Signing the URL, calling `DescribeSignalingChannel`, `GetSignalingChannelEndpoint` and `GetIceServerConfig` and re-signing on a `403`
 are WS4. The service's `RECONNECT_ICE_SERVER` is ignored. Nothing was run on AWS.
 
