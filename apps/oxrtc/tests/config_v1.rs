@@ -4,14 +4,18 @@
 //! writers holding one tag get one `200` and one `412`; a change put back by
 //! the history leaves the camera's readers going; a persisted change is in the
 //! file and survives a restart while an unpersisted one does not; and the
-//! readers of the streams nobody touched never stop. Skipped (and passed) when
-//! FFmpeg or go2rtc is absent.
+//! readers of the streams nobody touched never stop. A rollback restarts a bad
+//! source's stream once and a source kept by both states not at all, counted on
+//! a tap between oxrtc and the camera. Skipped (and passed) when FFmpeg or
+//! go2rtc is absent.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::launch::{API_PASS, API_USER, Ports, wait_healthy};
@@ -187,5 +191,80 @@ async fn a_stream_is_configured_through_json_with_real_readers_and_survives_a_re
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(!written.contains("cam3"), "a persisted removal leaves the file:\n{written}");
     assert!(written.contains("cam1:") && written.contains("cam2:"), "the others stand:\n{written}");
+    camera.stop().await;
+}
+
+/// A TCP tap in front of the camera that counts the connections made through
+/// it: one for each start of a source.
+async fn tap(camera: u16) -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            seen.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                if let Ok(mut to) = tokio::net::TcpStream::connect(("127.0.0.1", camera)).await {
+                    let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+                }
+            });
+        }
+    });
+    (port, count)
+}
+
+#[tokio::test]
+async fn a_rollback_restarts_a_bad_source_once_and_a_kept_source_not_at_all() {
+    let Some(tools) = Tools::find() else { return skip("ffmpeg, ffprobe or go2rtc is missing") };
+    let camera = FakeCamera::start(&tools).await;
+    let (tapped, connects) = tap(camera.rtsp_port).await;
+    let good = format!(
+        "{}#timeout=10",
+        camera.url("h264").replace(&format!(":{}/", camera.rtsp_port), &format!(":{tapped}/"))
+    );
+    // A port nothing listens on: the bad source an operator typed.
+    let bad = format!("rtsp://127.0.0.1:{}/nothing#timeout=10", free_tcp_port());
+    let dir = temp_dir("config-v1-rollback");
+    let ports = Ports::free();
+    let file = dir.join("oxrtc.yaml");
+    std::fs::write(&file, text(&ports, &tools.ffmpeg, &format!("  cam: \"{good}\"\n"))).unwrap();
+    let run = Run { dir, ports, child: Some(spawn(&file)) };
+    wait_healthy(run.ports.api()).await;
+    let api = run.ports.api();
+    let reader = Reader::start(&tools, &format!("rtsp://127.0.0.1:{}/cam", run.ports.rtsp));
+    reader.advances_within("before any change", Duration::from_secs(60)).await;
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "one start of the source");
+
+    let newest = || async {
+        send(api, "GET", "/api/v1/config/history", None, &[]).await.json()["items"][0]["n"].as_u64().unwrap()
+    };
+    let patch = |sources: Value| async move {
+        let reply = send(api, "PATCH", &format!("{BASE}/cam"), Some(&json!({ "sources": sources })), &[]).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    };
+    let roll_back = |n: u64| async move {
+        let reply = send(api, "POST", &format!("/api/v1/config/rollback?to={n}"), None, &[]).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    };
+
+    // A source that is in both states keeps running through a change and its
+    // rollback: the camera is not connected to again.
+    patch(json!([good, bad])).await;
+    reader.advances_within("with a second source added", Duration::from_secs(30)).await;
+    roll_back(newest().await).await;
+    reader.advances_within("after that rollback", Duration::from_secs(30)).await;
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "a kept source never restarts");
+
+    // A bad patch takes the picture away; the rollback starts the camera once,
+    // and the reader that was there all along goes on.
+    patch(json!([bad])).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "the bad source is not the camera");
+    roll_back(newest().await).await;
+    reader.advances_within("after the bad source was rolled back", Duration::from_secs(60)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(connects.load(Ordering::SeqCst), 2, "the source was restarted once, not twice");
+    reader.advances_within("still", Duration::from_secs(30)).await;
     camera.stop().await;
 }
