@@ -163,7 +163,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file"##,
+        summary: r##"streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused (`503`); `0` serves no name that is not written in the file"##,
     },
     Key {
         path: "api.max_consumers_per_stream",

@@ -360,6 +360,7 @@ pub(crate) fn hub_limits(config: &Config) -> Limits {
     let streams = config.api.streams;
     Limits {
         max_streams: streams.max_streams.unwrap_or(defaults.max_streams),
+        max_dynamic_streams: streams.max_dynamic_streams.unwrap_or(defaults.max_dynamic_streams),
         max_consumers_per_stream: streams.max_consumers_per_stream.unwrap_or(defaults.max_consumers_per_stream),
         max_frame_bytes: streams.max_frame_mib.map_or(defaults.max_frame_bytes, mib),
         gop_cache_bytes: streams.gop_cache_mib.map_or(defaults.gop_cache_bytes, mib),
@@ -679,6 +680,9 @@ impl App {
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
         let held = add_streams(&hub, config, &path_plan);
+        if let Some(table) = &path_plan.table {
+            hub.set_paths(table.clone());
+        }
         add_pushes(&hub, config);
         let recording = crate::record::start(config, &hub)?;
 

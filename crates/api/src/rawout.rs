@@ -63,7 +63,7 @@ pub(crate) fn asked(
     patch: bool,
     kind: &'static str,
 ) -> Result<Asked, Fail> {
-    let stream = if patch { query.stream_or_patch(state, request.headers())? } else { query.stream(state)? };
+    let stream = if patch { query.stream_or_patch(state, request)? } else { query.stream_read(state, request)? };
     let remote = crate::mp4::remote(request.extensions());
     let raw = request.uri().query().unwrap_or_default();
     let class =

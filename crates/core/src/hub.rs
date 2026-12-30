@@ -47,6 +47,8 @@ pub struct Hub {
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
+    /// The path table and the streams made from it ([`crate::paths`]).
+    pub(crate) paths: crate::paths::PathState,
     /// The outbound pushes ([`crate::push`]).
     pub(crate) pushers: crate::push_registry::Pushers,
     /// Counts the streams made, so that a push waiting for its stream hears
@@ -84,6 +86,7 @@ impl Hub {
             demand_observer: std::sync::OnceLock::new(),
             demands: std::sync::Mutex::default(),
             talk: crate::talk_seat::TalkHub::default(),
+            paths: crate::paths::PathState::default(),
             pushers: crate::push_registry::Pushers::default(),
             appeared: tokio::sync::watch::Sender::new(0),
         })
@@ -125,7 +128,7 @@ impl Hub {
 
     /// The stream is gone: its demand, if announced, ends and its clock is
     /// forgotten.
-    fn forget_demand(&self, stream: &str) {
+    pub(crate) fn forget_demand(&self, stream: &str) {
         let clock = self.demands.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(stream);
         if let Some(clock) = clock {
             clock.close();
@@ -301,6 +304,21 @@ impl Hub {
         changed
     }
 
+    /// Takes `name` out of the registry without closing it.
+    pub(crate) fn take_out(&self, name: &str) {
+        self.write().remove(name);
+    }
+
+    /// Forgets what the hub keeps beside a stream that is gone.
+    pub(crate) fn forget_beside(&self, name: &str) {
+        self.gap.forget(name);
+        self.forget_demand(name);
+    }
+
+    pub(crate) fn weak(&self) -> Weak<Hub> {
+        self.me.clone()
+    }
+
     fn read(&self) -> RwLockReadGuard<'_, BTreeMap<String, Arc<Stream>>> {
         self.streams.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -320,6 +338,21 @@ impl Hub {
     /// readers). A stream whose aliases would lead back to it is refused
     /// ([`SpecError::Cycle`]).
     pub fn upsert<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<Arc<Stream>, HubError> {
+        let stream = self.put(name, sources, false)?;
+        // Written by the file or the API: it is the operator's now, not the
+        // path table's to remove.
+        self.paths.forget(name);
+        Ok(stream)
+    }
+
+    /// [`Self::upsert`], or with `only_new` the stream already there left as
+    /// it is.
+    pub(crate) fn put<S: AsRef<str>>(
+        &self,
+        name: &str,
+        sources: &[S],
+        only_new: bool,
+    ) -> Result<Arc<Stream>, HubError> {
         validate_name(name)?;
         if sources.is_empty() {
             return Err(HubError::NoSources);
@@ -351,6 +384,9 @@ impl Hub {
             .collect::<Result<Vec<_>, HubError>>()?;
         let mut streams = self.write();
         let existing = streams.get(name).cloned();
+        if only_new && let Some(existing) = existing {
+            return Ok(existing);
+        }
         if existing.is_none() && streams.len() >= self.limits.get().max_streams {
             return Err(HubError::TooManyStreams);
         }
@@ -469,6 +505,7 @@ impl Hub {
     /// Removes a stream; its consumers end. Whether it existed.
     pub fn remove(&self, name: &str) -> bool {
         let removed = self.write().remove(name);
+        self.paths.forget(name);
         match removed {
             Some(stream) => {
                 stream.close();
@@ -490,6 +527,7 @@ impl Hub {
         }
         streams.remove(stream.name());
         drop(streams);
+        self.paths.forget(stream.name());
         stream.close();
         self.forget_demand(stream.name());
         true
@@ -518,6 +556,7 @@ impl Hub {
     /// Stops every push and closes every stream.
     pub fn shutdown(&self) {
         self.pushers.clear();
+        self.paths.clear();
         let streams = std::mem::take(&mut *self.write());
         for stream in streams.values() {
             stream.close();
