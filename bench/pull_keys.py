@@ -28,7 +28,10 @@ from __future__ import annotations
 
 SOURCES = ("rtsp", "whep", "ws")
 UPSTREAMS = ("go2rtc", "mediamtx")
-KEYS = frozenset({"camera_source", "upstream", "upstream_tcp"})
+KEYS = frozenset({"camera_source", "upstream", "upstream_tcp", "impair"})
+#: What `impair` may hold: clients/impair_model.Impairment's fields, and the directions it applies to.
+IMPAIR_KEYS = frozenset({"loss", "burst", "duplicate", "reorder", "reorder_ms", "delay_ms", "jitter_ms", "rate_kbps", "seed",
+                         "directions"})
 #: The camera servers that answer each dialect.
 SERVES = {"whep": frozenset(UPSTREAMS), "ws": frozenset({"go2rtc"})}
 #: The feature a contender needs for a pulled scenario (servers/base.py `lacks`: oxrtc's own is probed).
@@ -50,6 +53,11 @@ def tcp_only(data: dict) -> bool:
     return bool(data.get("upstream_tcp", False))
 
 
+def impair(data: dict) -> dict | None:
+    """The `impair` key (what the media crosses on its way to the contender), or None."""
+    return data.get("impair")
+
+
 def pulled(data: dict) -> bool:
     """True when the contenders pull the cameras over WebRTC."""
     return source(data) != "rtsp"
@@ -65,7 +73,7 @@ def validate(data: dict, layout: str, error) -> None:
     if upstream(data) not in UPSTREAMS:
         raise error(f"upstream must be one of {list(UPSTREAMS)}")
     if not pulled(data):
-        for key in ("upstream", "upstream_tcp"):
+        for key in ("upstream", "upstream_tcp", "impair"):
             if key in data:
                 raise error(f"{key} belongs to camera_source: whep or ws (the cameras are read over RTSP)")
         return
@@ -76,6 +84,21 @@ def validate(data: dict, layout: str, error) -> None:
     for key in ("family", "ingest", "stall", "rtmp", "flv", "push", "record", "playback"):
         if data.get(key) not in (None, False):
             raise error(f"camera_source {source(data)} is for the WebRTC viewers: no {key}")
+    if (spec := impair(data)) is not None:
+        if source(data) != "whep":
+            raise error("impair is for camera_source: whep (the WebSocket signalling is not proxied)")
+        if tcp_only(data):
+            raise error("impair relays UDP: not with upstream_tcp")
+        if not isinstance(spec, dict) or not spec or set(spec) - IMPAIR_KEYS:
+            raise error(f"impair is a mapping of {sorted(IMPAIR_KEYS)}")
+        if spec.get("directions", "both") not in ("both", "down", "up"):
+            raise error("impair.directions is both, down or up")
+        try:
+            from clients.udp_impair import Impairment
+
+            Impairment(**{k: v for k, v in spec.items() if k != "directions"}).check()
+        except (TypeError, ValueError) as err:
+            raise error(f"impair: {err}") from None
     if upstream(data) not in SERVES[source(data)]:
         raise error(f"camera_source {source(data)} needs a go2rtc upstream: {upstream(data)} has no such dialect")
 
@@ -100,6 +123,7 @@ def facts(data: dict, lan: str | None, camera_server: str | None) -> dict:
         "camera_source": source(data),
         "upstream": upstream(data),
         "upstream_tcp": tcp_only(data),
+        "impair": impair(data),
         "camera_server": camera_server,
         "lan": lan_label(lan) if lan else None,
         "signalling": "127.0.0.1",
