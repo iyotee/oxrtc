@@ -13350,10 +13350,24 @@ RFC 6544) on the candidate stream. Framing is RFC 4571, one deframer for the ser
 - **A dead TCP connection that carried the media ends the session at once** (the source reconnects).
 - Before the peer connection is up, ICE saying "no pair can work" no longer ends the session: a TCP connection
   that opens makes a new pair, and `webrtc.pull_handshake_timeout_ms` bounds the wait.
-- `stats().transport` says `udp` or `tcp`, from the pair media and feedback actually leave on.
+- `stats().transport` says `udp`, `tcp` or `relay`, from the pair media and feedback actually leave on.
+- `webrtc.pull_tcp_after_ms` (2000) is the wait before TCP.
+
+**Relays of a pulled session** (the client side had none until now). Every usable `turn:` or `turns:` server of
+`webrtc.ice_servers` or `#ice_servers=` gets one allocation per session (four at most, `client/relay.rs`), over
+UDP, TCP or TLS to the server, with the server side's TURN client (`turn/`), released when the session ends;
+every `stun:` server (four at most) is asked through the session's own socket. The offer waits for their first
+answer or failure, `webrtc.pull_stun_timeout_ms` at most, and nothing when none is configured. The peer's
+candidate addresses get a permission as they are admitted. `#ice=relay` gathers the relayed candidates only and
+never dials from an address of this side; without a usable TURN server it is refused at once. pion does the
+same for go2rtc's and MediaMTX's clients over UDP, TCP and TLS; oxrtc adds the bounds.
+A pulled session keeps the allocation to itself, where the server shares one between its viewers: a session
+lives for days and its credential may be its own (Kinesis, a vendor's).
 
 **Proof on the real path** (`crates/webrtc/tests/pull_tcp.rs`): MediaMTX 1.21.3 with no UDP address and go2rtc
 1.9.15 listening on `/tcp` with `networks: [tcp4]`, each with an FFmpeg 8.0.1 camera: 60 pictures decoded by
 FFmpeg `-xerror` over `tcp`, with the default networks and with `pull_networks: [tcp4]`. A silent TCP candidate
 receives a framed STUN binding request and the session fails in the handshake's time; a public peer's loopback
-candidate is never connected to.
+candidate is never connected to. `tests/pull_relay.rs`: with `ice=relay` the offer lists the relayed candidate
+alone and the session is carried by the tests' TURN server over UDP, over TCP and over TLS (a certificate the
+test trusts through `WebRtcClient::trusting_turn_roots`). Not proven: a relay of another implementation (coturn).
