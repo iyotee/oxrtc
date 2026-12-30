@@ -11836,6 +11836,8 @@ whose sender reports are up to a second off their arrival dates, and a second im
 make a publisher and a pulled source of the same camera disagree. A hostile report moves a line by at most 2 s, once
 per report, slewed.
 
+**A unit dropped for the rate is a lost picture.** A video unit over `webrtc.publish_max_mbps` never reaches the publisher's gate and leaves no gap in the sequence numbers, so the line is told (`Publisher::lost`) and waits for a keyframe, which stays asked for until it comes (review of WHIPE3, 2026-12-30: before, the next picture was published without its reference and the request was cancelled by it).
+
 **Not here.** `publisher:#timestamps=absolute` (MediaMTX's `useAbsoluteTimestamp`): a `Frame` has no wall-clock field
 and 165 constructions of it are other lanes' code; the NTP anchor is kept by `Reference` and the key waits for the
 recording lane (F19) that would read it. The audio-to-picture offset through a browser publisher and a browser

@@ -248,5 +248,8 @@ async fn the_sender_reports_put_sound_and_picture_where_they_were_captured() {
     let mean = |v: &[i64]| v.iter().sum::<i64>() / i64::try_from(v.len()).unwrap();
     let moved = |v: &[i64]| mean(&v[v.len() - 10..]) - mean(&v[..5]);
     let gap = moved(&video) - moved(&audio);
-    assert!((200..=400).contains(&gap), "sound moved {gap} ms ahead of the picture (300 sent; 0 by arrival)");
+    // The lower bound leaves room for a loaded machine, where the camera sends in bursts and the reports
+    // (one per second of wall time) come late in its media time: 153 ms was seen with thirty compilers running;
+    // arrival alone gives 0, so 100 still tells the two apart.
+    assert!((100..=400).contains(&gap), "sound moved {gap} ms ahead of the picture (300 sent; 0 by arrival)");
 }
