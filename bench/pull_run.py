@@ -40,10 +40,39 @@ def camera_server(data: dict, workdir: Path, count: int, lan: str | None = None)
     return cls(workdir, count, host=host, tcp_only=pull_keys.tcp_only(data))
 
 
-def cameras(data: dict, server_cls, cam_server, count: int) -> list[Camera]:
-    """Camera N as the contender sees it: the source lines it pulls the camera server's WebRTC with."""
+class Impaired:
+    """The relay and the signalling proxy of a scenario with `impair` (WR04): the contenders pull through `port`."""
+
+    def __init__(self, spec: dict, cam_server, workdir: Path) -> None:
+        from clients.udp_impair import Impairment
+        from clients.impair_signal import Proxy
+        from clients.udp_impair import Relay
+
+        fields = {k: v for k, v in spec.items() if k != "directions"}
+        workdir.mkdir(parents=True, exist_ok=True)
+        self.relay = Relay(Impairment(**fields), spec.get("directions", "both"), workdir / "drops.jsonl")
+        self.proxy = Proxy(f"127.0.0.1:{cam_server.signalling_port}", self.relay, media_host=cam_server.host)
+        self.port = self.proxy.port
+
+    def stop(self) -> dict:
+        """What the relay did (its `stats()`), with the signalling proxy's counts; both are down."""
+        self.proxy.stop()
+        out = self.relay.stop()
+        out["answers"], out["refused"] = self.proxy.answers, self.proxy.refused
+        return out
+
+
+def impaired(data: dict, cam_server, workdir: Path) -> Impaired | None:
+    """The relay a run puts between the contenders and the camera server (None without `impair`)."""
+    spec = pull_keys.impair(data)
+    return Impaired(spec, cam_server, workdir) if spec else None
+
+
+def cameras(data: dict, server_cls, cam_server, count: int, port: int | None = None) -> list[Camera]:
+    """Camera N as the contender sees it: the source lines it pulls the camera server's WebRTC with (at `port`, the
+    impairment proxy's, when there is one)."""
     dialect, upstream = pull_keys.source(data), pull_keys.upstream(data)
-    return [Camera(i, *(server_cls.pull_source(dialect, upstream, cam_server.signalling_port, name)
+    return [Camera(i, *(server_cls.pull_source(dialect, upstream, port or cam_server.signalling_port, name)
                         for name in stream_names(i)))
             for i in range(1, count + 1)]
 

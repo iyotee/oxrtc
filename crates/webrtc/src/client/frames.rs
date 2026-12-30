@@ -227,6 +227,16 @@ impl Publisher {
         self.lines.iter().find(|l| l.mid == mid).is_none_or(|l| l.need_keyframe)
     }
 
+    /// A unit of the video line `mid` was dropped before it reached
+    /// [`Self::push`] (over the publisher's rate): the sequence numbers show no
+    /// gap, so the line must be told, or the next picture would be published
+    /// without its reference. It waits for its next keyframe.
+    pub(crate) fn lost(&mut self, mid: Mid) {
+        if let Some(line) = self.lines.iter_mut().find(|l| l.mid == mid && l.kind == MediaKind::Video) {
+            line.need_keyframe = true;
+        }
+    }
+
     /// Announces the track list if its time has come (a line is late).
     pub(crate) fn tick(&mut self, now: Instant) {
         if self.deadline().is_some_and(|at| now >= at) {

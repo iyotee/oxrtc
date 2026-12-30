@@ -15,27 +15,37 @@ sys.path.insert(0, str(BENCH))
 import soak  # noqa: E402
 
 DAY = 86_400
+WALL0 = 1_800_000_000_000.0
 
 
 def samples(rss=lambda t: 60.0, handles=lambda t: 300, threads=lambda t: 23, seconds=DAY):
     return [{"t": float(t), "rss_mb": rss(t), "handles": handles(t), "threads": threads(t)} for t in range(seconds)]
 
 
-def viewer(fps=25.0, stride=32, seconds=DAY, label="cam1-copy-1", stall_after=None, freeze_s=0.0, dropped=0):
+def viewer(fps=25.0, stride=32, seconds=DAY, label="cam1-copy-1", stall_after=None, freeze_s=0.0, dropped=0,
+           ends_at=None, starts_at=0, sound_stalls_after=None, sound=True, concealed=0, bad_from=None):
+    """`freeze_s` and `dropped` appear at the last reading, or from `bad_from` seconds on."""
     out = []
-    wall0 = 1_800_000_000_000.0
-    for t in range(0, seconds, stride):
+    last_t = (seconds - 1) // stride * stride
+    for t in range(starts_at, seconds if ends_at is None else ends_at, stride):
         live = t if stall_after is None else min(t, stall_after)
-        out.append({"wall": wall0 + t * 1000.0, "kind": "video", "framesDecoded": int(live * fps),
-                    "framesDropped": dropped if t == seconds - stride else 0, "packetsReceived": 20 * t + 1,
-                    "packetsLost": 0, "totalFreezesDuration": freeze_s if t == seconds - stride else 0.0})
-        out.append({"wall": wall0 + t * 1000.0, "kind": "audio", "packetsReceived": 50 * t})
+        heard = t if sound_stalls_after is None else min(t, sound_stalls_after)
+        bad = t >= (last_t if bad_from is None else bad_from)
+        out.append({"wall": WALL0 + t * 1000.0, "kind": "video", "framesDecoded": int(live * fps),
+                    "framesDropped": dropped if bad else 0, "packetsReceived": 20 * t + 1,
+                    "packetsLost": 0, "totalFreezesDuration": freeze_s if bad else 0.0})
+        if sound:
+            out.append({"wall": WALL0 + t * 1000.0, "kind": "audio", "packetsReceived": 50 * heard,
+                        "packetsLost": 0, "concealedSamples": concealed if bad else 0,
+                        "totalSamplesReceived": 8000 * t})
     return {"label": label, "stats": out, "statsStride": stride}
 
 
 def run(sample_rows, viewers, **over):
     base = {"status": "ok", "server_alive_at_end": True, "faults": [], "duration_s": DAY, "profile": {"fps": "25"},
-            "samples": sample_rows, "browser": {"raw": {"viewers": viewers, "error": None, "pageError": None}}}
+            "samples": sample_rows,
+            "browser": {"raw": {"viewers": viewers, "error": None, "pageError": None, "launchedAt": WALL0,
+                                "seconds": DAY}}}
     base.update(over)
     return base
 
@@ -71,6 +81,32 @@ class SoakVerdictTest(unittest.TestCase):
     def test_freezes_and_drops_fail(self):
         self.assertEqual(failed(soak.judge(run(samples(), [viewer(freeze_s=300.0)]))), ["delivery cam1-copy-1"])
         self.assertEqual(failed(soak.judge(run(samples(), [viewer(dropped=5000)]))), ["delivery cam1-copy-1"])
+
+    def test_a_viewer_whose_readings_end_early_fails(self):
+        # a session torn down reports nothing more: its own span still shows the camera's full rate
+        gone = viewer(ends_at=DAY // 2)
+        self.assertEqual(failed(soak.judge(run(samples(), [gone]))), ["delivery cam1-copy-1", "sound cam1-copy-1"])
+
+    def test_a_viewer_that_arrives_late_fails(self):
+        late = viewer(starts_at=3600)
+        self.assertEqual(failed(soak.judge(run(samples(), [late]))), ["delivery cam1-copy-1", "sound cam1-copy-1"])
+
+    def test_what_goes_wrong_only_in_the_closing_hour_is_not_averaged_away_by_the_day(self):
+        # 30 s frozen, 200 frames dropped: under 0.1 % of the day, over it in the closing hour
+        closing = DAY - 1800
+        for bad in ({"freeze_s": 30.0}, {"dropped": 200}):
+            checks = soak.judge(run(samples(), [viewer(bad_from=closing, **bad)]))
+            self.assertEqual(failed(checks), ["delivery cam1-copy-1"], bad)
+
+    def test_sound_that_stops_or_never_comes_or_is_concealed_fails(self):
+        for bad in ({"sound_stalls_after": DAY // 2}, {"sound": False}, {"sound_stalls_after": 0},
+                    {"concealed": 8000 * 3600}):
+            checks = soak.judge(run(samples(), [viewer(**bad)]))
+            self.assertEqual(failed(checks), ["sound cam1-copy-1"], bad)
+
+    def test_a_camera_with_no_sound_is_not_judged_on_sound(self):
+        silent = run(samples(), [viewer(sound=False)], profile={"fps": "25", "audio": "none"})
+        self.assertEqual(failed(soak.judge(silent)), [])
 
     def test_a_sampler_that_stalled_fails_on_coverage(self):
         holes = samples()[: DAY // 2]

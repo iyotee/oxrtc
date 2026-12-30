@@ -1,0 +1,29 @@
+id: TW04
+title: Many speakers and hostile talkers - 8 plays at once, a talker faster than real time, 1000 play requests in 30 s, a camera that stops reading
+measures: [survival, rss, handles, talk_statuses]
+status: ready
+notes: >
+  F12D3. One contender with two speaker cameras (cams/speaker.py), four phases, each ended by the same questions: is it alive,
+  the memory, handles and threads of its tree, did its API answer. Takeover: 8 play requests at once on one speaker (the
+  statuses, the most plays the camera heard at one moment). Flood: an RTSP client that talks to the contender's own back
+  channel 20 times faster than real time for 10 s (what reached the camera against what was sent: oxrtc caps a talker at twice
+  real time). Requests: 1000 play requests in 30 s (statuses, latency, memory before and after). Stuck: a camera that stops
+  reading its speaker after 20 packets (TCP back-pressure): the API's answers meanwhile, a play on the other camera, and the
+  stop of the stuck play. Measured, not asserted: go2rtc's behaviour is its row. A page flooding the microphone line is the
+  WebRTC counterpart of the flood phase and needs the browser's sender, which F12B4 supplies; the RTSP flood exercises the
+  same cap in the same code (the talk line's bound) and is the one both servers have. Smoke run only here.
+duration_s: 150
+cameras:
+  count: 1
+  profile: {codec: h264, width: 320, height: 240, fps: "25", gop: 25, bitrate: 200k, audio: none}
+family:
+  kind: talk_hostile
+  calibrate: []
+talk:
+  talkers: 8
+  requests: 1000
+  window_s: 30
+  flood: {seconds: 10, speed: 20}
+  stuck: {seconds: 15}
+  speaker: pcma
+  file_seconds: 30

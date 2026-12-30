@@ -257,3 +257,22 @@ async fn an_empty_unit_is_dropped_and_neither_breaks_the_picture_nor_asks_for_a_
     publisher.push(&unit("v", now, 7200, false, &video(false)), now);
     assert_eq!(publisher.stats().frames, 2, "the picture goes on");
 }
+
+#[tokio::test]
+async fn a_picture_dropped_before_the_publisher_makes_the_next_wait_for_a_keyframe() {
+    let cap = capture("lost").await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(1);
+    let now = Instant::now();
+    publisher.push(&unit("v", now, 0, true, &video(true)), now);
+    let p = video(false);
+    publisher.push(&unit("v", now, 3600, false, &p), now);
+    assert_eq!(publisher.stats().frames, 2);
+    // The unit at 7200 was dropped for the rate and never pushed: its sequence numbers leave no gap.
+    publisher.lost(Mid::from("v"));
+    assert!(publisher.video_waiting(Mid::from("v")), "the request for a picture must outlive the next unit");
+    assert!(publisher.push(&unit("v", now, 10_800, false, &p), now).keyframe_wanted);
+    assert_eq!(publisher.stats().frames, 2, "a picture without its reference is not published");
+    publisher.push(&unit("v", now, 14_400, true, &video(true)), now);
+    assert_eq!(publisher.stats().frames, 3);
+}

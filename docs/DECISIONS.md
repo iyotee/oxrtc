@@ -11836,6 +11836,8 @@ whose sender reports are up to a second off their arrival dates, and a second im
 make a publisher and a pulled source of the same camera disagree. A hostile report moves a line by at most 2 s, once
 per report, slewed.
 
+**A unit dropped for the rate is a lost picture.** A video unit over `webrtc.publish_max_mbps` never reaches the publisher's gate and leaves no gap in the sequence numbers, so the line is told (`Publisher::lost`) and waits for a keyframe, which stays asked for until it comes (review of WHIPE3, 2026-12-30: before, the next picture was published without its reference and the request was cancelled by it).
+
 **Not here.** `publisher:#timestamps=absolute` (MediaMTX's `useAbsoluteTimestamp`): a `Frame` has no wall-clock field
 and 165 constructions of it are other lanes' code; the NTP anchor is kept by `Reference` and the key waits for the
 recording lane (F19) that would read it. The audio-to-picture offset through a browser publisher and a browser
@@ -13278,3 +13280,113 @@ each depacketizer. The probe behind the table was a throwaway raw client (ANNOUN
 better than MediaMTX, which refuses a camera's direction attribute and every quirk, so that a publisher that works
 against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
 secure profile named and dropped).
+
+## D232 - A stream's demand told to the application: `stream.demand` and `stream.undemand` from the core's clock (F23 HKC2, 2026-12-30)
+
+**Decision.** `oxrtc_core::demand_events` (no I/O) defines `DemandObserver { demand(stream), undemand(stream, reason) }`, set once on the
+hub (`Hub::set_demand_observer`, a `OnceLock` like `set_gate`) before the streams are made. The hub keeps one clock per stream
+(`StreamDemand`), and every slot it builds counts into it: a consumer taking a source is `up`, letting go of it is `down`, whichever
+source it was, so a reader probing two sources is one demand on the stream. Then:
+
+- `demand` is told when the stream has no announced demand and a consumer arrives (0 to 1, a reader or a preload), **before** the gate
+  is asked and before the supervisor exists: the event, then the wake (MediaMTX's order, measured: `runOnConnect`, then `runOnDemand`
+  20 ms later, then the command's publisher);
+- `undemand(Idle)` is told when the count has been 0 for the close-after time (the gate's `close_after`, else the transcode or plain idle
+  grace of the source that was released last) and no consumer came back; a consumer back inside the time makes the expiry void
+  (generation) and announces nothing, as MediaMTX's reader coming back inside `runOnDemandCloseAfter` (3.0 s measured) does. The slot's
+  own stop timer calls the expiry first, so the event precedes the sources' stop (`after_stop`);
+- `undemand(TimedOut)` is told **at once** when a reader of a **gated** stream gives up (`SubscribeError::NoMatchingSource` from
+  `subscribe` or `preload`, `SubEnd::NoTracks` from a subscription), whoever still holds a source: MediaMTX launches `runOnUnDemand` at
+  its start timeout (6.0 s measured with a 6 s setting). The source is not stopped: the camera is awake, its tracks that arrive after
+  the timeout are kept for the next reader, and the sleep call (`after_stop`) comes at `close_after`. The next reader announces a
+  demand again;
+- `undemand(Closed)` is told when the stream is removed while it was announced; the clock is forgotten, and later releases of the
+  consumers that outlive the stream tell nothing.
+
+`oxrtc-hooks::demand::DemandEvents` implements the observer on the engine: `stream.demand` (`data` empty) and `stream.undemand`
+(`data.reason` is `idle`, `timeout` or `closed`). The observer is called with no lock of the core held, from the thread that took or
+released the demand, and only queues.
+
+**What go2rtc and MediaMTX do.** MediaMTX launches `runOnDemand` when the first reader of an on-demand path arrives (a command, no
+timeout of its own, one process per demand), holds the reader up to `runOnDemandStartTimeout` (10 s) and runs `runOnUnDemand`
+`runOnDemandCloseAfter` (10 s) after the last reader left; it fires only for a path whose source is `publisher`. go2rtc has no demand
+event: an `echo:` or `expr:` source runs at each dial and nothing is said when the stream stops.
+
+**Why this is the same or better.** The same moments and the same order as MediaMTX on every one of its measured rows (first reader,
+reader back inside the time, reader leaving, start timeout), and more: it is told for **every** stream, not only on-demand publishers,
+so a rule can follow a camera's use; a reader flood is one pair of events, not a process per reader; the reason travels in the event;
+the web hook engine bounds, retries and signs the delivery (D231) where a command has no bound; go2rtc has nothing to compare.
+
+**Known edges, recorded.** (1) A stream with two sources whose idle graces differ tells `undemand` at the last release plus the grace
+of the source released last, which can precede the stop of the other (the order holds for one source). (2) A source built before
+`set_demand_observer` is not followed (same as the gate). (3) The sources of a publisher (`publisher:` ingest slots, `derived` streams)
+are built outside `Hub::slot` and tell nothing yet; the gate on a stream whose only source is a publisher (MediaMTX's `runOnDemand`
+case proper) is the next step. (4) The binary does not build the engine yet (HKA4), so the demand timeline of `bench/hooks/matrix.py`
+cannot be replayed against oxrtc; the proof here is the real hub and the real engine in one process.
+
+**Measured here.** `crates/core/tests/demand_events.rs` (9, paused clock): demand then wake in that order, `undemand` 10.0 s after the
+last reader with `close_after` 10 s (the limits' idle grace is 1 s) and before the sleep; an ungated stream follows the idle grace
+(1.0 s); a reader back at 6 s cancels it and announces nothing; two overlapping readers make one pair; a preload is a demand; a reader
+of a gated stream whose wake never answers gets `TimedOut` at its 6 s start timeout, not before, the sleep still comes at `close_after`
+and the next reader announces again; a camera that wakes 2 s after the timeout is not woken twice and serves the next reader; a removed
+stream tells `Closed` once and nothing after; the observer is set once and a hub without one tells nobody.
+`crates/hooks/tests/demand.rs` (2): the real hub and the real engine, the endpoint's request bodies are `stream.demand` then
+`stream.undemand` with reason `idle` at least the grace later, and `closed` when the stream is removed.
+
+Changes if: the undemand has to be per source, or the observatory (F21O1) brings the event bus the application would rather read these
+from (the observer then becomes a producer on it and nothing else changes).
+
+## D239 - Media fragments of an HLS source: how a sample becomes a frame (HSFM2, 2026-12-30)
+
+`FragmentReader` (`crates/hls-media`) reads the `moof`/`mdat` pairs of a segment, an LL-HLS part or parts
+concatenated, against the init segment that precedes them. The choices, and what they rest on:
+
+1. **Times are exact and on the core's clock.** A sample's decode time is `tfdt` (v0 or v1) plus the durations
+   before it, or the track's last end when a `traf` has no `tfdt`; its presentation time adds the composition
+   offset. Both are converted from the track's timescale to the core's clock (90 kHz for a picture, the sample
+   rate for a sound) with a 128-bit `value * to / from` rounded down: it cannot overflow and equals MediaMTX's
+   `multiplyAndDivide` (`internal/protocols/hls/to_stream.go:29`, `secs*m + dec*m/d`, the same floor for a
+   positive time). The decode time is kept as well (`ReadFrame::dts`, and `ticks` in the track's own unit): the
+   core's `Frame` has no `dts` yet, so the frame carries `pts` only, as the RTP path does, and HSFM3's media clock
+   reads `ticks`. A version 0 `trun` composition offset is read as signed like version 1 (FFmpeg does; no real
+   offset is over 2^31 ticks).
+2. **A keyframe is what the sample flags say, then what the NAL types say.** The non-sync bit and
+   `sample_depends_on` 1 or 2 decide a picture; an `avc3`/`hev1` track, an entry with no parameter sets, and a
+   sample whose flags say nothing (depends-on 0, sync bit clear: a track whose defaults were never written) are
+   decided by the NAL types (IDR for H.264, types 16 to 21 for H.265). A sound is a sync sample unless it says
+   it is not.
+3. **Every `tfhd`/`trun` shape of the specification is read**: `base-data-offset`, `default-base-is-moof` and
+   the rule before it (the `moof` for the first `traf`, the end of the previous `traf`'s data for the others);
+   a `trun` data offset negative (an `mdat` before its `moof`), absent (the data follows the previous run) or
+   explicit; every per-sample field present or defaulted from `tfhd` then `trex`; `first_sample_flags`; 64-bit
+   box sizes and size 0. `emsg` is counted and skipped, `styp`, `sidx`, `prft`, `free` and unknown boxes are
+   skipped. go2rtc cannot read fMP4 from HLS at all (its reader hands every segment to the MPEG-TS probe,
+   `pkg/hls/producer.go`); MediaMTX's client (gohlslib) is not in the reference clones, so what it accepts is
+   HSPR1's measurement.
+4. **NAL length prefixes of 1 to 4 bytes are rewritten to the core's 4** (zero-length units dropped); a sample
+   already in 4-byte prefixes is not copied. An in-band SPS/PPS/VPS that differs from the track's is a
+   `Tracks` event before its frame, with the whole track list; a set the core refuses is counted and not
+   applied, the old ones stay.
+5. **A damaged segment gives what is before the damage.** A segment cut by a stall (a box declaring more than
+   arrived, a `mdat` clipped to its bytes) gives every whole sample before the cut and a last `Truncated`; a
+   sample that lies (outside the `mdat`, over 16 MiB, empty, NAL lengths that do not add up) is `Skipped` with
+   the rule it broke and the next one is read; a `traf` of an unknown or uncarried track is skipped once. What
+   is emitted never exceeds the data of the `mdat` boxes, so a `trun` that points many samples at the same
+   bytes is refused after the first. Limits, each with a test: 4096 samples a `moof`, 65536 `moof` a segment,
+   16 MiB a sample, 64 MiB a segment.
+6. **The samples of an encrypted track are not frames.** They come as `Encrypted` runs with the raw `senc`,
+   `saiz` and `saio` for HSFM6, which decrypts or refuses by name; nothing encrypted is ever published.
+7. **Decode order across tracks inside one `moof`**: the samples of its `traf` boxes are merged by decode time
+   in nanoseconds, stable inside a track, so an audio sample is not published a fragment after the picture it
+   plays with.
+
+Proof on the real path (`crates/hls-media/tests/ffmpeg_fragments.rs`): FFmpeg 8.0.1's HLS fMP4 segments of 1 s
+and 6 s with B-frames and open GOP, H.265 as `hvc1` with Opus, and fragmented files cut every 200 ms (as LL-HLS
+parts are) with `hev1` and with H.264: every packet's size, Adler-32 of its payload (FFmpeg's own `framecrc`),
+decode time (equal up to the one constant the edit list adds), presentation time (converted exactly) and
+keyframe flag equal what FFmpeg demuxes from the same bytes; oxrtc's own writer's fragments read back with the
+frames they were made from (the writer lays samples end to end, so a picture lands within one step of its source
+time and the error never grows). Fuzz target `cmaf_segment` with its proptest twins (random bytes, five valid
+segments cut and mutated, a cut at every byte), 30000 cases of each run clean. Not proven yet: MediaMTX's
+LL-HLS parts and go2rtc's `&mp4` segments (HSPR1's origin harness; HSFM7's corpus), the frame's `dts` as a
+field of the core (TSDMX4).

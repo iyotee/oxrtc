@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use common::impair::{Faults, Impaired};
 use common::pulled::{loopback_config, pulled};
 use common::*;
 use oxrtc_core::peer::PeerConnector;
@@ -98,35 +99,16 @@ async fn camera(
         tokio::spawn(async move {
             let mut buf = vec![0u8; 2048];
             let (mut next, mut index, mut time, mut asked) = (Instant::now(), join_at, 3_000_000u64, 0u64);
-            let (mut random, mut held): (u64, Option<(Vec<u8>, std::net::SocketAddr)>) = (0x9e37_79b9_7f4a_7c15, None);
+            // The network of the loss proof: 5 % lost, 3 % late by one
+            // datagram, 1 % delivered twice.
+            let faults =
+                if lossy { Faults { loss: 5, late: 3, twice: 1, ..Faults::default() } } else { Faults::default() };
+            let mut net = Impaired::new(faults, 0);
             loop {
                 let timeout = loop {
                     match rtc.poll_output() {
                         Ok(Output::Timeout(t)) => break t,
-                        Ok(Output::Transmit(t)) => {
-                            // The network of the loss proof: 5 % lost, 3 % late
-                            // by one datagram, 1 % delivered twice.
-                            random ^= random << 13;
-                            random ^= random >> 7;
-                            random ^= random << 17;
-                            let roll = if lossy { random % 100 } else { 99 };
-                            if roll < 5 {
-                                continue;
-                            }
-                            if roll < 8 {
-                                if let Some((late, to)) = held.replace((t.contents.to_vec(), t.destination)) {
-                                    let _ = socket.send_to(&late, to).await;
-                                }
-                                continue;
-                            }
-                            let _ = socket.send_to(&t.contents, t.destination).await;
-                            if roll == 8 {
-                                let _ = socket.send_to(&t.contents, t.destination).await;
-                            }
-                            if let Some((late, to)) = held.take() {
-                                let _ = socket.send_to(&late, to).await;
-                            }
-                        }
+                        Ok(Output::Transmit(t)) => net.send(&socket, &t.contents, t.destination).await,
                         Ok(Output::Event(str0m::Event::KeyframeRequest(_))) => {
                             asked += 1;
                             counter.fetch_add(1, Ordering::SeqCst);
