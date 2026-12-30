@@ -259,8 +259,16 @@ async fn a_flood_of_candidates_is_cut_at_the_bound_each_way() {
     script.then = (0..200).map(|n| json!({"type": "webrtc/candidate", "value": fresh(n)}).to_string()).collect();
     let server = serve(script).await;
     let local: Vec<String> = (0..200).map(fresh).collect();
-    let run = connect_to(&url(&server, "", ""), peer_with(local)).await;
-    run.result.unwrap();
+    // The socket closes once the peer connection is up, and with the session:
+    // both would cut the flood short, so it connects late and is held.
+    let slow = FakePeer::with_script(FakePeerScript {
+        offer_sdp: OFFER.to_owned(),
+        local_candidates: local,
+        connect_delay: Duration::from_secs(3),
+        ..FakePeerScript::default()
+    });
+    let run = connect_to(&url(&server, "", ""), slow).await;
+    let _session = run.result.unwrap();
     eventually(&run.peer, "the candidates the engine was given", |calls| {
         calls.iter().filter(|c| matches!(c, FakeCall::RemoteCandidate(_))).count() >= MAX_CANDIDATES
     })

@@ -109,6 +109,14 @@ fn as_codec_id_12(file: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The major version of the libavformat `program` is linked to (62 in FFmpeg 8.0).
+async fn libavformat(program: &Path) -> u32 {
+    let (ok, out, err) = tools::run(program, &["-version"], Duration::from_secs(30)).await;
+    assert!(ok, "{err}");
+    let line = out.lines().find_map(|l| l.strip_prefix("libavformat")).unwrap();
+    line.split('.').next().unwrap().trim().parse().unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn every_file_ffmpeg_writes_reads_as_ffprobe_reads_it() {
     let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg(), ffprobe()) else { return };
@@ -155,8 +163,13 @@ async fn hevc_under_codec_id_12_reads_as_ffprobe_reads_it() {
     let legacy = as_codec_id_12(&std::fs::read(&path).unwrap());
     let legacy_path = dir.path().join("legacy.flv").to_string_lossy().into_owned();
     std::fs::write(&legacy_path, &legacy).unwrap();
-    let theirs = packets(&ffprobe, &legacy_path).await;
     let ours = read(&Bytes::from(legacy), 4096);
     check_tracks("codec id 12", &ours, &[Codec::H265, Codec::Aac]);
-    same_as_ffprobe("codec id 12", &ours, &theirs, false);
+    // The file it was made from holds the same frames, in the form every FFmpeg reads.
+    same_as_ffprobe("codec id 12", &ours, &packets(&ffprobe, &path).await, false);
+    // Codec id 12 itself is read since FFmpeg 8.0: 7.1 hands the configuration on as a
+    // frame, and four bytes of header with each picture (measured on 7.1.5).
+    if libavformat(&ffprobe).await >= 62 {
+        same_as_ffprobe("codec id 12", &ours, &packets(&ffprobe, &legacy_path).await, false);
+    }
 }

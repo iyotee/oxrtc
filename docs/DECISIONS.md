@@ -778,8 +778,7 @@ connected). oxrtc can, and RFC 9725 says how.
   otherwise) takes the `a=candidate` lines of the body: `204`; at most 16 lines
   in one request and 64 trickled candidates per session (`400` beyond); a
   candidate str0m cannot read (an mDNS name) is left out as in an offer; an
-  `a=ice-ufrag` other than the offer's is an ICE restart, `501` (RFC 9725 allows
-  a server that does trickle but not restarts to answer so). `a=end-of-candidates`
+  `a=ice-ufrag` other than the offer's is an ICE restart (`501` until D256). `a=end-of-candidates`
   and every other line are accepted and ignored. For a full-ICE session the
   candidates are checked by str0m's agent; for an ICE-lite one they change
   nothing the checks of the peer do not already (the server learns the peer's
@@ -802,7 +801,7 @@ connected). oxrtc can, and RFC 9725 says how.
   and `DELETE` are API requests under the API's own connection limits. A `DELETE`
   does not wait on anything but its session (2 s at most).
 
-Not done: ICE restart (`PATCH` with new credentials, an answer fragment), the
+Not done: the ICE restart is D256's since F11 WHIPE4; still not done, the
 `If-Match` precondition of RFC 9725, `OPTIONS` on the resource, and a way to list
 a resource's candidates; a session ended by the server (idle timeout, a source
 that closed) leaves a resource that answers `404`, which a client must read as
@@ -3864,6 +3863,17 @@ before: the first playlist answered 6.4 s after the first picture), `an_mpeg_ts_
 `a_dash_session_s_segments_each_start_at_their_own_time`, and on the real path `apps/oxrtc/tests/hls.rs` (FFmpeg
 decodes both forms of a camera with AAC sound with `-xerror` and no line; every segment of 13 s read one after
 the other holds its pictures 40 ms apart, the first keyframe twice).
+
+**Amended 2026-12-30: a reader past that first picture waits for the next segment.** FFmpeg 6.1.1 (Ubuntu
+24.04's) read one picture and ended, on every cold start: its `max_reload` is 3 (100 from FFmpeg 7), its first
+reload comes after the last segment's length (one picture) and the next two half a target duration apart, so
+it gave up some two seconds in, before the second keyframe. go2rtc 1.9.15 (`mp4`) and MediaMTX 1.21.3, measured
+the same day on the same camera, gave it 12 s of 12. A playlist asked for again with no `_HLS_msn`, by a reader
+that has read segment 0 while nothing follows it, is now answered once segment 1 is complete, `FIRST_WAIT` at
+most (`after_the_first_picture`, the DASH manifest's `at_live_edge` rule); the first playlist is still answered
+at the first keyframe. Proven by `crates/api/tests/hls/first.rs`
+`a_reader_past_the_first_picture_is_given_the_list_once_it_has_the_next_segment` and, with the real FFmpeg 6.1.1
+in CI's Ubuntu job, `apps/oxrtc/tests/paths_http.rs`.
 
 MPEG-TS: segment 0's copied packets have their continuity counters moved back (`oxrtc_mpegts::rewound`), so that
 segment 1, which starts with the same packets, runs on from them: FFmpeg 8.0.1 read the same counters twice as
@@ -9386,6 +9396,8 @@ fixtures are grown, the bounds are not loosened).
    `tfdt`. Decided here because it is the safe default (a shifted audio track is an A/V offset a
    viewer hears; an unshifted one is at most the 1024 priming samples, 21 ms at 48 kHz); HSFM3's media
    clock may change it with the measurement of the A/V offset in hand.
+   **Changed by D255** (HSFM3): the measurement showed a late track is written there, so `SegmentReader`
+   applies the edit list; `FragmentReader` still gives the container's own times.
 4. **Audio is timed at its sample rate** (the sample entry's, else the configuration's), not at
    `mdhd`'s timescale: the core's AAC clock is the sample rate, and HSFM2 converts from the timescale
    with an exact multiply-divide. Video is at the core's 90 kHz.
@@ -13944,6 +13956,48 @@ readers and accept them from publishers (the depacketizers of D195).
   `rtsp.max_publishers` and `_per_ip` count every protocol together, and
   `rtsp.override_publisher` says whether a newcomer replaces the publisher.
 
+## D255 - The media clock of an HLS source: the edit list applied, one axis that only goes forward (HSFM3, 2026-12-30)
+
+`SegmentReader` (`crates/hls-media`) is what the playlist engine calls for every segment and part.
+
+1. **The edit list is applied** (changes D142 point 3): an empty edit starts a track late, `media_time`
+   takes off the reordering delay or the priming, as FFmpeg dates packets. FFmpeg 8.0.1's fMP4 writer
+   puts a late track there and nowhere else (`tfdt` 0 on both): without the edit lists
+   even an in-sync encode reads -80 ms between sound and picture where FFmpeg reads -22 ms. MediaMTX 1.21.3, measured (that playlist as a path's `source`, with a flash and a beep written
+   at the same content time and the path recorded): the beep is 299 ms after the flash for FFmpeg reading
+   the source and **21 ms** after it in MediaMTX's recording, so its viewers hear the sound 278 ms early.
+   go2rtc 1.9.15 has no fMP4 HLS source (`pkg/hls` feeds its MPEG-TS producer, read, not measured).
+2. **The container is told from the bytes** (box type, three transport sync bytes, `ID3` or ADTS sync,
+   `WEBVTT`), never from the URI or `Content-Type`; anything else is a protocol error that quotes none
+   of it. The engine's hint is believed only for a part too short to tell that starts with `0x47`.
+3. **One clock for the run**: the first frame is 0, every track is shifted by the same amount (the offset
+   the stream gave stays), decode times never go back on a track, presentation times keep their distance
+   from them, none is negative.
+4. **A new epoch** starts right after the last frame given at `EXT-X-DISCONTINUITY` (once per media
+   sequence number: its parts repeat it), and unannounced at a step back of more than 1 s or a jump
+   forward of more than 10 s (the bounds of the core's own timeline, D12's constants, reused): an origin
+   restarted at the same URL, a looped playlist, an encoder reset. A frame of the old clock that arrives
+   after the first of the new one stays on the old. Either way a `Discontinuity` event is given, so the
+   driver can resync; go2rtc's MPEG-TS producer passes each packet's own time through (read in
+   `pkg/mpegts/producer.go`), and the core would then re-anchor picture and sound each at its arrival,
+   which loses their offset in a fetched burst.
+5. **Frames of a push are in clock order** (an edit list moves a track against the container's order),
+   each with `media_time`, what the driver paces by.
+6. **`EXT-X-PROGRAM-DATE-TIME`** dates the earliest first sample of its segment, carries to later frames
+   and segments until a discontinuity, and comes out as `MediaFrame::wall`; nothing exports it yet
+   (PARITY "Absolute timestamps"). MediaMTX uses it as absolute time only when a path asks
+   (`useAbsoluteTimestamp`); go2rtc ignores it.
+7. **Sound and picture more than 1 s apart** in a segment is a `Skew` event, once until it is back under.
+
+Proof on the real path (`crates/hls-media/tests/ffmpeg_reader.rs`): FFmpeg 8.0.1's `discont_start`
+playlists read by oxrtc's parser - a second encode of another size with its sound 300 ms late after the
+discontinuity, then that origin again from media sequence 0 with nothing said: one new track list, two
+discontinuities, ffprobe's offsets within 2 ms and its packet counts, the pictures 3600 ticks apart, one
+monotonic axis with no more than 50 ms between the stretches.
+
+Changes if: a packager is met whose edit list players ignore (an offset a browser would not apply), or
+the engine shows that a 10 s forward bound breaks a stream that skips more segments than that.
+
 ## D257 - ONVIF PTZ, imaging and events messages: one codec, what a client reads as "supported", and what a topic means (F18 OVA5, 2026-12-30)
 
 Measured on the reference binaries: go2rtc 1.9.15's `/onvif/` answers `GetNodes`, `GetImagingSettings` and
@@ -13995,3 +14049,134 @@ go2rtc 1.9.15's add-on (`AlexxIT/hassio-addons`, `go2rtc/config.yaml`, read
 2026-12-30) names the project's Docker Hub image `alexxit/go2rtc`, whose tags
 carry no cosign signature (the first 100 of 225 looked at); it has no build or
 test of its own for the add-on. MediaMTX 1.21.3 publishes no add-on.
+
+## D260 - The HTTP authentication backend: MediaMTX's payload, a strict reading of the answer, a bounded number of questions (F20X4, 2026-12-30)
+
+**Decision.** `auth.method: http` (or MediaMTX's `authMethod: http` with
+`authHTTPAddress`, `authHTTPFingerprint`, `authHTTPExclude`) asks a backend about
+every request with `POST application/json` of MediaMTX's ten keys: `ip`, `user`,
+`password`, `token` (the bearer, else the password, else for RTSP and RTMP the
+query's `token` or `jwt`), `action`, `path`, `protocol` (empty for the `api`,
+`metrics`, `pprof` and `config` actions), `id` (the session, or `null`), `query`
+and `userAgent`. `extended: true` adds `listener`, `secure`, `host` and
+`forwardedFor`. A 2xx allows; `expireAt` ends the session; a `user` in the answer
+names the client in logs (oxrtc's). The answer is read as MediaMTX's
+documentation describes it, not as its binary does.
+
+**Measured** (`scripts/auth_backend_mtx.py`, MediaMTX 1.21.3 and oxrtc's binary
+in front of the same Python backend): nine requests (ffprobe over RTSP with a
+password and with a query token, FFmpeg publishing over RTSP, HLS with Basic, a
+Bearer token, a Bearer `user:password` and a query token, the API with Basic and
+with nothing) posted the same nine payloads field for field (`id` aside: the dry
+run has no session). Twelve answers and four certificate pins:
+
+| the backend answers | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| 200 empty, 204, `{"x":1}`, `null`, a future `expireAt` | allow | allow |
+| a past `expireAt` (either case of the key) | deny | deny |
+| 200 with the text `OK` | allow | deny |
+| 200 `{"expireAt":"nope"}` | allow | deny |
+| 302 to a page that answers 200 to a `GET` | **allow** | deny |
+| 401 | deny (401) | deny |
+| 500, or no answer | deny (401) | deny, 503 with `Retry-After` |
+
+| `authHTTPFingerprint` of a self-signed backend | MediaMTX | oxrtc |
+|---|---|---|
+| none | deny | deny |
+| the SHA-256, hex | allow | allow |
+| the same with colons, upper case (as `openssl x509 -fingerprint` prints it) | deny | allow |
+| another | deny | deny |
+
+**Why it is the same or better.** The payload and the three keys are MediaMTX's,
+so a backend written for it works unchanged. Where they differ oxrtc refuses what
+MediaMTX lets in: its `http.Client` follows a redirect as a `GET` with no payload
+and takes that page's 200 as a yes, so a backend behind a login portal lets
+everyone in; and an answer it cannot read allows, against its own documentation.
+A backend that answers 200 with a text body has to send an empty body or JSON.
+An outage is a 503, so a client can tell it from a wrong password. oxrtc adds:
+connections kept (MediaMTX opens one transport per question), `max_in_flight`
+(32, 1 to 256) with 64 more waiting and 503 beyond, `timeout_ms` over the queue
+and the call together (10 s, MediaMTX's `readTimeout`), `headers` sent to the
+backend, `cache_ttl_ms` and `deny_cache_ttl_ms` (both 0: every request asks, as
+MediaMTX), `ask_without_credentials`. A Digest response is never turned into a
+question: a backend cannot check it, and the user name alone would let a backend
+that knows the name say yes with no proof, so the method offers Basic and Bearer
+only (MediaMTX refuses to start with Digest and a backend). The body quoted in a
+refusal's log line is bounded and withheld when it repeats a credential
+(MediaMTX logs the whole body). go2rtc has no backend method.
+
+**The grant** covers the action, the stream and the protocol that were asked,
+and nothing else: the backend said yes to that. A listener asks again for
+another, as MediaMTX does for every request.
+
+**Not decided here.** The listeners do not ask an `Authorizer` built from the file
+yet (F20A5, H1, P1); `oxrtc auth check` does, and posts the question as they will.
+
+## D259 - Motion JPEG with no HTTP head: the pictures as they came, one splitter and one multipart parser (F14 RAWF4, 2026-12-30)
+
+`crates/rawfmt` now reads `ffmpeg -f mjpeg` (pictures one after the other) and
+`-f mpjpeg` (multipart parts straight on a socket or a pipe, no HTTP head),
+so `udp://...#format=mjpeg` and `POST /api/stream?dst=` take both.
+
+- **One cutter for each framing, neither new.** A sequence is cut by
+  `oxrtc_core::jpeg::Splitter` (it walks the segments, so an Exif thumbnail's
+  end of image ends nothing), parts by the multipart parser of the HTTP
+  webcams, moved to `crates/rawfmt/src/multipart.rs` and used from there by
+  `oxrtc-http-client`. The 8 MiB bound of a picture, written twice before
+  (`http-client`, `ffmpeg`), is `oxrtc_core::jpeg::MAX_PICTURE_BYTES`.
+- **The bytes are published as they came**: no tables are written in, nothing
+  is encoded again. A part must hold a whole picture: it starts at a start of
+  image and ends at its last end of image (padding after it goes, a part cut
+  short is dropped and counted). The last part of a stream that says no length
+  is read at the stream's end.
+- **Dating**: `#fps=` (exact steps, the pump then paces, so a served file plays
+  at its own speed), else the pace of arrival, smoothed as the H.264 byte
+  stream's (D178).
+- **The first picture must start within a picture's bound (8 MiB), not 64 KiB**
+  as the plan said: a stream joined inside a picture holds its rest first (a
+  1080p picture passes 64 KiB), the splitter holds nothing of what it skips, so
+  the bound costs no memory, and a stream that is not pictures is still refused
+  with the reason (and by the stall timeout). Without a `#format=` hint the
+  sniffer's window (4,096 bytes of junk) applies, as before.
+- **Measured** (go2rtc 1.9.15, `tcp://` source read back over
+  `/api/stream.mjpeg`; 100 pictures of FFmpeg 8.0.1 `testsrc2` 640x360 sent at
+  25 a second): go2rtc splits a sequence and reads multipart byte for byte
+  (first picture after 54 and 62 ms); with one picture cut short it loses that
+  one and the next (it splits at `FF D9 FF D8`, so the two come out as one that
+  is neither); with 1 KiB or 8 KiB of junk in front, or joined inside a
+  picture, it refuses the stream (`magic: unsupported header: 5a5a5a5a`, the
+  first bytes of the stream in the error). oxrtc on the same shapes
+  (`tests/jpeg.rs`, `mjpeg_tests.rs`): byte for byte, exactly the cut picture
+  lost, both junk cases and the joined stream read with `#format=mjpeg` (1 KiB
+  without a hint), no byte of the stream in any error. MediaMTX 1.21.3 has no
+  raw TCP source and no HTTP ingest.
+
+## D256 - An ICE restart by PATCH, and a publisher that is silent is waited for (2026-12-30)
+
+Replaces the `501` of D23 (F11 WHIPE4).
+
+**Measured**: go2rtc 1.9.15 has no `PATCH` (`405`). MediaMTX 1.21.3 takes a
+fragment whose `a=ice-ufrag` differs from the offer's as a restart: it answers
+the offer again with the peer's new credentials and replies `200`
+`application/trickle-ice-sdpfrag`, `ETag: "<its new ufrag>"`, whatever
+`If-Match` says.
+
+**Decided**: the same, for viewers and publishers, on `/api/webrtc/<id>` and on
+MediaMTX's paths. str0m restarts ICE when it is offered new credentials, so the
+session keeps the offer it answered and answers it again; DTLS and SRTP go on.
+Better than MediaMTX: the credentials are checked (RFC 8839 `ice-char`s and
+lengths) before they are written into an SDP, restarts are bounded (64 a
+session), and the trickle bound starts again with each. `If-Match` is not read
+(a client that restarts sends `*`).
+
+A publisher's session no longer ends when str0m reports ICE disconnected: a
+camera whose network moved restarts, one that died is silent and ends at
+`webrtc.session_idle_timeout`. Takeover and `DELETE` end it at once, as before.
+Viewers' sessions end as before.
+
+A publisher's data channel line is answered refused (port 0, out of the bundle);
+MediaMTX (pion) accepts it, nothing in oxrtc reads one. A data channel that is
+the offer's first line is left accepted: the candidates are written under it.
+
+Changes if: a client needs the `If-Match` precondition, or one restarts more
+than 64 times in a session's life.

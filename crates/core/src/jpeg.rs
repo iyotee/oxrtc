@@ -205,6 +205,10 @@ impl Shape {
     }
 }
 
+/// The longest picture a source of Motion JPEG is read with: an HTTP webcam, a
+/// raw stream of pictures, FFmpeg's output.
+pub const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Why a byte stream of pictures cannot be read on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SplitError {

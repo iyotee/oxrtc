@@ -14,7 +14,7 @@ use futures_util::future::BoxFuture;
 use oxrtc_auth::jwt::jwks::MAX_DOCUMENT_BYTES;
 use oxrtc_auth::jwt::keyset::{KeySet, KeySetConfig, KeySetError, Source};
 use oxrtc_auth::jwt::{Config, JwtError, Verifier};
-use oxrtc_auth::transport::{HttpGet, HttpReply, HttpTransport, TransportError};
+use oxrtc_auth::transport::{HttpGet, HttpPost, HttpReply, HttpTransport, TransportError};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -84,6 +84,10 @@ async fn stand_in(identity: Arc<Identity>) -> u16 {
 struct Plain;
 
 impl HttpTransport for Plain {
+    fn post_json<'a>(&'a self, _: &'a HttpPost) -> BoxFuture<'a, Result<HttpReply, TransportError>> {
+        Box::pin(async { Err(TransportError::Protocol) })
+    }
+
     fn get<'a>(&'a self, request: &'a HttpGet) -> BoxFuture<'a, Result<HttpReply, TransportError>> {
         Box::pin(async move {
             let rest = request.url.strip_prefix("http://").ok_or(TransportError::BadUrl)?;
