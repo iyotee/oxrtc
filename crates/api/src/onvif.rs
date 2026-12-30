@@ -24,7 +24,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::any;
 use oxrtc_core::CancellationToken;
@@ -32,6 +33,7 @@ use tokio::net::TcpListener;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 
+use crate::OriginPolicy;
 use crate::counted::PeerAddr;
 use crate::listener::{ServeLimits, serve_with_limits};
 
@@ -159,6 +161,17 @@ where
         .layer(RequestBodyLimitLayer::new(MAX_ONVIF_BODY))
 }
 
+/// The cross-site rule of the device's own listener: no ONVIF client sends
+/// `Origin`, and a page of another server does not get to write here. On the
+/// API's listener the API's own rule (`api.origin`) is the one.
+async fn own_pages_only(request: Request, next: Next) -> Response {
+    let writes = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if writes && !OriginPolicy::SameHostAndPort.allows(request.headers()) {
+        return plain(StatusCode::FORBIDDEN, "origin not allowed\n");
+    }
+    next.run(request).await
+}
+
 /// The bounds of the device's own listener.
 pub fn listener_limits() -> ServeLimits {
     ServeLimits {
@@ -188,7 +201,8 @@ pub async fn serve_with_limits_of(
     limits: ServeLimits,
 ) -> io::Result<()> {
     let local = listener.local_addr().ok();
-    let router: Router =
-        routes(device_service, local).fallback(|| async { plain(StatusCode::NOT_FOUND, "not found\n") });
+    let router: Router = routes(device_service, local)
+        .layer(axum::middleware::from_fn(own_pages_only))
+        .fallback(|| async { plain(StatusCode::NOT_FOUND, "not found\n") });
     serve_with_limits(listener, router, cancel, limits).await
 }

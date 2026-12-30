@@ -77,6 +77,33 @@ async fn a_device_credential_in_authorization_is_handed_to_the_device_not_checke
     assert_eq!(reply.text(), "device /onvif/device_service 0 true");
 }
 
+/// A browser names the page that sends a request: another site's page does
+/// not get to write to the device with the credential the browser keeps, or
+/// to an open one. No ONVIF client sends `Origin`.
+#[tokio::test]
+async fn another_sites_page_may_not_post_to_the_device() {
+    let device = Arc::new(Echo::default());
+    let api = api(device.clone());
+    let cached = basic(USER, PASS);
+    let host = (header::HOST, b"cam.lan:1984".as_slice());
+    let evil = [host.clone(), (header::ORIGIN, b"http://evil.example".as_slice())];
+    let reply = api.send_with(Method::POST, "/onvif/device_service", Vec::new(), Some(&cached), &evil).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(device.seen.lock().unwrap().is_empty(), "the device is not told");
+    let own = [host, (header::ORIGIN, b"http://cam.lan:1984".as_slice())];
+    let reply = api.send_with(Method::POST, "/onvif/device_service", Vec::new(), None, &own).await;
+    assert_eq!(reply.status, StatusCode::OK);
+
+    let (addr, cancel, device) = standalone(oxrtc_api::onvif::listener_limits()).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = post("/onvif/device_service", "<x/>").replacen("\r\n", "\r\nOrigin: http://evil.example\r\n", 1);
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let answer = read_some(&mut stream).await;
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(device.seen.lock().unwrap().is_empty());
+    cancel.cancel();
+}
+
 #[tokio::test]
 async fn a_body_over_64_kib_is_refused_before_the_device_sees_it() {
     let device = Arc::new(Echo::default());
