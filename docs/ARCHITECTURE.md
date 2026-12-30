@@ -674,6 +674,10 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   read once for the MP4 sample entries (`oxrtc-mp4`) and for the WebRTC
   answer's `profile-id`, `tier-flag` and `level-id` (`oxrtc-webrtc`); the
   `mp4_writer` fuzz target checks the two readings agree.
+- **Recovery points** (`sei.rs`): whether an H.264 or H.265 SEI says a decoder
+  can start there (a stream refreshed a stripe at a time has no IDR), one rule
+  for the MPEG-TS access units (`oxrtc-mpegts`) and the bare byte streams
+  (`oxrtc-rawfmt`).
 - **The output memory budget** (`memory.rs`, `host_memory.rs`, D45): one
   `MemoryBudget` on the hub that every queue of an HTTP or WebSocket reader
   draws from (`ConsumerTag::pooled`), sized from what the host gives the
@@ -3026,7 +3030,13 @@ Where the servers listen beyond a plain port, and who a peer really is.
   chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
   never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
   is a session's half of it and `egress.rs` the packetizers and drop
-  policy both transports share.
+  policy both transports share. A publisher over UDP (F13S3, D240) uses the
+  same sockets and table: `udp/inbound.rs` takes its datagrams (source and
+  SSRC checked, counted for the receiver report, queued bounded), `udp/receive.rs`
+  sends it a report every 5 s, `recorder_udp.rs` is its session's half (the
+  registrations, the queue, one `oxrtc_depacketize::Reorder` per track) and
+  `recorder_dating.rs` places each track's first frame from the sender
+  reports of the publisher, UDP or TCP.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

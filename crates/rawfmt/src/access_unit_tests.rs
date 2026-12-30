@@ -198,3 +198,12 @@ fn a_poisoned_unit_is_dropped_at_its_end() {
     assert!(matches!(asm.finish(), Some(Finished::Over(_))));
     assert!(asm.finish().is_none());
 }
+
+#[test]
+fn emulation_prevention_bytes_do_not_hide_a_recovery_point() {
+    // A message of four bytes, `00 00 00 11`, written `00 00 03 00 11` on the
+    // wire, then the recovery point: sizes count the bytes of the payload, not
+    // of the escaped NAL unit.
+    let sei = [0x06, 0x05, 0x04, 0x00, 0x00, 0x03, 0x00, 0x11, 0x06, 0x01, 0xC4, 0x80];
+    assert_eq!(classify(Codec::H264, &sei), Class::Sei { boundary: true, recovery: true });
+}
