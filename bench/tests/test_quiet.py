@@ -5,10 +5,13 @@ Run: python -m unittest discover -s bench/tests   (from the repository root)
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BENCH = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BENCH))
@@ -93,6 +96,61 @@ class Where(unittest.TestCase):
         self.file.write_text("from-the-file\n", encoding="utf-8")
         self.assertEqual(quiet.hook_command(env={"OXRTC_BENCH_HOOK": "from-the-variable --x"}, hook_file=self.file),
                          ["from-the-variable", "--x"])
+
+
+class KeptLock(unittest.TestCase):
+    """A run longer than the lock's 90-minute stale rule stamps its own lock again (S01)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="quiet-keep-"))
+        self.lock = self.dir / "bench.lock"
+        self.said = []
+
+    def out(self, text, **_):
+        self.said.append(text)
+
+    def test_the_lock_file_is_named_or_found_beside_bench_lock_sh(self):
+        hook = ["bash", str(self.dir / "bench-lock.sh")]
+        self.assertEqual(quiet.lock_file(hook, {}), self.lock)
+        self.assertEqual(quiet.lock_file(hook, {"OXRTC_BENCH_LOCK_FILE": "x.lock"}), Path("x.lock"))
+        self.assertIsNone(quiet.lock_file(["bash", "other.sh"], {}))
+        self.assertIsNone(quiet.lock_file([], {}))
+
+    def test_a_held_lock_is_stamped_again_in_the_hooks_own_format(self):
+        self.lock.write_bytes(b"s/r1 100\n")
+        self.assertIsNone(quiet.renew(self.lock, "s/r1", 5000.9))
+        self.assertEqual(self.lock.read_bytes(), b"s/r1 5000\n")  # no CR: bash does arithmetic on the stamp
+        self.assertEqual(list(self.dir.iterdir()), [self.lock])
+
+    def test_another_holders_lock_is_left_alone(self):
+        self.lock.write_bytes(b"lane 100\n")
+        self.assertIn("held by lane", quiet.renew(self.lock, "s/r1", 5000))
+        self.assertEqual(self.lock.read_bytes(), b"lane 100\n")
+
+    def test_a_lock_removed_under_a_run_is_taken_again_and_said(self):
+        self.assertIn("removed", quiet.renew(self.lock, "s/r1", 5000))
+        self.assertEqual(self.lock.read_bytes(), b"s/r1 5000\n")
+
+    def hold(self, keep_s: float, seconds: float) -> None:
+        # the hook does nothing: the lock is written here as bench-lock.sh acquire would have
+        self.lock.write_bytes(b"s/r1 100\n")
+        env = {"OXRTC_BENCH_LOCK_FILE": str(self.lock)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(quiet, "RENEW_EVERY_S", 0.05):
+            with quiet.quiet_machine("s/r1", cmd=[sys.executable, "-c", "pass"], out=self.out, keep_s=keep_s):
+                time.sleep(seconds)
+
+    def test_a_long_run_keeps_its_lock_while_it_lasts(self):
+        self.hold(keep_s=60, seconds=0.5)
+        self.assertGreater(int(self.lock.read_bytes().split()[1]), 1_700_000_000)
+
+    def test_a_run_that_outlasts_its_time_stops_renewing_so_that_a_hung_run_goes_stale(self):
+        self.hold(keep_s=0.01, seconds=0.4)
+        self.assertEqual(self.lock.read_bytes(), b"s/r1 100\n")
+        self.assertTrue(any("no longer renewed" in line for line in self.said), self.said)
+
+    def test_no_time_to_keep_means_no_renewal(self):
+        self.hold(keep_s=0, seconds=0.3)
+        self.assertEqual(self.lock.read_bytes(), b"s/r1 100\n")
 
 
 if __name__ == "__main__":

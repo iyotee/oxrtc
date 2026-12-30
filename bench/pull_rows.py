@@ -49,6 +49,14 @@ LATENCY_ROWS = (
     ("latency_ms_mean", "glass-to-glass latency of a pulled camera (mean)", "ms", LOW, 1),
     ("latency_ms_p95", "glass-to-glass latency of a pulled camera (P95)", "ms", LOW, 1),
 )
+#: What loss costs the viewer (WR04): the worst wait, the waits over a second, the source pictures that never arrived,
+#: and (information) the share of the media's datagrams the relay dropped, equal for every contender.
+LOSS = (
+    ("longest_gap_ms", "longest wait between two pictures (the worst recovery)", "ms", LOW, 0),
+    ("freezes_1s", "waits over 1 s between two pictures, per viewer", "count", LOW, 1),
+    ("source_frames_skipped", "source pictures that never arrived", "frames", LOW, 1),
+    ("relay_lost_pct", "datagrams the relay dropped (camera server to contender)", "%", INFO, 2),
+)
 COST = (
     ("cpu_pct_core", "server tree CPU", "% of one core", LOW, 2),
     ("rss_mb", "server tree RSS (mean)", "MiB", LOW, 1),
@@ -70,6 +78,8 @@ def add_rows(metric, add, work_per_frame, recovery, syn: dict) -> None:
         if kind(sid) in LATENCY:
             groups.append(LATENCY_ROWS)
         groups.append(DELIVERY)
+        if kind(sid) == "04":
+            groups.append(LOSS)
         for group in groups:
             for key, label, unit, lower, digits in group:
                 metric(sid, key, label, unit, lower, digits)

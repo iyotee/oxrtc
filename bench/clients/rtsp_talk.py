@@ -62,6 +62,7 @@ class RtspTalker:
     password: str | None = None
     timeout: float = 10.0
     sock: socket.socket | None = None
+    query: str = ""  # the URL's "?...": go2rtc reads `backchannel=1` from DESCRIBE's request line, not from a header
     cseq: int = 0
     session: str | None = None
     frames: list[tuple[int, bytes]] = field(default_factory=list)
@@ -77,6 +78,7 @@ class RtspTalker:
         self.sock = socket.create_connection((parts.hostname, parts.port or 554), timeout=self.timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.base = f"rtsp://{parts.hostname}:{parts.port}{parts.path}"
+        self.query = f"?{parts.query}" if parts.query else ""
         return self
 
     def close(self) -> None:
@@ -217,7 +219,7 @@ class RtspTalker:
         headers = {"Accept": "application/sdp"}
         if backchannel or require:
             headers["Require"] = require or ONVIF
-        return self.request("DESCRIBE", headers=headers)
+        return self.request("DESCRIBE", self.base + self.query, headers=headers)
 
     def track_url(self, control: str) -> str:
         return control if control.startswith("rtsp://") else f"{self.base.rstrip('/')}/{control}"

@@ -17,7 +17,9 @@
 //! - [`jwt`]: JSON Web Token verification (signature, claims, key families,
 //!   and the JWKS fetched, kept and renewed: `jwt::keyset`);
 //! - [`transport`]: what the engine asks of the network, as a trait the binary
-//!   implements.
+//!   implements;
+//! - `testkit` (that feature only): the principals and the decision table the
+//!   tests of every listener reproduce.
 //!
 //! Nothing here opens a socket. A secret is never shown: every error names
 //! what is wrong and never quotes the text it read.
@@ -41,6 +43,8 @@ pub mod verify;
 pub mod fuzzing;
 #[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_names;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 
 pub use credential::{MAX_SECRET_BYTES, Options, Secret, SecretError, SecretKind};
 pub use hashing::{Ha1Algorithm, REALM};
