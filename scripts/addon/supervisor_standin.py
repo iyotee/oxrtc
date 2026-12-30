@@ -223,7 +223,9 @@ def main(argv: list[str] | None = None) -> int:
     if settings.get("camera_port"):
         import smoke_camera
 
-        smoke_camera.Camera(smoke_camera.sample()).start(settings["camera_port"])
+        picture = settings.get("camera_file")
+        bitstream = Path(picture).read_bytes() if picture else smoke_camera.sample()
+        smoke_camera.Camera(bitstream).start(settings["camera_port"])
     ingress = ingress_proxy.Ingress(app.ingress_token, (app.ip_address, app.ingress_port), settings.get("send_prefix", True))
     serve_in_background(ingress_proxy.Server(("0.0.0.0", INGRESS_PORT), ingress))
     print(f"stand-in: API on :80, Ingress on :{INGRESS_PORT} to {app.ip_address}:{app.ingress_port}", flush=True)
