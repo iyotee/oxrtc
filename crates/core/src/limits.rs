@@ -18,6 +18,10 @@ pub struct Limits {
     pub max_consumers_per_stream: usize,
     /// Largest frame accepted from a source.
     pub max_frame_bytes: usize,
+    /// Largest unit accepted on a data track (KLV, other metadata), refused
+    /// above with a counter: a data unit is never decoded by the core, only
+    /// queued, so it is bounded far below a picture.
+    pub max_data_unit: usize,
     /// What a live consumer's queue holds (a WebRTC viewer, a still): beyond
     /// it, frames are dropped and video resumes at a keyframe
     /// ([`crate::queue`]).
@@ -118,6 +122,7 @@ impl Default for Limits {
             max_tracks_per_source: 8,
             max_consumers_per_stream: 64,
             max_frame_bytes: 8 * 1024 * 1024,
+            max_data_unit: 64 * 1024,
             // 2 s: a viewer further behind is better served by the latest
             // keyframe. 8 MiB holds those 2 s of a 4K camera with room.
             live_queue: QueueBudget { max_bytes: 8 * 1024 * 1024, max_age: Duration::from_secs(2) },

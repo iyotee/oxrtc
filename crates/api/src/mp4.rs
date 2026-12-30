@@ -120,7 +120,11 @@ pub fn stream_wish(query: &str) -> Result<Wish, String> {
 /// `frame.mp4`'s wish: the picture alone, H.264 or H.265 (go2rtc's).
 fn frame_wish() -> Wish {
     Wish {
-        want: Want { video: MediaWant::OneOf(vec![Codec::H265, Codec::H264]), audio: MediaWant::Skip },
+        want: Want {
+            video: MediaWant::OneOf(vec![Codec::H265, Codec::H264]),
+            audio: MediaWant::Skip,
+            ..Want::default()
+        },
         hevc: HevcEntry::Hvc1,
         receivers: None,
     }

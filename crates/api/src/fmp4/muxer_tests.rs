@@ -34,6 +34,7 @@ fn every() -> Muxer {
     let want = Want {
         video: MediaWant::OneOf(vec![Codec::H265, Codec::H264]),
         audio: MediaWant::OneOf(vec![Codec::Pcma, Codec::Pcmu, Codec::L16]),
+        ..Want::default()
     };
     Muxer::new(want, HevcEntry::Hvc1)
 }
@@ -110,7 +111,7 @@ fn a_sound_from_before_the_socket_s_zero_is_left_out() {
 
 #[test]
 fn a_list_without_sound_gets_the_picture_alone() {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip, ..Want::default() };
     let mut muxer = Muxer::new(want, HevcEntry::Hvc1);
     let out = muxer.tracks(&list(vec![h264(), alaw()])).unwrap();
     assert_eq!(out[0], Out::Mime("video/mp4; codecs=\"avc1.64001e\"".into()));
@@ -121,7 +122,7 @@ fn a_list_without_sound_gets_the_picture_alone() {
 
 #[test]
 fn sound_alone_starts_at_once() {
-    let want = Want { video: MediaWant::Skip, audio: MediaWant::OneOf(vec![Codec::Pcma]) };
+    let want = Want { video: MediaWant::Skip, audio: MediaWant::OneOf(vec![Codec::Pcma]), ..Want::default() };
     let mut muxer = Muxer::new(want, HevcEntry::Hvc1);
     let out = muxer.tracks(&list(vec![alaw()])).unwrap();
     assert_eq!(out[0], Out::Mime("audio/mp4; codecs=\"flac\"".into()));
@@ -130,7 +131,7 @@ fn sound_alone_starts_at_once() {
 
 #[test]
 fn the_h265_entry_is_the_one_the_list_named() {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::Skip };
+    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::Skip, ..Want::default() };
     let mut muxer = Muxer::new(want.clone(), HevcEntry::Hev1);
     let out = muxer.tracks(&list(vec![h265()])).unwrap();
     let Out::Mime(mime) = &out[0] else { panic!("{out:?}") };
@@ -142,7 +143,11 @@ fn the_h265_entry_is_the_one_the_list_named() {
 
 #[test]
 fn a_stream_with_no_track_the_list_takes_is_codecs_not_matched() {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H265]), audio: MediaWant::OneOf(vec![Codec::Aac]) };
+    let want = Want {
+        video: MediaWant::OneOf(vec![Codec::H265]),
+        audio: MediaWant::OneOf(vec![Codec::Aac]),
+        ..Want::default()
+    };
     let mut muxer = Muxer::new(want, HevcEntry::Hvc1);
     assert_eq!(muxer.tracks(&list(vec![h264(), alaw()])), Err(MuxError::NoCodec));
     assert!(!muxer.started());
@@ -208,7 +213,11 @@ fn a_picture_the_writer_refuses_makes_the_next_ones_wait_for_a_keyframe() {
 }
 
 fn written<C: super::super::container::Container>(stall: i64) -> (Vec<(usize, u64)>, std::time::Duration) {
-    let want = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::OneOf(vec![Codec::Pcma]) };
+    let want = Want {
+        video: MediaWant::OneOf(vec![Codec::H264]),
+        audio: MediaWant::OneOf(vec![Codec::Pcma]),
+        ..Want::default()
+    };
     let mut muxer = super::MuxerOf::<C>::new(want, HevcEntry::Hvc1);
     let out = muxer.tracks(&list(vec![h264(), alaw()])).unwrap();
     let init = read_init(binary(&out[1])).unwrap();

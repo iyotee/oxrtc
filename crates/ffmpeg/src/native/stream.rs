@@ -43,7 +43,7 @@ pub(crate) async fn run(
         return Attempt::Ran(Err(SourceError::Declined(format!("native audio: no stream {name}"))));
     };
     drop(hub);
-    let want = Want { video: MediaWant::Skip, audio: audio.clone() };
+    let want = Want { video: MediaWant::Skip, audio: audio.clone(), ..Want::default() };
     let tag = ConsumerTag::new(CONSUMER_KIND).with_class(ConsumerClass::Recorder);
     let subscribed = tokio::select! {
         biased;

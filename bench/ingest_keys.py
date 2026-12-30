@@ -2,7 +2,8 @@
 
     ingest: [{protocol, cameras, per_camera, audio, suffix, partial}]
         cameras that PUBLISH into the server under test instead of being pulled by it. `protocol` is how
-        (`rtmp`; another protocol adds itself to PROTOCOLS and to cams/ingest.py). One FFmpeg a camera pushes
+        (`rtmp`, `rtsp` (ANNOUNCE/RECORD over TCP), `whip`; another protocol adds
+        itself to PROTOCOLS and to cams/ingest.py). One FFmpeg a camera pushes
         `per_camera` copies of it, to `camera_N<suffix>`, `camera_N<suffix>-2`, ... `audio` is the sound it
         pushes (aac, pcma, opus, none; the profile's by default). A camera is in one group at most.
         `partial: true` makes a server that refuses some publications a result (the tables count the ones that showed)
@@ -23,9 +24,10 @@ from __future__ import annotations
 import whip_keys
 
 #: The protocols a camera may publish with.
-PROTOCOLS = frozenset({"rtmp", "whip"})
+PROTOCOLS = frozenset({"rtmp", "rtsp", "whip"})
 #: The sounds FLV carries as FFmpeg writes it: G.711 at 16 kHz has no FLV form.
-AUDIOS = {"rtmp": frozenset({"aac", "pcma", "opus", "none"}), "whip": whip_keys.AUDIOS}
+AUDIOS = {"rtmp": frozenset({"aac", "pcma", "opus", "none"}), "rtsp": frozenset({"aac", "pcma", "pcma16", "opus", "none"}),
+          "whip": whip_keys.AUDIOS}
 TOOLS = frozenset({"ffprobe", "ffmpeg"})
 #: Readers' groups: the key and the feature a contender needs for it.
 READER_KEYS = {"rtmp": "rtmp-play", "flv": "flv"}

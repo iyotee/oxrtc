@@ -100,7 +100,7 @@ pub(crate) fn packets(item: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
 }
 
 /// The address to send to from a socket of the given family.
-fn target(v6_socket: bool, ip: IpAddr, port: u16) -> SocketAddr {
+pub(super) fn target(v6_socket: bool, ip: IpAddr, port: u16) -> SocketAddr {
     match ip.to_canonical() {
         IpAddr::V4(v4) if v6_socket => SocketAddr::new(IpAddr::V6(v4.to_ipv6_mapped()), port),
         other => SocketAddr::new(other, port),

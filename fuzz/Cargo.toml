@@ -848,6 +848,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtp_ingest"
+path = "fuzz_targets/rtp_ingest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "udp_datagram"
 path = "fuzz_targets/udp_datagram.rs"
 test = false
@@ -1004,6 +1011,13 @@ bench = false
 [[bin]]
 name = "rtmp_reject"
 path = "fuzz_targets/rtmp_reject.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsd_message"
+path = "fuzz_targets/wsd_message.rs"
 test = false
 doc = false
 bench = false
