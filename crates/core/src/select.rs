@@ -305,7 +305,7 @@ async fn prove(slot: &Slot, decisive: bool, deadline: Instant) -> Proof {
 /// Whether a source could still turn out to serve a kind of `want`: one that
 /// may offer it and has not shown its tracks yet.
 pub(crate) fn may_still_serve(stream: &Stream, want: &Want, feeds_transcode: bool) -> bool {
-    MediaKind::ALL.into_iter().any(|kind| {
+    MediaKind::WITH_DATA.into_iter().any(|kind| {
         let wish = want.get(kind);
         wish.is_wanted()
             && candidates(stream, kind, wish, feeds_transcode).iter().any(|candidate| {

@@ -73,34 +73,6 @@ pub(crate) trait Syntax: std::fmt::Debug + Send {
     fn missing(&self, au: &AuState) -> Vec<Bytes>;
 }
 
-/// Whether an SEI payload (after the NAL header) holds a recovery point
-/// message (type 6): H.264 D.1.1 and H.265 D.2.1 write it the same way.
-pub(crate) fn sei_recovery_point(body: &[u8]) -> bool {
-    let data = oxrtc_core::bits::rbsp(body);
-    let mut at = 0usize;
-    while data.len().saturating_sub(at) >= 2 {
-        let mut kind = 0usize;
-        while data.get(at) == Some(&0xFF) {
-            kind += 255;
-            at += 1;
-        }
-        kind += usize::from(data.get(at).copied().unwrap_or(0));
-        at += 1;
-        let mut size = 0usize;
-        while data.get(at) == Some(&0xFF) {
-            size += 255;
-            at += 1;
-        }
-        size += usize::from(data.get(at).copied().unwrap_or(0));
-        at += 1;
-        if kind == 6 {
-            return true;
-        }
-        at = at.saturating_add(size);
-    }
-    false
-}
-
 /// Times for the access units a PES gave none: the last step, kept.
 #[derive(Debug)]
 struct Infer {

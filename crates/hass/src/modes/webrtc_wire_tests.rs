@@ -92,11 +92,18 @@ fn what_is_too_big_or_odd_is_refused_or_dropped() {
 
 #[test]
 fn the_candidate_message_names_the_entity_the_session_and_the_first_line() {
-    let line = candidate_fields("camera.cam1", "SID", Some("candidate:1 1 udp 1 10.0.0.1 9 typ host"));
+    let line = candidate_fields("camera.cam1", "SID", "0", Some("candidate:1 1 udp 1 10.0.0.1 9 typ host"));
     assert_eq!(
         line,
         json!({"entity_id":"camera.cam1","session_id":"SID",
             "candidate":{"candidate":"candidate:1 1 udp 1 10.0.0.1 9 typ host","sdpMid":"0","sdpMLineIndex":0}})
     );
-    assert_eq!(candidate_fields("camera.cam1", "SID", None)["candidate"]["candidate"], "");
+    assert_eq!(candidate_fields("camera.cam1", "SID", "0", None)["candidate"]["candidate"], "");
+}
+
+#[test]
+fn the_bundle_mid_is_the_offers_first_one_and_zero_when_it_names_none() {
+    assert_eq!(bundle_mid("v=0\r\nm=video 9 X 96\r\na=mid:x7K\r\nm=audio 9 X 111\r\na=mid:Qp2\r\n"), "x7K");
+    assert_eq!(bundle_mid("v=0\r\n"), "0");
+    assert_eq!(bundle_mid("v=0\r\na=mid:\r\n"), "0");
 }

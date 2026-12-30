@@ -9,13 +9,12 @@
 
 use bytes::{BufMut, Bytes, BytesMut};
 use oxrtc_core::Codec;
+use oxrtc_core::sei::has_recovery_point;
 
 /// The most NAL units an access unit may hold.
 pub(crate) const MAX_NALS: usize = 4096;
 /// The longest parameter set kept: a bigger one is not one.
 pub(crate) const MAX_PARAM_BYTES: usize = 4096;
-/// The SEI messages looked at for a recovery point.
-const SEI_MESSAGES: usize = 8;
 
 /// Which parameter set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,37 +84,6 @@ fn classify_h265(nal: &[u8], b0: u8, b1: u8) -> Class {
         41..=44 | 48..=55 => Class::Skip { boundary: true },
         _ => Class::Skip { boundary: false },
     }
-}
-
-/// Whether a SEI's payload (after the NAL header) carries a recovery point
-/// message (payload type 6, in H.264 D.1.8 and H.265 D.2.8): a stream that
-/// refreshes its pictures a stripe at a time has no IDR picture, and this is
-/// where it can be joined.
-fn has_recovery_point(payload: &[u8]) -> bool {
-    let mut at = 0;
-    for _ in 0..SEI_MESSAGES {
-        let read = |at: &mut usize| -> Option<usize> {
-            let mut total = 0usize;
-            loop {
-                let byte = *payload.get(*at)?;
-                *at += 1;
-                total = total.checked_add(usize::from(byte))?;
-                if byte != 0xff {
-                    return Some(total);
-                }
-            }
-        };
-        let Some(kind) = read(&mut at) else { return false };
-        let Some(size) = read(&mut at) else { return false };
-        if kind == 6 {
-            return true;
-        }
-        at = at.saturating_add(size);
-        if at >= payload.len() {
-            return false;
-        }
-    }
-    false
 }
 
 /// An access unit being made.
