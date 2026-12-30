@@ -3592,7 +3592,7 @@
       "properties": {
         "hls_allow_private_targets": {
           "default": false,
-          "description": "an HLS playlist may name a target in a more private network than itself (a public playlist that names a LAN, loopback, link-local or cloud-metadata address); `false` refuses it, `#allow_private` on one source lifts it for that source, and this server's own listeners stay refused either way",
+          "description": "an HLS playlist may name a target in a more private network than itself",
           "type": "boolean"
         },
         "max_listeners": {
