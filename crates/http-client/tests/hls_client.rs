@@ -17,7 +17,7 @@ use url::Url;
 fn client_with(source: &str, header: Duration, budget: Budget, check: Option<UrlCheck>) -> Client {
     let factory = HttpFactory::new(HttpClientConfig::default());
     let spec = SourceSpec::parse(source).unwrap();
-    factory.client(&spec, ClientOptions { budget, header_timeout: header }, check).unwrap()
+    factory.client(&spec, ClientOptions { budget, header_timeout: header, ..ClientOptions::default() }, check).unwrap()
 }
 
 fn client(source: &str) -> Client {

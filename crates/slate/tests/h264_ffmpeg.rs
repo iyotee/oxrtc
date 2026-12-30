@@ -17,7 +17,10 @@ use oxrtc_slate::canvas::{Canvas, Rgb};
 use oxrtc_slate::h264::picture::{encode_idr, encode_skip};
 use oxrtc_slate::h264::{H264Slate, Params, SpsInfo};
 
-const TIMEOUT: Duration = Duration::from_secs(120);
+#[path = "support/h264.rs"]
+mod support;
+
+use support::{TIMEOUT, annexb, avcc_nals, decode, visible};
 
 /// The NAL units of an Annex B stream (header byte included).
 fn split_annexb(data: &[u8]) -> Vec<Vec<u8>> {
@@ -38,27 +41,6 @@ fn split_annexb(data: &[u8]) -> Vec<Vec<u8>> {
             end -= 1;
         }
         out.push(data[start..end].to_vec());
-    }
-    out
-}
-
-fn annexb(nals: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for nal in nals {
-        out.extend_from_slice(&[0, 0, 0, 1]);
-        out.extend_from_slice(nal);
-    }
-    out
-}
-
-/// The NAL units of one length-prefixed access unit.
-fn avcc_nals(data: &[u8]) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at + 4 <= data.len() {
-        let len = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
-        out.push(data[at + 4..at + 4 + len].to_vec());
-        at += 4 + len;
     }
     out
 }
@@ -115,46 +97,6 @@ async fn probe(file: &Path) -> String {
     let mut lines: Vec<&str> = out.lines().collect();
     lines.sort_unstable();
     lines.join(" ")
-}
-
-/// Decodes `file` (Annex B) to raw 4:2:0 pictures, failing on any message.
-async fn decode(dir: &Path, file: &Path) -> Vec<u8> {
-    let ffmpeg = tools::ffmpeg().unwrap();
-    let out = dir.join("decoded.yuv");
-    let (input, output) = (file.to_str().unwrap().to_owned(), out.to_str().unwrap().to_owned());
-    let args = [
-        "-v",
-        "error",
-        "-xerror",
-        "-i",
-        &input,
-        "-fps_mode",
-        "passthrough",
-        "-pix_fmt",
-        "yuv420p",
-        "-f",
-        "rawvideo",
-        "-y",
-        &output,
-    ];
-    let (ok, _, err) = tools::run(&ffmpeg, &args, TIMEOUT).await;
-    assert!(ok && err.trim().is_empty(), "ffmpeg decode: {err}");
-    std::fs::read(&out).unwrap()
-}
-
-/// The visible part of `canvas` as one raw 4:2:0 picture.
-fn visible(canvas: &Canvas) -> Vec<u8> {
-    let (w, h, stride) = (canvas.width(), canvas.height(), canvas.coded_width());
-    let mut out = Vec::new();
-    for y in 0..h {
-        out.extend_from_slice(&canvas.luma()[y * stride..y * stride + w]);
-    }
-    for plane in [canvas.cb(), canvas.cr()] {
-        for y in 0..h / 2 {
-            out.extend_from_slice(&plane[y * stride / 2..y * stride / 2 + w / 2]);
-        }
-    }
-    out
 }
 
 /// A canvas with a coloured background, text, and rectangles that start and

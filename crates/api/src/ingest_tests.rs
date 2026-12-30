@@ -40,6 +40,38 @@ fn the_end_of_the_body_is_a_success_and_a_foreign_body_is_not() {
 }
 
 #[test]
+fn the_documents_name_the_formats_a_push_is_read_in() {
+    let registry = readers();
+    let read = [
+        (Format::MpegTs { stride: 188 }, "MPEG-TS"),
+        (Format::H264, "H.264"),
+        (Format::H265, "H.265"),
+        (Format::Adts, "ADTS"),
+        (Format::Wav, "WAV"),
+    ];
+    // A reader that arrives for one of these moves it to the list above, here
+    // and in the two documents.
+    let refused = [(Format::Flv, "FLV"), (Format::Y4m, "Y4M"), (Format::Mjpeg, "Motion JPEG")];
+    let openapi = include_str!("openapi.yaml");
+    let summary = openapi.lines().find(|line| line.contains("Any format this build reads")).unwrap();
+    let (taken, rest) = summary.split_once("; FLV").unwrap();
+    let not_taken = format!("FLV{}", rest.split_once("refused 415").unwrap().0);
+    let api = include_str!("../../../docs/API.md").replace("\r\n", "\n");
+    let section = api.split_once("### `POST /api/stream`\n").unwrap().1;
+    let (api_taken, api_rest) = section.split_once(" FLV, ").unwrap();
+    for (format, name) in read {
+        assert!(registry.has(&format), "{name} is documented as read");
+        assert!(taken.contains(name), "openapi.yaml: {name}");
+        assert!(api_taken.contains(name), "API.md: {name}");
+    }
+    for (format, name) in refused {
+        assert!(!registry.has(&format), "{name} is read now: say so in openapi.yaml and API.md");
+        assert!(not_taken.contains(name), "openapi.yaml refuses {name}");
+    }
+    assert!(api_rest.split_once("refused `415`").is_some());
+}
+
+#[test]
 fn the_readers_take_transport_streams_and_bitstreams() {
     let registry = readers();
     assert!(registry.has(&Format::MpegTs { stride: 188 }));

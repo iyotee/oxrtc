@@ -39,11 +39,11 @@ oxrtc-onvif-client = { path = "../../crates/onvif-client" }
 # oxrtc as an ONVIF device on `/onvif/` (F18 stream C, D199).
 oxrtc-onvif-server = { path = "../../crates/onvif-server" }
 oxrtc-rawnet = { path = "../../crates/rawnet" }
-oxrtc-rtmp = { path = "../../crates/rtmp" }
 # The sound a microphone or a file sends to a camera's speaker, turned into
 # what the speaker takes: the hub's talk adapter (F12A2, D207).
 oxrtc-talk.workspace = true
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
+oxrtc-rtmp = { path = "../../crates/rtmp" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 # The slate of an always-available stream (F24P2): its picture and its silence.
 oxrtc-slate.workspace = true

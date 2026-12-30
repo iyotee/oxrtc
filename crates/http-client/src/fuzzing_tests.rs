@@ -177,6 +177,44 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases() / 10))]
+
+    #[test]
+    fn any_bytes_keep_the_address_policys_decisions_consistent(data in prop::collection::vec(any::<u8>(), 0..160)) {
+        prop_assert_eq!(hls_target_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn every_spelling_of_an_address_keeps_its_class(
+        head in prop::collection::vec(any::<u8>(), 21),
+        text in "[0-9a-fxA-FX.:\\[\\]]{1,40}",
+    ) {
+        let mut data = head;
+        data.extend_from_slice(text.as_bytes());
+        prop_assert_eq!(hls_target_bytes(&data), Ok(()));
+    }
+}
+
+/// Spellings of loopback and of the metadata address, and the policy's own
+/// listener, go through the harness.
+#[test]
+fn the_address_policys_known_cases_pass_the_harness() {
+    for (v4, text, flags) in [
+        ([127, 0, 0, 1], "2130706433", 0u8),
+        ([169, 254, 169, 254], "0xa9.0xfe.0xa9.0xfe", 1),
+        ([10, 0, 0, 1], "[::ffff:7f00:1]", 2),
+        ([0, 0, 0, 0], "localhost.", 3),
+        ([8, 8, 8, 8], "ｌｏｃａｌｈｏｓｔ", 0),
+    ] {
+        let mut data = vec![0u8; 16];
+        data.extend_from_slice(&v4);
+        data.push(flags);
+        data.extend_from_slice(text.as_bytes());
+        hls_target_bytes(&data).unwrap();
+    }
+}
+
 /// Every seed of `fuzz/seeds/hls_http_head/` passes the harness.
 #[test]
 fn hls_seeds_replay() {

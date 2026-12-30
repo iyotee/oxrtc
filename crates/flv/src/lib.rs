@@ -40,4 +40,6 @@ pub use reader::TagDemuxer;
 pub mod fuzzing;
 
 #[cfg(test)]
+mod fuzzing_flv_tests;
+#[cfg(test)]
 mod fuzzing_tests;

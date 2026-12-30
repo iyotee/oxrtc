@@ -42,7 +42,7 @@ fn encoded_and_read_back_as_mediamtx_names_them() {
         let path = template.encode("cam", start, &east(offset)).unwrap();
         assert_eq!(below(&template, &path), want);
         let back = template.decode(&path, &east(offset)).unwrap();
-        assert_eq!(back, SegmentName { stream: "cam".to_owned(), start }, "{want}");
+        assert_eq!(back, SegmentName { stream: "cam".to_owned(), start, offset_s: offset }, "{want}");
     }
 }
 
@@ -214,7 +214,8 @@ fn round_trips(format: &str, platform: Platform, name: &str, seconds: u64, micro
         assert!(!platform.misreads(part.to_str().unwrap()), "{path:?}");
     }
     let start = if format.contains("%f") { start } else { at(seconds, 0) };
-    assert_eq!(template.decode(&path, &zone), Some(SegmentName { stream: name.to_owned(), start }), "{path:?}");
+    let want = SegmentName { stream: name.to_owned(), start, offset_s: offset };
+    assert_eq!(template.decode(&path, &zone), Some(want), "{path:?}");
 }
 
 proptest! {

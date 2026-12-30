@@ -484,7 +484,7 @@ log:
 | `api.base_path` | path | none | `/`, then segments of letters, digits and `- . _ ~`; 128 bytes at most; a trailing `/` is dropped | every route and page under this prefix (go2rtc's key): `/rtc` serves `/rtc/api/streams`, `/rtc/`, `/rtc/api/webrtc`; a path outside it is `404`; the prefix alone is redirected to itself with a slash. A WHEP answer's `Location` carries it after the proxy's own `X-Forwarded-Prefix` (D62) |
 | `api.trusted_proxies` | address or list | none | an address or a network (`192.168.1.5`, `10.0.0.0/8`, `fd00::/8`); 64 at most | MediaMTX's `apiTrustedProxies`: the peers whose `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) names the client behind them. The client is the right-most hop of the chain that is not itself a trusted proxy; the limits (WebRTC, HLS, MP4 and WebSocket slots, failed logins), the consumer listing and the logs then count it, not the proxy. From any other peer the headers are never read: a client cannot pose as another by writing one |
 | `api.max_streams` | count | `512` | 1 and up | streams at once, from the file and the API together; one more is refused |
-| `api.max_dynamic_streams` | count | `256` | 0 to 65536 | streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file |
+| `api.max_dynamic_streams` | count | `256` | 0 to 65536 | streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused (`503`); `0` serves no name that is not written in the file |
 | `api.max_consumers_per_stream` | count | `64` | 1 and up | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`) |
 | `api.max_frame_mib` | MiB | `8` | 1 to 4096 | the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there |
 | `api.gop_cache_mib` | MiB | `8` | 1 to 4096 | the current group of pictures kept per source: what a new viewer starts from at once and what a viewer's keyframe request is answered with. A longer group is not cached and the log says so once (8 MiB is a 6 s group at about 10.6 Mbit/s) |
@@ -503,13 +503,13 @@ log:
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
 | `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
 | `api.allow_talk` | true/false | `true` | | a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`), and `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them, naming this key; the listing `GET /api/talk` always answers. Sounds (F12C2): `403` naming this key. The reason a page is told (F12B2) is `talking is switched off (api.allow_talk)`: the page's other lines are answered as without it, and `/api/ws` tells the page in a `talk` message. Read at every offer: a reload applies it to the next page, and a page already talking goes on. `webrtc.allow_microphone: false` is the same switch on the WebRTC side (read at the start); either one refuses the line. go2rtc has no such key (a page may always talk to a camera that has a speaker) |
-| `api.allow_ingest` | true/false | `false` | | (oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request: a reload applies it to the next push, and a push already open goes on. The sender needs the API's credential like every write route, and (with scoped credentials) a grant that may publish to `dst` |
-| `api.ingest_max_mbit` | number | `100` | 1 to 10000 | (oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest |
+| `api.allow_ingest` | true/false | `false` | | (oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push feeds the stream until its body ends, as one more source after the stream's own: a camera that answers keeps its readers (as go2rtc's), so a stream meant for pushes is declared with no source. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request: a reload applies it to the next push, and a push already open goes on. The sender needs the API's credential like every write route, and (with scoped credentials) a grant that may publish to `dst` |
+| `api.ingest_max_mbit` | number | `100` | 1 to 10000 | (oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut; a sender that was quiet may write one second's worth at once, no more. go2rtc and MediaMTX bound no ingest |
 | `api.max_ingests` | count | `8` | 1 to 256 | (oxrtc only, F14 TSOUT3) HTTP ingests open at once, every address together; one more is refused `503` |
 | `api.max_ingests_per_ip` | count | `2` | 1 to 64 | (oxrtc only, F14 TSOUT3) HTTP ingests one address keeps open at once; one more is refused `503` |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
-| `api.mediamtx_routes` | true/false | `true` | | serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{"status":"error","error":"..."}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only |
+| `api.mediamtx_routes` | true/false | `true` | | serves MediaMTX's WebRTC URL layout on the API's listener: `POST /<name>/whip` and `/<name>/whep` with their session resources, `GET /<name>/index.m3u8` (HLS; these take a name with slashes), and the pages `/<name>/` (player) and `/<name>/publish` (the browser as a camera), behind the API's credential, in MediaMTX's `{"status":"error","error":"..."}` wording; `false` answers `404` there. A stream named like another route (`api`, `ui`, `stream`, ...) is reached through `/api/webrtc` only |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 | `api.rtsp_to_web` | true/false | `true` | | serves RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, [API.md](API.md#rtsptoweb-routes)) for the programs written against it (the client library of Home Assistant's `rtsp_to_webrtc`); `false` answers `404` there. go2rtc answers a slice of it always |
 | `api.rtsp_to_web_max` | number | `16` | 1 to 1024 | streams the RTSPtoWeb routes may make at once (they never count a stream of the operator's); one more is refused `429`; every one also counts against `api.max_streams` |
@@ -658,6 +658,36 @@ webrtc:
       username: AUTH_SECRET
       credential: "the static-auth-secret of the TURN server"
 ```
+
+## `rtmp:` - the RTMP server
+
+The listener of RTMP (go2rtc's `rtmp.listen`, with the bounds oxrtc puts on it). **It is off
+until `rtmp.listen` gives an address**, as in go2rtc; MediaMTX listens on `:1935` by default.
+`rtmp: false`, MediaMTX's way of saying so, is read as no listener.
+
+**What it serves today**: the handshake and the `connect` of a client, which is listed and
+counted. A `publish` and a `play` are both refused by name (`NetStream.Publish.Failed`,
+`NetStream.Play.Failed`), and no credential is asked: publishing and playing, with their
+authentication, are later steps (see [ROADMAP.md](ROADMAP.md)).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `rtmp.listen` | address | none | `:1935`, `127.0.0.1:1935`, `[::1]:1935` | where the listener is; empty, there is none |
+| `rtmp.max_connections` | count | `256` | 1 and up | (**oxrtc only**) connections held at once, every address together; one more takes the place of a connection still in its handshake after a second, else it is closed |
+| `rtmp.max_connections_per_ip` | count | `128` | 1 and up | (**oxrtc only**) connections one address holds (an IPv6 `/64` is one address) |
+| `rtmp.handshake_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) the whole handshake, however slowly its bytes come |
+| `rtmp.read_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) from the handshake to a `publish` or a `play`, whatever else the client keeps sending |
+| `rtmp.write_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) one write to a client that does not read |
+| `rtmp.max_message_mib` | MiB | `absent` | 1 to 16 | (**oxrtc only**) the longest message of a publisher (default: `api.max_frame_mib`). Before `publish` a connection is held to 64 KiB, whatever this says |
+| `rtmp.queue_max_mib` | MiB | the live readers' | 1 to 4096 | (**oxrtc only**) a player's queue; read once playing is served |
+| `rtmp.queue_max_seconds` | seconds | the live readers' | 1 to 3600 | (**oxrtc only**) how old the oldest item of that queue may be; read once playing is served |
+| `rtmp.create_streams` | boolean | `false` | `true` or `false` | (**oxrtc only**) whether publishing to a name nobody configured makes the stream; read once publishing is served |
+| `rtmp.override_publisher` | boolean | `true` | `true` or `false` | (**oxrtc only**) whether a new publisher takes the place of the one a stream has (MediaMTX's `overridePublisher`); read once publishing is served |
+
+A message longer than the bound is read past and not kept; 64 chunk streams per connection are
+the most. None of the three timeouts and two caps exists in go2rtc 1.9.15, which holds 600 silent
+connections of one address; MediaMTX 1.21.3 closes a silent or unpublished connection after 10 s
+and caps no number. `GET /api` reports the listener as `"rtmp": {"listen": ...}`.
 
 ## `streams:` - the cameras
 
@@ -883,15 +913,20 @@ recorded unless `record.enabled` is `true`, and then only the streams
 and a stream made only from other streams of this server is left out of `*`
 (it would be recorded twice). A recorder that falls behind loses frames,
 counted, and resumes at a keyframe; it never costs memory without bound.
-The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
-a segment is one file, named by `record.path` at the wall time of its first
+The server records fragmented MP4 (`record.format: fmp4`, F19W2, D206) or
+MPEG-TS (`record.format: mpegts`, F19W3, D249) as files: a segment is one file, named by `record.path` at the wall time of its first
 sample, made when its first part is written and never overwriting a file of the
 same name (the name moves on by a microsecond, or a second where the template
-has no `%f`); its header carries the run and the segment's number as MediaMTX's
-does and the duration once the segment is complete. A bad `record.path`
+has no `%f`); a fragmented MP4 header carries the run and the segment's number
+as MediaMTX's does and the duration once the segment is complete. An MPEG-TS
+segment (`.ts`) starts with the program tables and a keyframe, so it plays alone
+(FFmpeg, VLC, a browser through hls.js), and the segments of one run are one
+stream (times and continuity counters go on), so they can be put end to end
+(`ffmpeg -i "concat:a.ts|b.ts"`). It takes H.264, H.265, AAC and Opus; another
+track (G.711, Motion JPEG) is left out, named once in the log, and a stream with
+none of these is not recorded (state `unsupported`). A bad `record.path`
 (no `%path`, no time, a root that is not a directory) stops the server at start,
-naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
-a recorder with that format reports the failure and retries. The `record.*`
+naming the key. The `record.*`
 keys are read at start: a change in the file is reported as pending a restart.
 
 | Key | Type | Default | Range | What it does |
@@ -1038,8 +1073,8 @@ and `image` with both, as in MediaMTX). An error names the key and never the val
 | `always_available.clock` | true/false | `true` | | a second line with the time the source has been away, updated each second |
 | `always_available.background` | colour | `#202020` | `#rrggbb`, quoted | the picture's background |
 | `always_available.foreground` | colour | `#e0e0e0` | `#rrggbb`, quoted | the text's colour |
-| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key |
-| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file` |
+| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key. **Not played yet (F24 G6): a stream that asks for it has no slate, said once in the log** |
+| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file`. **Not shown yet (F24 G7): a stream that asks for it has no slate, said once in the log** |
 
 MediaMTX's four path keys map one to one: `alwaysAvailable: yes` is an entry of `streams`,
 `alwaysAvailableTracks` is `tracks` (its own spellings are read as they are), `alwaysAvailableFile` is
@@ -1198,13 +1233,14 @@ unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
 `rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp)),
 and so do `udp://` and `udp+mpegts://` ([SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts));
-the other sockets of the family follow. The two keys are read, bounded and
+the other sockets of the family follow. The keys are read, bounded and
 refused out of range, and the listening sources take their buffer and their
 slot from them.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
 | `sources.udp_read_buffer_kib` | KiB | `4096` | 0 to 262144 | the receive buffer asked for each UDP listener: 4 MiB holds about 1.6 s of a 20 Mbit/s stream while the server is busy elsewhere. `0` leaves the operating system's (MediaMTX's default, 208 KiB on Linux, 64 KiB on Windows). The size the system granted is read back and a warning names both when it holds less than asked (Linux caps the ask at `net.core.rmem_max` and reports twice what it holds, which is halved before it is compared: raise that limit, or the buffer stays at its value). The buffer is the system's, not the process's: its worst case, with every listener flooded, is this key times `sources.max_listeners` (256 MiB at the defaults) |
+| `sources.hls_allow_private_targets` | bool | `false` | `true`, `false` | (**oxrtc only**, D238) an HLS playlist may name a target in a more private network than itself: a playlist read from a public address that names a LAN, loopback, link-local (169.254.169.254, the cloud metadata address) or this server's own listener is refused with `target in a more private network than the playlist (<class>)`. Neither go2rtc 1.9.15 nor MediaMTX 1.21.3 guards the URLs a playlist names. A source says `#allow_private` for itself; the source's own URL is never refused, and this server's own API, RTSP and WebRTC ports stay refused on any setting unless the playlist is itself on loopback |
 | `sources.max_listeners` | count | `64` | 1 to 1024 | listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does. A listener holds its port whether or not a sender sends, so an unbounded list of them would bind every port of the host |
 
 A UDP listener never sends, so it cannot be used to amplify; it has no
@@ -1221,6 +1257,7 @@ port, as with MediaMTX: name the address the sender uses where that matters.
 sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
+  hls_allow_private_targets: false   # an HLS playlist may not point inward
 ```
 
 ## `playback:` - recordings over HTTP (F19)
@@ -1292,12 +1329,12 @@ plaintext, as go2rtc keeps them: restrict the file's permissions.
 |---|---|---|---|---|
 | `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (`disabled`, `warning` and `none` too) | the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log`, and what passes the level is all it holds, as go2rtc's ring |
 | `log.<module>` | string | none | a level, as `log.level`; the module is one of the table below | one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's. At most 64 entries, a name of 1 to 32 of `a-z0-9_`. A name that is not a module is said in the log with the table (`log.apii is not a module: api, app, ...`) and ignored; a level that is not one is said, and `log.level` applies to that module. The dependencies that flood at debug (the WebRTC stack, the HTTP stack) stay capped at `info` whatever their module's level. Applied with the rest of the file at every start, and again at a restart |
-| `log.format` | string | empty | `text`, `color`, `json`, `jsonl` or empty | the console's layout. Empty is `color` where standard output is a terminal, `NO_COLOR` is unset and (on Windows) `WT_SESSION` or `TERM` is set, `text` otherwise (a pipe, a file, the service); a named format is taken whatever the output. `text` is go2rtc's line, `15:04:05.000 INF [rtsp] listen addr=127.0.0.1:8554` (the level is the second word: openIVR parses it); `color` is the same painted as go2rtc's (time dark grey, level green for info, yellow for warn, red for error and blue for trace, debug unpainted, the message bold, field names cyan); `json` is go2rtc's zerolog line, `{"level":"info","addr":"127.0.0.1:8554","time":1797266188429,"module":"rtsp","message":"[rtsp] listen"}`, with one key more, `module`, after `time` (a field named `level`, `time`, `message` or `module` is written `field_level`...; a name written twice keeps its first value); `jsonl` is MediaMTX's structured line, `{"timestamp":"2026-12-14T17:36:28.429+01:00","level":"INF","message":"[RTSP] listen addr=127.0.0.1:8554"}`, so a Loki or Logstash pipeline written for MediaMTX reads it unchanged (`DEB`, `INF`, `WAR`, `ERR`, and `TRC` for oxrtc's own trace; the fields follow the message as `key=value`). Every layout is one line, a control character is a space, a message is cut at 2 KiB, a value at 256 bytes, a line carries 16 fields, and what `GET /api/log` hides of a credential is hidden here too. `GET /api/log` keeps its JSON lines whatever the console says. An unknown name is said in the log (and refused by a reload) and the empty value stands |
+| `log.format` | string | empty | `text`, `color`, `json`, `jsonl` or empty | the console's layout. Empty is `color` on a destination that is a terminal (`stdout` or `stderr`, each asked for itself) with `NO_COLOR` unset and (on Windows) `WT_SESSION` or `TERM` set, and `text` on every other one (a pipe, a file, the service), in the same run; a named format is taken whatever the output. `text` is go2rtc's line, `15:04:05.000 INF [rtsp] listen addr=127.0.0.1:8554` (the level is the second word: openIVR parses it); `color` is the same painted as go2rtc's (time dark grey, level green for info, yellow for warn, red for error and blue for trace, debug unpainted, the message bold, field names cyan); `json` is go2rtc's zerolog line, `{"level":"info","addr":"127.0.0.1:8554","time":1797266188429,"module":"rtsp","message":"[rtsp] listen"}`, with one key more, `module`, after `time` (a field named `level`, `time`, `message` or `module` is written `field_level`...; a name written twice keeps its first value); `jsonl` is MediaMTX's structured line, `{"timestamp":"2026-12-14T17:36:28.429+01:00","level":"INF","message":"[RTSP] listen addr=127.0.0.1:8554"}`, so a Loki or Logstash pipeline written for MediaMTX reads it unchanged (`DEB`, `INF`, `WAR`, `ERR`, and `TRC` for oxrtc's own trace; the fields follow the message as `key=value`). Every layout is one line, a control character is a space, a message is cut at 2 KiB, a value at 256 bytes, a line carries 16 fields, and what `GET /api/log` hides of a credential is hidden here too. `GET /api/log` keeps its JSON lines whatever the console says. An unknown name is said in the log (and refused by a reload) and the empty value stands |
 | `log.time` | string | the format's own | `UNIXMS`, `UNIXMICRO`, `UNIXNANO`, `RFC3339` or empty (any case) | what a line's time is. Absent: `HH:MM:SS.mmm` local for `text` and `color`, `UNIXMS` for `json`; `jsonl` always has RFC 3339. A number is milliseconds, microseconds or nanoseconds since the epoch (a JSON number, in `text` the first word); `RFC3339` is `2026-12-14T17:36:28.429+01:00` with the zone's offset (`Z` for UTC; go2rtc 1.9.15 writes the literal `RFC5559` for this value, its option being a Go layout). Empty is no time at all, as go2rtc's. An unknown value is said in the log and the default stands |
-| `log.output` | string | absent | `stdout`, `stderr`, `file`, `file:<path>` or empty | go2rtc's single destination. Absent (and no `log.destinations`) is `stdout`. `file` writes to `log.file`, `file:<path>` to that path (a Windows drive letter is part of the path). Empty is no sink: only the ring `GET /api/log` answers keeps the lines. Given together with `log.destinations`, the log goes to both. An unknown value is said in the log and refused by a reload; if none is left the log goes to standard output rather than nowhere |
+| `log.output` | string | absent | `stdout`, `stderr`, `file`, `file:<path>` or empty | go2rtc's single destination. Absent (and no `log.destinations`) is `stdout`. `file` writes to `log.file`, `file:<path>` to that path (a Windows drive letter is part of the path). Empty is no sink: only the ring `GET /api/log` answers keeps the lines. Given together with `log.destinations`, the log goes to both. An unknown value is said in the log and refused by a reload; if none is left the log goes to standard output rather than nowhere. At exit, a destination that takes nothing (a pipe nobody reads) is waited for 2 s and left: a stop request always ends the process. |
 | `log.destinations` | list | absent | `stdout`, `stderr`, `file` | MediaMTX's list (`logDestinations`), at most 16. Each destination has its own queue and writer thread, so a file on a stuck disk never starves standard output, and none of them ever blocks a request (a full queue drops the line and the next line written says how many were lost). An empty list is no sink. A repeated name is one sink. `syslog` and `journald` are not destinations yet and are said as unknown |
 | `log.file` | string | `oxrtc.log` | a path | the file of the `file` destination, relative to the working directory (as go2rtc's `go2rtc.log` and MediaMTX's `mediamtx.log`). Opened for append, created with mode 0640 on Unix and with share-delete on Windows (a log shipper can read it and a rotating tool can rename it while it is open); the directory is made if it is missing, one level deep. **A file that cannot be opened refuses the start** (exit 1, the path named; MediaMTX does the same, go2rtc silently keeps no file) and a reload to such a file fails and keeps the sinks that run. The path comes from the configuration only, never from the API |
-| `log.file_max_mib` | integer | `0` | `0` to `4096` | the size at which the file is rotated; `0` never (both references never rotate). At the limit the file is closed, `oxrtc.log.N` renamed up (`.1` is the newest, logrotate's names), the oldest beyond `log.file_keep` removed and a new file opened, in the writer thread and on Windows too (MediaMTX documents `logrotate` with `copytruncate`, which loses lines and does not exist on Windows). A rotation that is refused (a reader without share-delete holds a file) writes on to the current file, says so once a minute and tries again later |
+| `log.file_max_mib` | integer | `0` | `0` to `4096` | the size at which the file is rotated; `0` never (both references never rotate). At the limit the file is closed, `oxrtc.log.N` renamed up (`.1` is the newest, logrotate's names), the oldest beyond `log.file_keep` removed and a new file opened, in the writer thread and on Windows too (MediaMTX documents `logrotate` with `copytruncate`, which loses lines and does not exist on Windows). A rotation that is refused (a reader without share-delete holds a file) writes on to the current file, says so once a minute and tries again later. A path that is not a plain file (`/dev/stdout`, `/dev/null`, a pipe) is written to and never renamed. |
 | `log.file_keep` | integer | `7` | `0` to `100` | the rotated files kept; `0` keeps none (the file starts over). A rotation that was cut short leaves a gap that the next one fills before it deletes anything |
 
 The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/src/logging/modules.rs` (a crate that logs is named there, a test holds it):
@@ -1496,4 +1533,4 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `api.allow_paths` | the `api.allow_*` switches instead, each route that changes the server off until the file allows it |
 | `rtsp.default_query` | a reader with no query gets every track; give the query in the URL (`?video&audio`) |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `rtmp:`, `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each) |
+| `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each) |

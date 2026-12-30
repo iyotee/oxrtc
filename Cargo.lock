@@ -2124,6 +2124,7 @@ dependencies = [
  "proptest",
  "rcgen",
  "rustls",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -2157,6 +2158,7 @@ dependencies = [
  "bytes",
  "oxrtc-audio",
  "oxrtc-core",
+ "oxrtc-playback",
  "oxrtc-recstore",
  "proptest",
  "tempfile",
@@ -2298,6 +2300,7 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-mpegts",
  "oxrtc-recstore",
  "proptest",
  "regex",
@@ -2355,6 +2358,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

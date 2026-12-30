@@ -10,6 +10,9 @@ use crate::queue::{ConsumerClass, QueueBudget};
 pub struct Limits {
     /// Streams in a hub.
     pub max_streams: usize,
+    /// Streams that a `paths:` pattern may make from clients' requests at
+    /// once, counted inside `max_streams` (`api.max_dynamic_streams`).
+    pub max_dynamic_streams: usize,
     /// Sources in one stream.
     pub max_sources_per_stream: usize,
     /// Tracks in one source.
@@ -118,6 +121,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_streams: 512,
+            max_dynamic_streams: 256,
             max_sources_per_stream: 8,
             max_tracks_per_source: 8,
             max_consumers_per_stream: 64,

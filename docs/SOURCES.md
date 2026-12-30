@@ -24,7 +24,7 @@ media path of each scheme is proven by the tests the table names.
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
 | `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes; go2rtc's "RTSP over WebSocket" is `rtsp://...#transport=ws://...`, below), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
 | `rtmp://`, `rtmps://`, `rtmpx://` | a camera or a server that plays over RTMP (and Enhanced RTMP for H.265); `rtmpx` is TLS that is never checked (CLI3) | `crates/rtmp/tests/pull.rs` (FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 as the servers) |
-| `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
+| `http://`, `https://`, `httpx://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; RTSP's `ANNOUNCE` is wired to it, D182: `rtsp.publish`; RTMP, WHIP and SRT are not yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
@@ -163,13 +163,15 @@ long as the response stays open; `image/jpeg`, `application/octet-stream` or
 no type is one picture per request, asked every `#interval`; anything else is
 an error naming the type. The track is `video, recvonly, JPEG`: no sound.
 Basic and Digest from the URL's credential, sent to that origin only; up to 5
-redirects.
+redirects. `httpx://` is go2rtc's spelling of `https://` with `#insecure` (go2rtc
+1.9.15, `internal/http/http.go`): the certificate is not checked.
 
 | Fragment | Default | What it does |
 |---|---|---|
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600, as for RTSP |
 | `#interval=MS` | 100 | the time between two requests of a camera that serves one picture per request, 10 to 60000 ms (go2rtc asks again the moment it has the picture) |
 | `#insecure` | off | does not check an `https` camera's certificate (go2rtc 1.9.15 checks none: a camera that works there with a certificate of its own needs it here) |
+| `#allow_private` | off | (HLS, D238) this source's playlist may name targets in a more private network than its own: a public playlist that names a LAN, loopback, link-local or cloud-metadata address is refused (`target in a more private network than the playlist (<class>)`) unless this is set or `sources.hls_allow_private_targets` is; this server's own listeners stay refused either way. The source's own URL is never refused |
 | `#fingerprint=sha256:<hex>` | none | `https` only (D67): pins the camera's certificate by its SHA-256 digest, as for `rtsps` (above), in place of `#insecure`: a camera with a certificate of its own is read, and nobody else's is. Refused beside `#insecure` |
 | `#header=Name: value` | none | a header sent with every request to the source's own origin (D67, go2rtc's option): an API token, a gateway's key, a `User-Agent` or `Accept` of its own (they replace the defaults); written several times, at most 8, a name of at most 64 characters and a value of printable ASCII of at most 1024 bytes (a CR, LF or any control character is refused with the whole spec; `#` ends the option, so a value cannot hold one). The names the client writes itself (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Expect`, `Keep-Alive`, `Proxy-Connection`) are refused. An `Authorization` of its own is sent as it is, and the URL's credential is not answered beside it. A redirect to another origin drops the headers, as it drops the credentials. The value is a credential: `rtsp://`-style, the API, the log and the web interface write `#header=Authorization: ***` |
 

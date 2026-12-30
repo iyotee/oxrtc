@@ -167,7 +167,7 @@ fn failed(name: &str, reason: &str) -> Fail {
 /// that a stream that has none is an error, not an empty stream.
 pub(crate) async fn stream_mjpeg(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let stream = query.stream(&state)?;
+    let stream = query.stream_read(&state, &request)?;
     let tag = tag_of(&request)?;
     let remote = crate::mp4::remote(request.extensions());
     let slot = state

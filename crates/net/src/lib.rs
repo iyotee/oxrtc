@@ -3,10 +3,12 @@
 //! over it with a choice of verification ([`Tls`]), and for the servers the
 //! certificate they serve ([`ServerTls`]), the proxies they trust and the
 //! client address behind one ([`TrustedProxies`], [`client_address`], the
-//! PROXY protocol). None knows a protocol on top of it; the HTTP and RTSP
+//! PROXY protocol), and how far inside a network an address is ([`Class`], the
+//! scale of the HLS source's address policy, D238). None knows a protocol on top of it; the HTTP and RTSP
 //! crates each speak theirs.
 #![forbid(unsafe_code)]
 
+mod addr_class;
 mod connect;
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -28,7 +30,8 @@ mod udp_error;
 mod udp_stats;
 pub mod ws;
 
-pub use connect::connect;
+pub use addr_class::{Class, classify, classify_name, is_this_host};
+pub use connect::{connect, connect_addrs, resolve};
 pub use listeners::{DEFAULT_MAX_LISTENERS, ListenerRegistry, ListenerSlot, MAX_LISTENERS};
 pub use multicast::{
     HostInterface, Interface, MAX_INTERFACE_NAME, host_interfaces, route_source, select_v4, select_v6,

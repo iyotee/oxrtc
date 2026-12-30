@@ -108,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 23, "{sections:?}");
+    assert_eq!(sections.len(), 24, "{sections:?}");
 }
 
 #[test]
@@ -343,6 +343,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("sources.hls_allow_private_targets", s(&false)),
         ("playback.listen", None),
         ("playback.tls_listen", None),
         ("playback.tls_cert", None),

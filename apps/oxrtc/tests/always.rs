@@ -23,6 +23,15 @@ use tokio::process::Command;
 const USER: &str = "admin";
 const PASS: &str = "s3cret-api";
 const ANY: &str = "127.0.0.1:0";
+/// `quiet_ms` of the outage test: the silence after which the camera is away.
+/// Long enough for a camera that stalls while the whole workspace is tested: at 2 s one
+/// such stall showed a slate before the first outage.
+const QUIET: Duration = Duration::from_millis(4000);
+/// What a loaded machine may add to a step of presentation time, in seconds.
+const SLACK: f64 = 0.5;
+/// The longest step anywhere else: the camera's own first pictures through go2rtc have
+/// shown 0.48 s.
+const INSIDE: f64 = 1.0;
 
 /// A picture as FFmpeg's `showinfo` filter prints it.
 #[derive(Debug, Clone, Copy)]
@@ -310,8 +319,11 @@ async fn start(tools: &Tools, always: &str) -> (FakeCamera, App, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reader_across_two_outages_of_the_camera_never_reconnects() {
     let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
-    let (camera, app, rtsp) =
-        start(&tools, "always_available:\n  streams: [cam]\n  quiet_ms: 2000\n  connect_ms: 10000\n").await;
+    let (camera, app, rtsp) = start(
+        &tools,
+        &format!("always_available:\n  streams: [cam]\n  quiet_ms: {}\n  connect_ms: 10000\n", QUIET.as_millis()),
+    )
+    .await;
 
     let Outcome { rtsp: seen, joined, frame } =
         the_camera_goes_away_twice(camera, &tools, rtsp, app.addresses().api).await;
@@ -328,13 +340,29 @@ async fn a_reader_across_two_outages_of_the_camera_never_reconnects() {
     }
     // The slate has the camera's size, and nothing else is ever shown.
     assert!(seen.pictures.iter().all(|p| (p.width, p.height) == (1280, 720)));
-    // Presentation times only rise, in the picture and in the sound, and no step is a freeze.
+    // Presentation times only rise, in the picture and in the sound. The one step a reader
+    // sees is where the camera falls silent: the slate starts after `quiet_ms` of silence, so
+    // its first picture is dated that long after the camera's last one (never less: a bound of
+    // exactly `quiet_ms` failed on CI with 2.00 s). Everywhere else, the return to the camera
+    // included, the pictures follow one another.
+    let switch = QUIET.as_secs_f64() + SLACK;
     let (longest, rising) = steps(seen.pictures.iter().map(|p| p.pts));
     assert!(rising, "the pictures' times went back");
-    assert!(longest < 2.0, "a step of {longest:.2} s between two pictures");
+    assert!(longest < switch, "a step of {longest:.2} s between two pictures");
+    for pair in seen.pictures.windows(2) {
+        let limit = if !pair[0].slate() && pair[1].slate() { switch } else { INSIDE };
+        let step = pair[1].pts - pair[0].pts;
+        assert!(
+            step < limit,
+            "a step of {step:.2} s at pts {:.2}, {} -> {}",
+            pair[1].pts,
+            pair[0].slate(),
+            pair[1].slate()
+        );
+    }
     let (longest, rising) = steps(seen.sound.iter().copied());
     assert!(rising, "the sound's times went back");
-    assert!(longest < 2.0, "a step of {longest:.2} s between two sound frames: the slate is silent, not absent");
+    assert!(longest < switch, "a step of {longest:.2} s between two sound frames: the slate is silent, not absent");
 
     // A viewer that arrives while the camera is away is shown the slate, not a refusal.
     assert!(joined.ok, "{:?}", joined.errors);
@@ -360,15 +388,25 @@ async fn without_the_section_the_picture_freezes_as_before() {
         })
     };
     until("the camera's pictures", || shown.camera() >= 100).await;
+    // The operator's maintenance slate needs no section: it works on any stream.
+    let api = app.addresses().api;
+    let reply = Request::new("POST", "/api/slate?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    until("the maintenance slate", || shown.slate() >= 25).await;
+    let reply = Request::new("DELETE", "/api/slate?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let lifted = shown.camera();
+    until("the camera after the maintenance slate", || shown.camera() >= lifted + 100).await;
+    let maintenance = shown.slate();
     camera.go_away().await;
     tokio::time::sleep(Duration::from_secs(8)).await;
     let frozen_at = shown.camera();
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(shown.camera(), frozen_at, "pictures still came");
-    assert_eq!(shown.slate(), 0, "no slate without the section");
+    assert_eq!(shown.slate(), maintenance, "no slate for an outage without the section");
     stop.notify_waiters();
     let seen = reader.await.unwrap();
-    assert!(seen.pictures.iter().all(|p| !p.slate()));
+    assert!(seen.ok, "{:?}", seen.errors);
     camera.stop().await;
     assert!(app.shutdown().await);
 }
@@ -386,6 +424,25 @@ async fn hold_keeps_the_camera_connected_with_no_reader() {
     assert!(held, "no reader and no hold in the listing: {listing}");
     assert_eq!(listing["sources"][0]["state"], "running", "{listing}");
     assert!(listing["producers"][0]["bytes_recv"].as_u64().unwrap() > 0, "the camera is read: {listing}");
+    // Removed and made again through the API: the hold is the name's, not the object's.
+    let listed = |reply: &Reply| {
+        reply.status == 200
+            && reply.json()["consumers"].as_array().is_some_and(|all| all.iter().any(|c| c["format_name"] == "preload"))
+    };
+    let reply = Request::new("DELETE", "/api/streams?src=cam").auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let add = format!("/api/streams?name=cam&src={}", camera.url("with_sound"));
+    let reply = Request::new("PUT", &add).auth(USER, PASS).send(api).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let asked = Instant::now();
+    loop {
+        let reply = Request::new("GET", "/api/streams?src=cam").auth(USER, PASS).send(api).await;
+        if listed(&reply) {
+            break;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(10), "the stream made again is not held: {}", reply.text());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     camera.stop().await;
     assert!(app.shutdown().await);
 }

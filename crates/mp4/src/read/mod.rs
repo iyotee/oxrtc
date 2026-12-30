@@ -20,6 +20,7 @@
 //!   whose recorder died before it patched it.
 //! - [`patch_mvhd_duration`] writes the duration of a finished segment into
 //!   its `mvhd`, in place.
+//! - [`Mp4Probe`] is what `oxrtc-recstore`'s store reads of a segment.
 //!
 //! Everything is bounded (a `moof` of 16 MiB, 4096 samples a `trun`, 1 << 20
 //! parts a file, 4096 boxes a level) and nothing indexes a slice or panics on
@@ -30,6 +31,7 @@ mod entry;
 mod init;
 mod input;
 mod mvhd;
+mod probe;
 mod scan;
 mod scan_part;
 mod summary;
@@ -43,6 +45,7 @@ pub use entry::SampleEntry;
 pub use init::{Init, InitTrack, Trex};
 pub use input::ReadAt;
 pub use mvhd::patch_mvhd_duration;
+pub use probe::Mp4Probe;
 pub use scan::{SampleRef, ScanEnd, Scanner};
 pub use summary::{Span, Summary, summarize};
 

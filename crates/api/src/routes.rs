@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use oxrtc_core::{Stream, Want};
@@ -132,15 +132,29 @@ impl Query {
         self.stream_or(state, |_| text(StatusCode::NOT_FOUND, "stream not found"))
     }
 
-    /// The stream `src` names, or go2rtc's `GetOrPatch` of `src` and `name`
-    /// (`crate::streams::get_or_patch`), on the routes go2rtc does it on.
-    /// A page of another site never sets one (`crate::cross_site`).
-    pub(crate) fn stream_or_patch(&self, state: &ApiState, headers: &HeaderMap) -> Result<Arc<Stream>, Fail> {
+    /// The stream a media route reads for `request`: the one `src` names,
+    /// made from its `paths:` entry when there is none (`crate::lookup`). A
+    /// page of another site never makes one (`crate::cross_site`).
+    pub(crate) fn stream_read(&self, state: &ApiState, request: &Request) -> Result<Arc<Stream>, Fail> {
+        if crate::cross_site::sent_by_another_site(state, request.headers()) {
+            return self.stream(state);
+        }
         let src = self.first("src").ok_or_else(|| text(StatusCode::BAD_REQUEST, "src is required"))?;
-        let found = if crate::cross_site::sent_by_another_site(state, headers) {
-            state.hub.get(src)
-        } else {
-            crate::streams::get_or_patch(state, src, self.first("name"))
+        let peer = crate::mp4::remote(request.extensions()).map(|a| a.ip());
+        crate::lookup::resolve(state, src, peer)?.ok_or_else(|| text(StatusCode::NOT_FOUND, "stream not found"))
+    }
+
+    /// [`Self::stream_read`], or go2rtc's `GetOrPatch` of `src` and `name`
+    /// (`crate::streams::get_or_patch`), on the routes go2rtc does it on.
+    pub(crate) fn stream_or_patch(&self, state: &ApiState, request: &Request) -> Result<Arc<Stream>, Fail> {
+        if crate::cross_site::sent_by_another_site(state, request.headers()) {
+            return self.stream(state);
+        }
+        let src = self.first("src").ok_or_else(|| text(StatusCode::BAD_REQUEST, "src is required"))?;
+        let peer = crate::mp4::remote(request.extensions()).map(|a| a.ip());
+        let found = match crate::lookup::resolve(state, src, peer)? {
+            Some(stream) => Some(stream),
+            None => crate::streams::get_or_patch(state, src, self.first("name")),
         };
         found.ok_or_else(|| text(StatusCode::NOT_FOUND, "stream not found"))
     }
@@ -296,7 +310,8 @@ pub fn router(state: ApiState) -> Router {
         // `GET /api/v1/profile`, when `profiling:` is on (F21D2).
         .merge(crate::debug_routes::extra(&state))
         .merge(web)
-        .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
+        // A name with slashes in MediaMTX's layout, else `404` (N-PATHS-REGEX PE3).
+        .fallback(crate::mediamtx_deep::fallback)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
@@ -458,7 +473,7 @@ impl OfferForm {
 
 async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let stream = query.stream(&state)?;
+    let stream = query.stream_read(&state, &request)?;
     let answerer = state.answerer.clone().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled"))?;
     let remote = crate::mp4::remote(request.extensions());
     // A header that is not text is left out, as one that is absent.

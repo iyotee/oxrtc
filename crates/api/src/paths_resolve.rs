@@ -16,16 +16,11 @@
 //! only MediaMTX's runtime path object keeps its camelCase.
 
 use oxrtc_core::Hub;
-use oxrtc_core::paths::{ClientPathName, PathConf, PathContext, PathTable, SourceKind, Via};
+use oxrtc_core::paths::{ClientPathName, PathConf, PathTable, SourceKind, Via, expand_sources};
 use oxrtc_core::spec::redact;
 use serde::Serialize;
 
 use crate::config::path_key;
-
-/// Whether the hub makes a stream from a pattern's entry when a client asks
-/// (N-PATHS-REGEX PC3). It does not yet: the dry run says what the table
-/// selects, and says so while this is `false`.
-pub(crate) const HUB_CREATES_FROM_PATTERNS: bool = false;
 
 /// The keys of an entry this build applies to a stream. Every other key an
 /// entry sets is read and checked, and listed by the dry run as not applied.
@@ -234,8 +229,8 @@ pub(crate) fn resolve(
         SourceKind::Sources(templates) => {
             answer.source = "pull";
             answer.templates = templates.iter().map(|t| redact(t.as_str())).collect();
-            let context = PathContext::new(name, found.captures().to_vec(), query);
-            let expanded: Result<Vec<String>, _> = templates.iter().map(|t| t.expand(&context)).collect();
+            // What `Hub::resolve` builds, with its own code.
+            let expanded = expand_sources(conf, name, found.captures(), query);
             match expanded {
                 Err(error) => {
                     answer.reason = Some(Reason {
@@ -250,6 +245,14 @@ pub(crate) fn resolve(
                             code: "bad_source",
                             message: redact(&format!("the hub refuses the source: {error}")),
                         });
+                    } else if !live && hub.dynamic_len() >= hub.limits().max_dynamic_streams {
+                        answer.reason = Some(Reason {
+                            code: "cap_reached",
+                            message: format!(
+                                "the hub already holds {} streams made from paths, its limit (api.max_dynamic_streams)",
+                                hub.dynamic_len()
+                            ),
+                        });
                     } else if !live && hub.len() >= hub.limits().max_streams {
                         answer.reason = Some(Reason {
                             code: "cap_reached",
@@ -262,13 +265,6 @@ pub(crate) fn resolve(
                 }
             }
         }
-    }
-    if !HUB_CREATES_FROM_PATTERNS && !live && matches!(answer.kind, "pattern" | "all_others") && answer.source == "pull"
-    {
-        answer.notes.push(
-            "the hub does not create a stream from a pattern yet (N-PATHS-REGEX PC3): a request for this name answers 404 until it does"
-                .to_owned(),
-        );
     }
     if !answer.unserved.is_empty() {
         answer
