@@ -14238,8 +14238,12 @@ than 64 times in a session's life.
 go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
 `flite=text='<phrase>'` (`internal/ffmpeg/virtual/virtual.go`), and therefore
 refuses a phrase with `'`, `"`, `&`, `%` or `$` (`400`); its `voice=` appends
-`:voice<name>`, which FFmpeg 7.1 refuses (measured in Debian: `No option name
-near 'voiceslt'`). No other engine, no setting. MediaMTX 1.21.3 has no speech.
+`:voice<name>`, which FFmpeg refuses (7.1.5: `No option name near 'voiceslt'`):
+its `voice=` answers `200` and nothing reaches the camera (measured in Debian
+against the speaker-camera fixture: the phrase with no voice 2.72 s on the
+camera, the same phrase with an apostrophe `400`, with `voice=slt` `200` and no
+sound; oxrtc spoke all three, 2.75 s, 2.31 s and 1.46 s). No other engine, no
+setting. MediaMTX 1.21.3 has no speech.
 
 oxrtc:
 
