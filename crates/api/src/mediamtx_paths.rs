@@ -257,7 +257,7 @@ fn refused(error_of: ResourceError) -> Response {
     }
 }
 
-/// `PATCH <resource>`: remote candidates. `204`.
+/// `PATCH <resource>`: remote candidates (`204`), or an ICE restart (`200`).
 async fn trickle(kind: Kind, state: ApiState, name: String, id: String, request: Request) -> Response {
     if let Some(refusal) = unfit(&name, &id) {
         return refusal;
@@ -278,7 +278,7 @@ async fn trickle(kind: Kind, state: ApiState, name: String, id: String, request:
         Kind::Whep => state.answerer.clone().map(|backend| backend.trickle(id, fragment)),
     };
     match done {
-        Some(done) => done.await.map_or_else(refused, |()| StatusCode::NO_CONTENT.into_response()),
+        Some(done) => done.await.map_or_else(refused, crate::resource::patched),
         None => error(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled"),
     }
 }

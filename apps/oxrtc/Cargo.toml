@@ -34,6 +34,7 @@ oxrtc-http-client = { path = "../../crates/http-client" }
 oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
 oxrtc-mp4.workspace = true
+oxrtc-codec.workspace = true
 # The `onvif://` source: asks a camera where its stream is (F18, OVB2).
 oxrtc-onvif-client = { path = "../../crates/onvif-client" }
 # oxrtc as an ONVIF device on `/onvif/` (F18 stream C, D199).
@@ -49,6 +50,10 @@ oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 oxrtc-slate.workspace = true
 oxrtc-webrtc = { path = "../../crates/webrtc" }
 bytes = "1.12"
+# The authentication methods' HTTP (F20X4): the URL of a backend or a key set.
+# Both are already in the graph (http-client).
+url = "2.5"
+futures-util.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tracing = "0.1"

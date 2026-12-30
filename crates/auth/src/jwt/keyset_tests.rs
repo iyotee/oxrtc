@@ -11,7 +11,7 @@ use super::*;
 use crate::jwt::discovery::MAX_CONFIGURATION_BYTES;
 use crate::jwt::jwks::MAX_DOCUMENT_BYTES;
 use crate::jwt::{JwtError, Verifier};
-use crate::transport::{HttpGet, HttpReply, HttpTransport, Pin, TransportError};
+use crate::transport::{HttpGet, HttpPost, HttpReply, HttpTransport, Pin, TransportError};
 
 const URL: &str = "https://idp.example/jwks";
 const PAYLOAD: &str = r#"{"sub":"alice","exp":4102444800,"oxrtc_permissions":[{"action":"read","path":""}]}"#;
@@ -43,6 +43,10 @@ impl Fake {
 }
 
 impl HttpTransport for Fake {
+    fn post_json<'a>(&'a self, _: &'a HttpPost) -> BoxFuture<'a, Result<HttpReply, TransportError>> {
+        Box::pin(async { Err(TransportError::Protocol) })
+    }
+
     fn get<'a>(&'a self, request: &'a HttpGet) -> BoxFuture<'a, Result<HttpReply, TransportError>> {
         Box::pin(async move {
             self.calls.lock().expect("lock").push(request.clone());

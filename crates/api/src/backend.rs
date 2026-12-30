@@ -46,8 +46,14 @@ pub trait WebRtcAnswerer: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Answered, AnswerError>>;
 
     /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to
-    /// the session of resource `resource` (`PATCH`).
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+    /// the session of resource `resource` (`PATCH`). `Some` is an ICE restart:
+    /// the fragment carried new credentials, and the session answers with its
+    /// own.
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>>;
 
     /// Ends the session of resource `resource` (`DELETE`), returning once its
     /// consumer has left the stream.
@@ -66,6 +72,16 @@ pub struct Answered {
     /// `None` when the offer had none. `/api/ws` tells the page, and follows
     /// the line while the socket is open.
     pub mic: Option<crate::MicAnswer>,
+}
+
+/// What a `PATCH` that restarted a session's ICE is answered with (`200`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IceRestart {
+    /// The `application/trickle-ice-sdpfrag` body: the server's new
+    /// credentials and its candidates.
+    pub fragment: String,
+    /// The server's new user name fragment, the answer's `ETag`.
+    pub ufrag: String,
 }
 
 /// Why a request on a session resource was refused.
@@ -134,7 +150,11 @@ pub trait PublisherAnswerer: Send + Sync + 'static {
 
     /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to
     /// the publisher session of resource `resource`.
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>>;
 
     /// Ends the publisher session of resource `resource`, returning once its
     /// publication has left the stream.

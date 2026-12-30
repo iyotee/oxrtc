@@ -53,6 +53,27 @@ async fn a_long_gop_camera_s_first_keyframe_is_listed_at_once_and_starts_the_nex
     }
 }
 
+/// A reader that has read that first picture and asks for the list again, with
+/// no blocking directive, is answered once there is something new: FFmpeg 6.1
+/// ends its input after three lists with nothing new, some two seconds, and a
+/// 6.4 s group of pictures takes longer. One that has not read it yet is
+/// answered at once, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_past_the_first_picture_is_given_the_list_once_it_has_the_next_segment() {
+    let (router, _hub) = setup(HlsLimits::default());
+    let (id, _) = open(&router, "src=long&mp4").await;
+    let list = format!("/api/hls/playlist.m3u8?id={id}");
+    for _ in 0..2 {
+        let asked = Instant::now();
+        let text = get(&router, &list, false).await.text();
+        assert!(asked.elapsed() < Duration::from_secs(2), "the picture not read yet: {:?}", asked.elapsed());
+        assert_eq!(segments(&text, "m4s"), [0], "{text}");
+    }
+    assert_eq!(get(&router, &format!("/api/hls/segment.m4s?id={id}&n=0"), false).await.status, StatusCode::OK);
+    let text = get(&router, &list, false).await.text();
+    assert_eq!(segments(&text, "m4s"), [0, 1], "{text}");
+}
+
 /// MPEG-TS with sound: the first segment of its own holds the keyframe and a
 /// sound frame (hls.js makes its buffers from the tracks a TS segment holds),
 /// and that sound frame is in no other segment.

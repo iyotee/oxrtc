@@ -399,8 +399,6 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     runs-on: ubuntu-24.04
-    env:
-      DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -410,16 +408,18 @@ jobs:
           name: release-assets
           path: dist
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # The platform is set for these builds alone: set for the job, it made
+      # setup-qemu run its own helper as arm64 before qemu was registered.
       - name: Build the app image
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
         run: |
           docker build --target ffmpeg -t oxrtc:ffmpeg-app .
           docker build --build-arg OXRTC_IMAGE=oxrtc:ffmpeg-app -t oxrtc-app:smoke packaging/home-assistant-addon/oxrtc
       # The harness's own containers are the runner's architecture: only the
-      # app's image is the emulated one.
+      # app's image is the emulated one (no platform set here).
       - name: Run it
-        run: |
-          unset DOCKER_DEFAULT_PLATFORM
-          bash scripts/addon_smoke.sh oxrtc-app:smoke
+        run: bash scripts/addon_smoke.sh oxrtc-app:smoke
 
   # The app image: made from the ffmpeg image by digest, pushed, signed by
   # digest and attested once both architectures have run, before the release.
@@ -489,7 +489,8 @@ jobs:
         env:
           TAG: ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}-ffmpeg
         run: |
-          digest=$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')
+          digest=$(docker buildx imagetools inspect "$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest == sha256:* ]]
           echo "image=${TAG%:*}@$digest" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: push

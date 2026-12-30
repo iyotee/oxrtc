@@ -179,7 +179,7 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
         Some(receivers) => {
             let read: Vec<HevcReceiver> =
                 entries.iter().map(|e| HevcReceiver::from_codec_string(e).unwrap_or(HevcReceiver::ANY)).collect();
-            if *receivers != read {
+            if receivers.h265 != read || receivers.vp9.len() > 8 || receivers.av1.len() > 8 {
                 return Err(format!("{codecs:?} made the receivers {receivers:?}"));
             }
         }

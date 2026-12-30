@@ -58,7 +58,8 @@ users section that reads these lines arrives with F20A3; until then the
 engine's `oxrtc_auth::Secret` is what the later steps build on.
 
 `oxrtc auth check -c FILE --action ACTION --ip ADDRESS --protocol PROTOCOL
-[--path STREAM] [--user NAME --password-stdin]` (F20A3, D198) asks the
+[--path STREAM] [--user NAME --password-stdin] [--query RAW] [--user-agent TEXT]`
+(F20A3, D198) asks the
 permission model what one request would get, with the users the file makes: the
 `auth:` section (or MediaMTX's `authMethod`, `authInternalUsers`... at the top
 of the file, which are the keys they name), the legacy keys `api.username` /
@@ -73,6 +74,19 @@ first, from 0) or `deny: ...` and never a secret: exit 0 for allow, 1 for deny,
 value). The password is one line of standard input, never an argument. Today
 only this command reads the `auth:` section: the listeners are wired to it in
 F20A5, and the section's keys are documented here when the server reads them.
+
+With `auth.method: http` the command posts the question to the backend itself,
+as a listener will (F20X4, D260), and prints the backend's answer; `--query` and
+`--user-agent` set those two fields of the payload, and a password given with no
+`--user` is sent as a bearer token. `auth.http` takes `url` (`http` or `https`,
+no user in it), `fingerprint` (the SHA-256 of the backend's certificate, hex,
+colons allowed, `https` only), `exclude` (a list of `{action, path}` let through
+without asking), `headers` (a mapping sent with each question), `timeout_ms`
+(10000, 100 to 60000), `max_in_flight` (32, 1 to 256), `cache_ttl_ms` and
+`deny_cache_ttl_ms` (0, at most 3600000: every request asks),
+`ask_without_credentials` (true) and `extended` (false). MediaMTX's
+`authHTTPAddress`, `authHTTPFingerprint` and `authHTTPExclude` are read as
+`url`, `fingerprint` and `exclude`.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
@@ -770,7 +784,8 @@ preload:
 | `ffmpeg.max_processes` | count | `64` | 1 and up | FFmpeg processes at once, stills included; a source past it fails its start (`ffmpeg: 64 processes already running`, in its `error`) and is retried on its backoff. go2rtc has no bound |
 | `ffmpeg.max_memory_mib` | MiB | `4096` | 1 and up | the address space of each FFmpeg, on Linux, where FFmpeg runs confined through `oxrtc-exec` |
 | `ffmpeg.native_audio` | true/false | `true` | | a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source |
-| `ffmpeg.h265_to_h264` | true/false | `true` | | an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level. Its cost is **one x264 encoder per watched camera** (FFmpeg with the `h264` template, `ffmpeg:<stream>#video=h264`; about 17 % of a core for 720p at 25 pictures a second, three cores for a noisy 3840x2160 one, x264 given one thread per 1920x1080 of the camera's picture, two at least: `#threads=4` at 3840x2160), shared by every such viewer of the camera, started by the first, stopped after `api.transcode_idle_grace_ms` once the last has gone, counted in `ffmpeg.max_processes`; the sound is the camera's own, as without it. A viewer that decodes the camera's H.265 never starts it, nor does a stream that has an H.264 source of its own. `false`: such a viewer gets the sound alone (go2rtc 1.9.15's answer), or the camera's H.265 when it lists H.265 (D57) |
+| `ffmpeg.video_fallback` | true/false | `true` | | a camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265, VP9 or AV1 it sends, an MSE page that lists none, one whose decoder does not take the camera's profile, and any reader of a Motion JPEG, MPEG-4 or MPEG-2 camera |
+| `ffmpeg.h265_to_h264` | true/false | `true` | | the earlier name of `ffmpeg.video_fallback`, which wins when both are set |
 | `ffmpeg.allow_files` | list of absolute paths | none | each one absolute | the absolute directories and files an `ffmpeg:` source may read, and `GET /api/ffmpeg/files` lists (media files three levels down, a link only when its target is under the same root); none by default: no file input and a `403` from that route; file only |
 | `ffmpeg.allow_devices` | true/false | `false` | | whether `GET /api/ffmpeg/devices` lists the machine's cameras and microphones (and an `ffmpeg:` source may open one); off by default: a list of the hardware is not for every credential holder; file only |
 | `ffmpeg.allow_screen` | true/false | `false` | | whether an `ffmpeg:` source may capture the screen (`ffmpeg:screen`, F16 FFIN7); off by default: a screen shows more than any camera; file only |
@@ -794,7 +809,8 @@ input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
 
 `hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
 `.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
-(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default;
+left out for an FFmpeg that has no such option, as 6.1.1, which has no such filter either) and gives up on a segment the
 origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
 picture for the rest of a 32 s run when the origin held one segment for 60 s). A
 template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins

@@ -213,8 +213,15 @@ impl Wire {
     }
 
     pub async fn send(&mut self, message: &Message) -> bool {
+        self.send_times(message, 1).await
+    }
+
+    /// The same message `times` over, in one write.
+    pub async fn send_times(&mut self, message: &Message, times: usize) -> bool {
         let mut out = Vec::new();
-        self.writer.write(message, &mut out).unwrap();
+        for _ in 0..times {
+            self.writer.write(message, &mut out).unwrap();
+        }
         self.socket.write_all(&out).await.is_ok()
     }
 

@@ -117,6 +117,24 @@ scripts/release_local.py --out dist`) in `dist/` and run `docker buildx build
 --target plain|ffmpeg .` (`--platform linux/amd64,linux/arm64,linux/arm/v7`
 for several at once). The base images are pinned by digest.
 
+## The Home Assistant app image
+
+`ghcr.io/iyotee/oxrtc-app:<version>`, `linux/amd64` and `linux/arm64`, is the
+image of the Home Assistant apps in `packaging/home-assistant-addon/`, made from
+the `-ffmpeg` image of the same release. `release.yml` makes it when the tag
+holds an app (D254): each architecture runs it first (`scripts/addon_smoke.sh`),
+then it is pushed, signed by digest and attested, before the release is created.
+A manual run publishes nothing: the image goes to a registry inside the job,
+where it is signed and the signature verified. `ci.yml`'s `addon` job builds it
+from the commit's own binary when the app changes.
+
+The repository users add to Home Assistant is written from this tree by
+`python3 scripts/addon_export.py v0.4.0 <folder>` (the release's version and
+image in each `config.yaml`, the bases pinned by digest, read with `docker
+buildx imagetools inspect`; `--base-digest` and `--oxrtc-digest` give them
+without Docker). It creates and pushes nothing, and prints the commands that do.
+Make the package `ghcr.io/iyotee/oxrtc-app` public after its first push.
+
 ## systemd (Linux)
 
 `packaging/systemd/oxrtc.service` is in every Linux archive:

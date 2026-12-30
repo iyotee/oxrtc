@@ -123,6 +123,7 @@ pub mod fuzzing;
 pub const TALK_OFF: &str = "talking is switched off (api.allow_talk)";
 
 pub use auth::{Auth, Users};
+pub use backend::IceRestart;
 pub use backend::{
     AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, HooksBackend,
     IceSummary, Listing, ProbeError, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo, RawVideoError,

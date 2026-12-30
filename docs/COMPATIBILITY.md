@@ -252,7 +252,7 @@ took the answer with it.
 | `DELETE /api/preload?src=N` | `200` | releases; a stream held by nothing is `200` too (go2rtc: `500 streams: preload not found`; openIVR ignores the answer) |
 | `GET /api/preload` | `200 {name: {...}}` | listing |
 | `POST /api/webrtc?src=N` | `201` (or `200`) `application/sdp` answer | body: the SDP offer. In go2rtc's two other forms too (M5 F7, D48): `Content-Type: application/json` with `{"type": "offer", "sdp": ...}` is answered `200 application/json` `{"type": "answer", "sdp": ...}` (Home Assistant's `go2rtc-client`, `forward_whep_sdp_offer`; it was `400` before), and `application/x-www-form-urlencoded` with the offer base64 in `data` is answered `200` with the answer base64; both carry the session's `Location` as WHEP's does (go2rtc's carry none); `404 stream not found`; `500 streams: …` when no source opens. **oxrtc adds** `Location: /api/webrtc/<id>` and `Accept-Patch: application/trickle-ice-sdpfrag` (go2rtc sends neither): the session's resource, below; behind a reverse proxy that sends `X-Forwarded-Prefix: /p`, `Location: /p/api/webrtc/<id>` (F9 review, D52: MediaMTX 1.21.3's `Location` ignores the header, measured) |
-| `PATCH /api/webrtc/<id>` (**oxrtc only**) | `204` | body `application/trickle-ice-sdpfrag` (`415` otherwise): the candidates a client trickles; `404` for an unknown, ended or malformed id, `400` for more than 16 candidates in one request or 64 for a session, `501` for an ICE restart (another `a=ice-ufrag` than the offer's). go2rtc answers `405` |
+| `PATCH /api/webrtc/<id>` (**oxrtc only**) | `204` | body `application/trickle-ice-sdpfrag` (`415` otherwise): the candidates a client trickles; `404` for an unknown, ended or malformed id, `400` for more than 16 candidates in one request or 64 for a session. Another `a=ice-ufrag` with its `a=ice-pwd` is an ICE restart (D256): `200` with the server's new fragment and `ETag: "<ufrag>"`, as MediaMTX 1.21.3 (measured: same status, media type, `ETag` and fragment lines). go2rtc answers `405` |
 | `DELETE /api/webrtc/<id>` (**oxrtc only**) | `200` | ends the session; returns once (2 s at most, if its task is stuck on a socket) its consumer has left `GET /api/streams` and its places count again; `404` for an unknown or ended id. go2rtc's `DELETE /api/webrtc?id=` is for its WHIP sessions and answers `404` for a WHEP consumer |
 | `GET /api/frame.jpeg?src=N&width=W` | `200 image/jpeg` | anything else is a failure to openIVR |
 | `GET /api/stream.mp4?src=N[&mp4[=flac\|all]][&video=…][&audio=…][&duration=S][&filename=F]` | `200 video/mp4; codecs="..."`, chunked | a progressive fragmented MP4: see "MP4 over HTTP" below |
@@ -837,10 +837,16 @@ go2rtc's user agent), and a stream with no sound declines the source (a
 - The offer's codecs choose the source: a browser offering H.265 gets the
   camera's own stream; one offering only H.264 gets the transcode. Audio: Opus
   (PCMA/PCMU when offered and the source has them).
+- A Motion JPEG, MPEG-4 Part 2 or MPEG-2 camera to a browser (WebRTC, MSE,
+  `stream.mp4`, `stream.ts`, HLS) gets the same transcode (D253). go2rtc
+  1.9.15 answers such a WebRTC offer with the video line `a=inactive` and
+  refuses `stream.mp4` with a 5XX; MediaMTX 1.21.3 logs `skipping track 1
+  (M-JPEG)` and sends no picture. `ffmpeg.video_fallback: false` restores
+  their answer, and `stream.mjpeg` still serves a Motion JPEG camera as it is.
 - An H.265 camera to a browser that offers no H.265 (Edge 158 on this PC,
   Firefox, Chrome without a GPU decoder; Home Assistant's own player in them)
   gets the camera's H.264 transcode made on demand when the stream has no
-  H.264 source of its own (D57, `ffmpeg.h265_to_h264`, on by default): one
+  H.264 source of its own (D57, `ffmpeg.video_fallback`, on by default): one
   FFmpeg (go2rtc's `h264` template) per camera, shared by every such viewer,
   stopped after `api.transcode_idle_grace_ms` once the last has gone, its
   sound the camera's own as without it. Measured in headless Edge 158 on a
@@ -879,7 +885,7 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   camera to a Main-only offer, the High tier) it gets the stream's next
   source without H.265, openIVR's H.264 transcode; a stream with no such
   source gets its H.264 transcode made on demand (D57); with
-  `ffmpeg.h265_to_h264: false` it still sends the camera's H.265, answered
+  `ffmpeg.video_fallback: false` it still sends the camera's H.265, answered
   on the offer's first H.265 payload type (whatever the camera's profile: a
   Main 10 camera to a Main-only offer got an answer with no video at all
   until the W7 review).
@@ -1238,7 +1244,7 @@ entry takes its profile, tier and level, else the stream's next source
 without H.265 (openIVR's H.264 transcode, which does not start for a reader
 that takes the camera); with no such source, the stream's H.264 transcode
 made on demand (D57), which a list with no H.265 at all (Firefox's) gets too
-of a camera whose only picture is H.265; with `ffmpeg.h265_to_h264: false`,
+of a camera whose only picture is H.265; with `ffmpeg.video_fallback: false`,
 the camera's H.265 anyway, and the picture-less answer before. An
 entry that is no annex E string, or the family alone, names no limit; an
 entry without a level, no level ceiling. With go2rtc's player (whose list is
@@ -1837,7 +1843,7 @@ openIVR's side of the switch (listed in the ROADMAP too).
 | A `404` whose body says `stream not found` makes openIVR register that camera and retry once; a `500` whose body holds `streams:` is "camera unreachable" (503), any other failure a `502` | `:1701-1714` | `routes.rs` `webrtc_route` (the `404` and the `streams: …` `500`) | ok |
 | An offer for a camera whose transcode is slow to start is answered, not refused: the owner's `camera_4` (an HTTPS Axis webcam, one picture a second) is H.264 only through `ffmpeg:camera_4_src#video=h264`, FFmpeg reads 20 of its pictures before it opens the input, and go2rtc answered after 28.6 s. openIVR waits 30 s for the answer (`timeout=30.0`), and a `500` is read as "camera unreachable" | `go2rtc_manager.py:1685-1760` (`whep_offer`, `_locked_whep_post`) | the answer waits 29 s, the subscription 28 s while a source is still starting and none has failed (`first_track_timeout`), the FFmpeg driver gives its transcode 30 s to its first frame (D27); a camera that refuses the connection is still answered at 8 s, one that does not answer at all when its attempt fails (16 s measured). Measured on the real camera 2026-11-16: answer 20.7 s, first picture a keyframe; `crates/core/tests/slow_start.rs`, `apps/oxrtc/tests/cold_transcode.rs`, `apps/oxrtc/tests/real_cameras.rs` (ignored: the owner's cameras) | fixed |
 | A viewer's consumer goes when the browser closes its peer connection: go2rtc has no call to remove one, and openIVR relies on that (the `DELETE` of its own resource only forgets the session). oxrtc also has the call (R45): the `Location` of its answer takes a `DELETE` that frees the consumer at once, and a `PATCH` for trickled candidates, so openIVR's own `DELETE`/`PATCH` can forward them (below) | `whep_sessions.py:3-20`, `streaming.ts:536-560` | `whep.rs` (`client.stop(Control::Close)`: session and consumer gone); `crates/webrtc/tests/resource.rs`; `crates/api/tests/whep_resource.rs`; `e2e.rs` `check_session_resource` | ok |
-| The session resource (R45, D23): `Location: /api/webrtc/<id>`, `PATCH` with `application/trickle-ice-sdpfrag` `204`, `DELETE` `200`, an unknown id `404`; an answer with the body and every header go2rtc clients read (`201`, `application/sdp`); a client that ignores `Location` plays as before | `whep_sessions.py`, `whep.py` (Q1-07) | `crates/api/tests/whep_resource.rs` (headers, media type, bounds, statuses, authentication, malformed ids stopped at the API); `crates/webrtc/tests/resource.rs` (an id per answer, 128 bits; a client whose candidates come by `PATCH` alone plays; a trickled candidate is checked by a full-ICE server and gets its TURN permission; a `DELETE` leaves no consumer and no session when it returns, the viewer is told, a second one is `404`; a session that ended by itself is `404`; unknown ids; ICE restart `501`; the bounds; a `DELETE` gives the caller's place back); `e2e.rs` `check_session_resource` (the binary over HTTP) | ok |
+| The session resource (R45, D23): `Location: /api/webrtc/<id>`, `PATCH` with `application/trickle-ice-sdpfrag` `204`, `DELETE` `200`, an unknown id `404`; an answer with the body and every header go2rtc clients read (`201`, `application/sdp`); a client that ignores `Location` plays as before | `whep_sessions.py`, `whep.py` (Q1-07) | `crates/api/tests/whep_resource.rs` (headers, media type, bounds, statuses, authentication, malformed ids stopped at the API); `crates/webrtc/tests/resource.rs` (an id per answer, 128 bits; a client whose candidates come by `PATCH` alone plays; a trickled candidate is checked by a full-ICE server and gets its TURN permission; a `DELETE` leaves no consumer and no session when it returns, the viewer is told, a second one is `404`; a session that ended by itself is `404`; unknown ids; ICE restart `200`; the bounds; a `DELETE` gives the caller's place back); `e2e.rs` `check_session_resource` (the binary over HTTP) | ok |
 | The Basic credential on every call, the loopback ones included; none is `401` | `:744`, `:1840` | `routes.rs` `every_route_requires_authentication` | ok |
 | The browser with no usable candidate in its offer (IPv6 filtered, mDNS names): the server never starts checks, and learns the viewer's address from its own | `streaming.ts:427` | ICE-lite, R27 `a_binding_request_reaches_its_session_and_teaches_it_the_route`; `candidates.rs:221` (an mDNS name is read and skipped); every test of `whep.rs` | ok |
 
@@ -1880,7 +1886,7 @@ written once and redacted by `app/core/redact.py` like a camera's).
 
 | Behaviour | openIVR | What must change | Status |
 |---|---|---|---|
-| openIVR's `DELETE`/`PATCH` of its own session (`whep_sessions.py`, `whep.py`, Q1-07) cannot free or feed go2rtc's consumer, which goes only when the peer connection closes | `whep.py:124` (`Location`), `go2rtc_manager.py:1672` (`whep_offer`, which returns the answer only) | with oxrtc, `whep_offer` keeps the `Location` of the media server's `201` (a path, `/api/webrtc/<id>`) beside its own session id; openIVR's `DELETE` sends `DELETE` there (a `404` is "already closed"; any other failure is logged and the session forgotten as today), its `PATCH` forwards the `application/trickle-ice-sdpfrag` body (`204`; `501` is an ICE restart, which the live view treats as a reconnect). With go2rtc there is no `Location` and nothing changes. The `User-Agent` mapping stays as the fallback. The id is a capability: not logged | oxrtc side done (R45); **openIVR** not yet |
+| openIVR's `DELETE`/`PATCH` of its own session (`whep_sessions.py`, `whep.py`, Q1-07) cannot free or feed go2rtc's consumer, which goes only when the peer connection closes | `whep.py:124` (`Location`), `go2rtc_manager.py:1672` (`whep_offer`, which returns the answer only) | with oxrtc, `whep_offer` keeps the `Location` of the media server's `201` (a path, `/api/webrtc/<id>`) beside its own session id; openIVR's `DELETE` sends `DELETE` there (a `404` is "already closed"; any other failure is logged and the session forgotten as today), its `PATCH` forwards the `application/trickle-ice-sdpfrag` body (`204`; `200` with a fragment when it restarted ICE, D256). With go2rtc there is no `Location` and nothing changes. The `User-Agent` mapping stays as the fallback. The id is a capability: not logged | oxrtc side done (R45); **openIVR** not yet |
 | A rotation of the TURN credentials restarts the media server: `set_ice_servers` returns `True` for a pair that differs, then `restart()`, which cuts every recording and every live view for a few seconds, at most once per credential lifetime (24 h by default) | `main.py:321` (`_apply_turn_credentials`), `go2rtc_manager.py:1764` (`set_ice_servers`), `:817` (`restart`) | with oxrtc, after `set_ice_servers` returned `True`, `PUT /api/webrtc/ice` with the entry it just remembered (`ice_servers()`, a JSON list, Basic credential as every call) instead of `restart()`; an answer other than `200` (go2rtc's `404`, a failed call) falls back to the restart, which is correct for both servers. The file is still rewritten at the next start from the same `_ice_servers`. oxrtc side done (R44, D22): the call, the retirement of the old allocation, the tests in `crates/webrtc/tests/remote.rs` (`new_credentials_serve_new_sessions_and_the_old_session_keeps_playing`: a session made before keeps playing, one made after is allocated with the new user name; `the_old_allocation_is_released_once_its_last_session_ends`; `refused_new_credentials_leave_the_old_allocation_offered`; `retired_allocations_are_bounded`), `crates/api/tests/ice.rs`, `apps/oxrtc/tests/ice_update.rs` | oxrtc done; **openIVR** the call in `_apply_turn_credentials` (R44) |
 | The running version is compared with `deps/GO2RTC_VERSION` and a warning says to run `install.py` to replace `bin/go2rtc`; the system page shows the version as `go2rtc` | `go2rtc_manager.py:767-787`, `system.py:159-169` | oxrtc reports `0.1.0`: the check must name the server it expects (a spurious warning at every start otherwise). Done in openIVR `v2026.11.16.5` (`c0dcb7c`): the program is told by its binary's name (`app/services/streaming/media_server.py`: `oxrtc*` is oxrtc), each is compared with its own pin (`deps/GO2RTC_VERSION`; `deps/OXRTC_VERSION` is `0.1.0` since R38, and with no pin file nothing is warned), the warning names the server, and the system page row keeps the id `go2rtc` with the running server's name and version. Still naming go2rtc, listed in openIVR's ROADMAP: the live view's subtitle and `updates.warnGo2rtc` (14 languages) and the licence page's component row | ok (R37) |
 | `install.py` downloads go2rtc by a pinned version and checks its SHA-256 (`deps/GO2RTC_SHA256SUMS`); `Dockerfile` does the same | `install.py:1525-1700`, `Dockerfile:97-123` | an oxrtc archive per platform (`oxrtc` and, on Linux, `oxrtc-exec` beside it) with its own pin; a release of a private repository cannot be downloaded without a token. Done in openIVR `v2026.11.16.7` (`522da7d`): `install_oxrtc()` (a step after go2rtc, optional, never fatal) reads `deps/OXRTC_VERSION` (`0.1.0`), fetches `oxrtc-v<version>-<windows-amd64.zip, linux-amd64.tar.gz, linux-arm64.tar.gz>` from `$OXRTC_RELEASE_SOURCE` (a directory or an `https://` folder) or the line of `deps/OXRTC_SOURCE`, deletes an archive whose SHA-256 is not the one in `deps/OXRTC_SHA256SUMS`, installs nothing from a Linux archive that lacks `oxrtc-exec`, and renames `oxrtc` and `oxrtc-exec` into `bin/` together (the notices go to `bin/oxrtc-licenses/`); the version is read by go2rtc's own reader (`oxrtc version 0.1.0 windows/amd64`); `python -m app.scripts.pin_oxrtc_release <release directory>` writes the two pin files from a `release_local.py` output and refuses to re-pin a version to other bytes. Run end to end here on the three real archives (Windows: `bin/oxrtc.exe -version` prints `oxrtc version 0.1.0 windows/amd64`; Linux: both executables placed, not run). Still open: **where the archives are published** (owner question 2: `deps/OXRTC_SOURCE` is empty, so a fresh clone installs nothing and keeps go2rtc until it is filled; the pinned archives are `oxrtc-release/v0.1.0/` beside the repositories, built from `489b3b2`), and the `Dockerfile` stage (no Docker here) | done, source open (R38) |
@@ -2273,6 +2279,19 @@ The six depacketizers of D195 read the MPG1 captures of FFmpeg 8.0.1's RTP muxer
 | E-AC-3 | no payloader | not carried | not carried | RFC 4598 read on packets cut from FFmpeg's encoder output (no server sends it) |
 | MP4A-LATM | `cpresent=0;config=`, one element a packet | `config=; cpresent=0; object=2; profile-level-id=41` | the same | all three: access units equal the payloads without their length, the ASC from `config=` |
 
+## MPEG codecs served over RTSP: what oxrtc writes (F30 MPG4, D251)
+
+| Codec | SDP | Packets | go2rtc 1.9.15 and MediaMTX 1.21.3 as servers |
+|---|---|---|---|
+| MPEG-4 Visual | `96 MP4V-ES/90000`, `profile-level-id=N; config=HEX` | RFC 3016: the VOP and what comes ahead of it, cut at a start code where one falls in the second half of a packet, marker on the last; the configuration ahead of a key frame that lacks it | go2rtc writes `m= 0` (FFmpeg opens nothing); MediaMTX writes the same lines |
+| MPEG-1/2 video | `32 MPV/90000` (static type, with its rtpmap) | RFC 2250: 4-byte header (temporal reference, S, B, E, type, vector codes), whole slices while they fit, a cut slice ends its packet, marker on the picture's last | go2rtc writes `96 32/0` (refused by strict clients); MediaMTX writes static 32 without rtpmap |
+| MPEG audio | `14 MPA/90000` | RFC 2250 section 3.5: fragmentation offset, whole frames of one access unit together, dates exact to the sample | go2rtc `MPA/90000` on a dynamic type; MediaMTX static 14 |
+| AC-3 | `96 AC3/48000/2` | RFC 4184: FT 0 with NF whole frames; a frame too large in pieces (FT 1 or 2 by the 5/8 rule, then 3), marker on the last | MediaMTX cuts at 1448 bytes, not at frame boundaries (FT 1, NF 2 over three frames); go2rtc writes `m= 0` |
+| E-AC-3 | `96 EAC3/48000/2` | RFC 4598: F 0 whole syncframes, F 1 pieces; the frames of one access unit share its time | neither carries E-AC-3 |
+
+A frame the codec's parser does not read (a damaged one from MPEG-TS, RTMP or WHIP) is not sent; it is counted and
+said in the log at the first, second, fourth... An AAC stream that came in as LATM leaves as `mpeg4-generic`, like any other.
+
 ## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
 
 Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
@@ -2376,7 +2395,8 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
 -i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
 MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
-playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags; the first is left out for
+an FFmpeg whose HLS demuxer does not list it, such as Ubuntu 24.04's 6.1.1, which refuses the option). Measured
 2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
 bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
 builds were using, so the figures are said to the tenth of a second only):
@@ -2581,7 +2601,7 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (l
 | `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
 | `-f hevc`, `-f wav` (A-law), `-f mpegts` to `/api/stream?dst=` (2026-12-30) | read | read, tracks listed in 2.0 to 2.9 s (go2rtc 2.5 to 4.5 s) |
 | `-f flv`, `-f yuv4mpegpipe` to `/api/stream?dst=` | read | `415`: no FLV or YUV4MPEG2 reader yet |
-| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | `415` |
+| `-f mjpeg`, `-f mpjpeg` to `/api/stream?dst=` | not taken: FFmpeg's write fails, no producer | read (D259): the pictures as sent, `JPEG` in the listing and over RTSP |
 | a push into a stream whose camera answers | readers keep the camera's picture | the same |
 | a push into a stream whose camera is down | readers get the pushed picture | the same |
 | `dst` with a space, a slash, an accent (a declared stream) | `yard/sub` and an accented name are fed; `front door` is not | all three are fed (before this review: `400`) |
@@ -2606,6 +2626,25 @@ Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python i
 | Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
 
 Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
+
+## The HTTP authentication backend against MediaMTX 1.21.3 (F20X4, D260)
+
+A backend written for MediaMTX's `authHTTPAddress` receives the same ten keys
+with the same values (measured on nine requests, `scripts/auth_backend_mtx.py`),
+and `authMethod: http`, `authHTTPAddress`, `authHTTPFingerprint` and
+`authHTTPExclude` are read under those names. What differs:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| a 3xx from the backend | followed as a `GET`, the page's status decides | refused |
+| a 200 whose body is not JSON, or whose `expireAt` cannot be read | allowed | refused (MediaMTX's documentation says so too) |
+| a backend that is down or answers 5xx | 401 | 503 with `Retry-After` |
+| `authHTTPFingerprint` written with colons | never matches | matches |
+| connections to the backend | one per question | kept and reused |
+| Digest over RTSP | refused at start | never offered |
+
+A backend that answers `200 OK` with a text body must send an empty body or a
+JSON object. go2rtc has no such method.
 
 ## The RTMP listener today (`rtmp.listen`, F10 SRV3)
 

@@ -107,11 +107,11 @@ pub(crate) fn drive(
                     feed.publication.connected();
                     want_pictures(rtc, state, feed, now, false);
                 }
-                // Lost, once it was there. Before that str0m says the same of
-                // a peer it has not heard yet (about 15 s): the handshake's own
-                // deadline ends that one, which the file sets.
-                Event::IceConnectionStateChange(IceConnectionState::Disconnected) if state.connected.is_some() => {
-                    return Err("ice disconnected".into());
+                // Not the end: a peer whose network moved comes back by a `PATCH`
+                // (ICE restart); one that does not is silent, and the session ends
+                // at `session_idle_timeout`.
+                Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                    debug!("ice disconnected, waiting for the publisher");
                 }
                 Event::Closed => return Err("closed by the peer".into()),
                 Event::MediaData(data) => media(&data, state, feed, now)?,

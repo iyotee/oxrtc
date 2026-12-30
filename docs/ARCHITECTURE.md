@@ -188,6 +188,8 @@ JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is
 caller passes `now` and the keys.
 `jwt/jwks.rs`, `jwt/keyset.rs` and `jwt/discovery.rs` with `transport.rs` (F20X3, D216) give it keys from a JWKS: `jwks::parse` reads a document (128 KiB, 64 keys, strict JSON, a key skipped with a reason that never quotes it: encryption, no `verify`, private members, another family's `alg`, a short RSA key, an `oct` from an open source), `KeySet` fetches it through the `HttpTransport` trait (the binary implements it with F20X1's one-shot client; this crate opens no socket) at first use, every `refresh_s`, at once on a token its keys cannot verify but at most every `refresh_min_s`, keeps stale keys to `max_stale_s`, backs off 1 s to 60 s after a failure (503, not 401), reads a `jwks_file` by its length and time, and follows `issuer_discovery` to a `jwks_uri` on the issuer's own origin; `state()` is what `GET /api/auth` shows (no key material) and `refresh_now()` is `POST /api/auth/jwks/refresh`.
 
+`http_backend.rs` (F20X4) is the `http` method: an `Authorizer` that posts MediaMTX's ten keys (`http_payload.rs`, built as MediaMTX builds them) through `HttpTransport::post_json` and reads the answer (`http_reply.rs`: a 2xx allows, an unreadable or past `expireAt` refuses, 5xx and network errors are 503). `http_config.rs` reads `auth.http`; `http_cache.rs` reuses answers only when a cache time is set (keyed by an HMAC of the whole question but the session id); at most `max_in_flight` questions are in flight and 64 more wait. The grant covers the one action, stream and protocol that were asked and ends at `expireAt`. `crates/http-client` gained `HttpCaller::fetch` (the whole body up to a limit, with `ETag` and `Location`) for it and for the JWKS.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -327,7 +329,7 @@ client's `codec_table.rs` (rtpmap name and static payload type to codec), `crate
 trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
-`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
+`opus`, `jpeg`, and since F30 MPG4 (D251) `mpeg4v`, `mpeg12v`, `mpa`, `ac3`, whose frames are checked with `oxrtc-codec` first, with what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
 `crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
 `crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and
@@ -718,24 +720,29 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   none, so no floor); a push that would overfill
   the budget first makes the reader furthest behind skip to its next keyframe
   (`make_room`, no queue's lock held: the registry, then one queue at a time).
-- **What an H.265 receiver decodes** (`h265_receiver.rs`, `h265_fallback.rs`,
-  D44): a WebRTC payload type's or an MSE codec string's profile space,
-  profile, tier and level (`HevcReceiver`, the annex E string read by
-  `from_codec_string`, fuzzed as `hevc_codec_string`), the one comparison
-  with a camera's SPS (`takes`), and the one subscription that passes a
-  camera's H.265 over for the stream's H.264 when its reader does not take it
-  (`subscribe`), which the WebRTC egress and MSE both use. With no H.264
-  source of the stream's own, and for a reader that lists no H.265 of a
-  stream whose only picture is H.265, that H.264 is the stream's transcode
-  made on demand (`h264_transcode.rs`, D57): the derived stream `h264`, its
-  sound the stream's own (`stream:<name>?audio`, an alias) and its picture
-  the source the application gives the hub (`Hub::set_h264_transcode`:
-  `ffmpeg:<name>#video=h264`, `ffmpeg.h265_to_h264`), made knowing the
-  camera's H.265 track (the binary reads its picture size from the SPS,
-  `oxrtc_mp4::picture_size`, and asks x264 one thread per 1920x1080 of it
-  with `#threads=N`), the camera held by a subscription to its H.265 until
-  the transcode has its tracks; none set, such a reader gets what it got
-  before.
+- **What a video reader decodes and what it gets instead** (`video_receiver.rs`,
+  `h265_receiver.rs`, `video_fallback.rs`, `h264_transcode.rs`; D44, D57, D253):
+  `VideoReceivers` holds the H.265 receivers of a WebRTC offer or an MSE codec
+  list (`HevcReceiver`: profile space, profile, tier and level, the annex E
+  string read by `from_codec_string`, fuzzed as `hevc_codec_string`) and the VP9
+  and AV1 profiles it names (a level is no ceiling for those two).
+  `video_fallback::subscribe` is the one subscription path the WebRTC egress,
+  MSE, `stream.mp4`, `stream.ts` and HLS use: a camera's picture whose profile
+  the reader does not take goes to the stream's next source without that codec,
+  and a reader whose wish names no codec the camera sends
+  (`video_fallback::TRANSCODED`: H.265, Motion JPEG, VP8, VP9, AV1, MPEG-4,
+  MPEG-1/2) but takes H.264 gets the stream's transcode made on demand
+  (`h264_transcode.rs`): the derived stream `h264`, its sound the stream's own
+  (`stream:<name>?audio`, an alias) and its picture the source the application
+  gives the hub (`Hub::set_h264_transcode`: `ffmpeg:<name>#video=h264`,
+  `ffmpeg.video_fallback`), made knowing the camera's picture track (the binary
+  reads its size, `oxrtc_mp4::picture_size` then `oxrtc_codec::picture::size`,
+  and asks x264 one thread per 1920x1080 of it with `#threads=N`), the camera
+  held by a subscription to that track until the transcode has its tracks. The
+  application makes none for a codec the RTSP relay FFmpeg reads does not
+  serve (`oxrtc_rtsp_server::carries`): such a reader, and one with the
+  fallback off, gets what it got before. A source that never delivered a track
+  is not asked a second time.
 - **The gate of a source** (`gate.rs`, D129, F23 HKC1): `SourceGate`, set once on the
   hub (`Hub::set_gate`), is asked by a source's supervisor before each attempt of its
   driver (`before_start`, the state `waking` meanwhile, at most 60 s, cancelled with
@@ -1051,8 +1058,15 @@ reads an `application/trickle-ice-sdpfrag` body (`parse_fragment`: its
 `a=ice-ufrag`, at most 16 `a=candidate` lines) and hands the candidates to the
 session's `Rtc` under its lock (`add_remote_candidate`, panics contained as for
 datagrams), then asks the TURN relays for permissions for their addresses, as
-for an offer's. A user name fragment other than the offer's is an ICE restart:
-`501`. A session takes 64 trickled candidates in all. `DELETE`
+for an offer's. A user name fragment other than the one the session knows is an
+ICE restart (`restart.rs`, D256): the offer str0m answered, kept by the session
+(`Session::with_offer`), is answered again with the new credentials
+(`accept_offer`: ICE starts over, DTLS and SRTP go on), the session takes its
+new local user name fragment (`Registry::rename`) and the `PATCH` answers `200`
+with the server's fragment. A session takes 64 trickled candidates since its last
+restart and 64 restarts in all. A publisher's session does not end when ICE says
+disconnected: it waits for the restart until `session_idle_timeout`; its data
+channel's line is refused in the answer (`ingest/rewrite.rs`). `DELETE`
 (`WebRtcServer::close`) cancels the session's token and waits (2 s at most) for
 its `ended` token, which `session::run` fires through `Shared::retire` as soon as
 it has dropped its subscription: by then the consumer has left the stream's
@@ -1251,7 +1265,7 @@ and `parse_offer` keeps what each H.265 payload type receives as an
 of its `profile-id`, `tier-flag` and `level-id` when all three are given, else
 its profile (Main without one) and the `level-id` the line writes, if any
 (`written_level_id`): an absent level is no ceiling. The rule and the
-subscription are the core's, which MSE calls too: `h265_fallback::subscribe`
+subscription are the core's, which MSE calls too: `video_fallback::subscribe`
 reads the camera's SPS once the subscription has its tracks, and when no
 receiver takes it (`HevcReceiver::takes`: the same profile space; its
 profile, or one the camera's compatibility flags name, or any Main picture
@@ -1262,7 +1276,7 @@ first subscription held until that one has tracks so the camera is not let
 go in between; a stream with no such source gets its H.264 transcode made
 on demand (D57), and so does an offer that lists no H.265 of a stream whose
 only picture is H.265 (Edge, Firefox), where it got the sound alone; with
-`ffmpeg.h265_to_h264: false` the camera's H.265 is sent anyway, and the
+`ffmpeg.video_fallback: false` the camera's H.265 is sent anyway, and the
 offer without H.265 gets the sound. `negotiate.rs` tells str0m the
 camera's own numbers (`add_h265`) in place of `enable_h265`'s Main, level
 6.0, so str0m matches the offer's payload type of that profile (Main 10 is
@@ -1953,16 +1967,23 @@ before it (`Dating::Stream`). `wav_source.rs` wraps `oxrtc_audio::wav::Reader`
 headerless G.711 and L16 by hint; both cut 20 ms frames through one `Chunker` dated
 by sample count. All three are paced: a file served over TCP plays at its own speed.
 
+**Motion JPEG with no HTTP head (RAWF4, D259).** `mjpeg.rs` reads pictures one
+after the other through `oxrtc_core::jpeg::Splitter`, and multipart parts
+through `multipart.rs` (moved here from `oxrtc-http-client`, which now depends
+on this crate for it). The pictures go out as they came, each a keyframe, dated
+by `#fps=` (then paced) or by the pace they arrive at.
+
 | File | What |
 |---|---|
 | `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
+| `mjpeg.rs`, `multipart.rs` | the Motion JPEG readers (RAWF4) and the multipart parser, which `oxrtc-http-client` reads its webcams with too; each with its `_tests.rs` |
 | `adts.rs`, `wav_source.rs`, `pcm.rs` | the ADTS, WAV and raw PCM readers (RAWF3); each with its `_tests.rs`; `pcm.rs` also holds the 20 ms `Chunker` the WAV reader shares |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
-| `fuzzing.rs`, `fuzzing_annexb.rs` | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs` and `annexb_stream.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_annexb_tests.rs`) |
+| `fuzzing.rs`, `fuzzing_annexb.rs`, `fuzzing_mjpeg.rs` (and `_adts`, `_pcm`) | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs`, `annexb_stream.rs`, `mjpeg_raw.rs` (and the sound ones) and their proptest twins (`fuzzing*_tests.rs`) |
 
 ## MPEG transport stream (`crates/mpegts`)
 
@@ -2806,10 +2827,10 @@ no-new-privileges: use the distribution's FFmpeg or a static build.
 
 **What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
 `CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
-replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+replaces) asks the operator's `ffmpeg.bin` eight questions at once through the
 same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
 object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
-`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+`-hwaccels`, `-devices`, `-protocols` and `-h demuxer=hls`, each bounded to 10 s and 256 KiB
 (`hardware::run::read_stdout`, the reader the hardware probe already had). The
 answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
 and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
@@ -2818,7 +2839,9 @@ probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
 most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
 `has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
 what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
-Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+Four decisions already hang on it. An input's `-extension_picky` is left out
+for an FFmpeg whose HLS demuxer does not list it (6.1.1, Ubuntu 24.04's: it
+refuses the whole command line, so no playlist played there). The relay's `-fpsprobesize 0` goes to an
 FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
 `-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
 60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds
@@ -3285,12 +3308,13 @@ Supervisor does; `probe.sh` runs bashio from the Home Assistant base image again
 under the Ingress prefix. It is test tooling: nothing of it is in a release, and a stand-in is not the Supervisor
 (`scripts/addon/README.md` lists where they differ).
 
-## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
+## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 to HSFM3, D142, D239, D255)
 
 `crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
 tracks and frames of the core out, no I/O and no task; the playlist engine (HSEN3, `crates/http-client`)
 fetches and hands it bytes. It depends on `oxrtc-core` (and `oxrtc-mp4`, in tests, whose writer makes
-init segments to read back); the MPEG-TS and packed-audio arms plug in at HSFM4 and HSFM5.
+init segments to read back) and `oxrtc-hls-playlist` (the `KeyMethod` of `EXT-X-KEY`); the MPEG-TS and
+packed-audio arms plug in at HSFM4 and HSFM5.
 
 | File | Holds |
 |---|---|
@@ -3323,6 +3347,17 @@ core refuses is counted, not applied); the samples of an encrypted track come as
 raw `senc`/`saiz`/`saio` for HSFM6; a segment cut by a stall gives the whole samples before the cut and a final
 `Truncated`; what is emitted never exceeds the data of the `mdat` boxes (a `trun` that points several samples at
 the same bytes is refused), a segment is 64 MiB, a sample 16 MiB.
+
+HSFM3 adds what the engine calls, `SegmentReader::push(bytes, ctx) -> events` (`reader.rs`), one per
+rendition. `sniff.rs` tells the container from the bytes; the `EXT-X-MAP` init of the context (or the `moov`
+of a self-contained segment) makes the `FragmentReader`, and a new track list is a `Tracks` event only when
+it differs; the edit list is applied to the reader's times; `clock.rs` puts every frame on one axis that
+only goes forward (epochs at a discontinuity, announced or found, the tracks keeping their offset) and dates
+it from `EXT-X-PROGRAM-DATE-TIME`. Its contract for HSEN3: push the segments and parts of a rendition in
+playlist order with their media sequence number; `MediaFrame::track` indexes the last `Tracks`; `pts` and
+`dts` are on the core's clock for the track, `media_time` is what a driver paces by; a segment under a key,
+a transport stream, packed audio and subtitles come back as `Skipped` until HSFM4 to HSFM6 fill those arms
+(D255).
 
 ## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
 

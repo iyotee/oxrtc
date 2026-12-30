@@ -14,7 +14,7 @@ use str0m::media::{Direction, Frequency, MediaKind as RtcKind, MediaTime};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// One unit to send: on the `line`th line of the offer, `at` after the send command.
 pub struct Unit {
@@ -29,6 +29,8 @@ enum Command {
     Send(Vec<Unit>),
     Close,
     Vanish,
+    Restart(oneshot::Sender<String>),
+    Restarted(String, oneshot::Sender<()>),
 }
 
 /// What the client sees of the server.
@@ -67,6 +69,21 @@ impl PublisherClient {
         let _ = self.commands.send(Command::Close).await;
     }
 
+    /// Loses its network and finds another: a new socket, new ICE credentials. Returns the
+    /// `application/trickle-ice-sdpfrag` it sends by `PATCH` (RFC 9725), for [`Self::restarted`].
+    pub async fn restart(&self) -> String {
+        let (tx, rx) = oneshot::channel();
+        self.commands.send(Command::Restart(tx)).await.unwrap();
+        rx.await.unwrap()
+    }
+
+    /// Takes the server's fragment: its new credentials and its candidates.
+    pub async fn restarted(&self, fragment: &str) {
+        let (tx, rx) = oneshot::channel();
+        self.commands.send(Command::Restarted(fragment.to_owned(), tx)).await.unwrap();
+        rx.await.unwrap();
+    }
+
     /// Stops answering, as a camera that lost power.
     pub async fn vanish(&self) {
         let _ = self.commands.send(Command::Vanish).await;
@@ -97,15 +114,29 @@ pub async fn connect_publisher(
     config: RtcConfig,
     lines: &[RtcKind],
 ) -> Result<PublisherClient, PublishOfferError> {
+    connect_publisher_through(server, ingest, path, config, lines, str::to_owned).await
+}
+
+/// [`connect_publisher`] whose camera applies `network(answer)`: the paths its network leaves it
+/// (a relayed candidate only, or a bridge to the ICE-TCP one).
+pub async fn connect_publisher_through(
+    server: &WebRtcServer,
+    ingest: &Arc<Ingest>,
+    path: &str,
+    config: RtcConfig,
+    lines: &[RtcKind],
+    network: impl FnOnce(&str) -> String,
+) -> Result<PublisherClient, PublishOfferError> {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let local = socket.local_addr().unwrap();
     let (mut rtc, sdp, pending, mids) = offer_of(config, lines, local);
     let request = PublishRequest { protocol: "whip", path, peer: local, credentials: None };
     let answered = server.accept_publisher(ingest, &request, &sdp, Some("test-publisher")).await?;
-    rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answered.sdp).unwrap()).unwrap();
+    let seen_answer = network(&answered.sdp);
+    rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&seen_answer).unwrap()).unwrap();
     let (commands, commands_rx) = mpsc::channel(16);
     let seen = Arc::new(Seen::default());
-    tokio::spawn(drive(rtc, socket, mids, commands_rx, seen.clone()));
+    tokio::spawn(drive(rtc, socket, mids, commands_rx, seen.clone(), answered.sdp.clone()));
     Ok(PublisherClient { commands, local, answered, seen })
 }
 
@@ -159,7 +190,7 @@ impl Offerer {
         rtc.sdp_api().accept_answer(pending, answer).map_err(|e| e.to_string())?;
         let (commands, commands_rx) = mpsc::channel(16);
         let seen = Arc::new(Seen::default());
-        tokio::spawn(drive(rtc, socket, mids, commands_rx, seen.clone()));
+        tokio::spawn(drive(rtc, socket, mids, commands_rx, seen.clone(), answer_sdp.to_owned()));
         Ok(OfferedPeer { commands, seen })
     }
 }
@@ -169,14 +200,43 @@ struct Scheduled {
     unit: Unit,
 }
 
+/// `answer` with the credentials and candidates of the server's restart fragment, as a WHIP
+/// client rewrites its remote description.
+fn restarted_answer(answer: &str, fragment: &str) -> String {
+    let value = |sdp: &str, prefix: &str| sdp.lines().find_map(|l| l.strip_prefix(prefix).map(str::to_owned));
+    let ufrag = value(fragment, "a=ice-ufrag:").unwrap();
+    let pwd = value(fragment, "a=ice-pwd:").unwrap();
+    let candidates: String =
+        fragment.lines().filter(|l| l.starts_with("a=candidate:")).map(|l| format!("{l}\r\n")).collect();
+    let mut out = String::new();
+    let mut given = false;
+    for line in answer.lines() {
+        if line.starts_with("a=ice-ufrag:") {
+            out += &format!("a=ice-ufrag:{ufrag}\r\n");
+        } else if line.starts_with("a=ice-pwd:") {
+            out += &format!("a=ice-pwd:{pwd}\r\n");
+            if !std::mem::replace(&mut given, true) {
+                out += &candidates;
+            }
+        } else if !line.starts_with("a=candidate:") {
+            out += line;
+            out += "\r\n";
+        }
+    }
+    out
+}
+
 async fn drive(
     mut rtc: Rtc,
-    socket: UdpSocket,
+    mut socket: UdpSocket,
     mids: Vec<str0m::media::Mid>,
     mut commands: mpsc::Receiver<Command>,
     seen: Arc<Seen>,
+    answer: String,
 ) {
-    let local = socket.local_addr().unwrap();
+    let mut local = socket.local_addr().unwrap();
+    // The offer of an ICE restart waiting for its answer.
+    let mut restarting = None;
     let mut buf = vec![0u8; 2048];
     let mut queue: VecDeque<Scheduled> = VecDeque::new();
     let mut draw = 0x2545_f491_4f6c_dd1du64;
@@ -268,6 +328,30 @@ async fn drive(
                     return;
                 }
                 Some(Command::Vanish) | None => return,
+                Some(Command::Restart(reply)) => {
+                    socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                    local = socket.local_addr().unwrap();
+                    let mut api = rtc.sdp_api();
+                    api.ice_restart(false);
+                    let (offer, pending) = api.apply().unwrap();
+                    restarting = Some(pending);
+                    let sdp = offer.to_sdp_string();
+                    let value = |prefix: &str| sdp.lines().find(|l| l.starts_with(prefix)).unwrap().to_owned();
+                    let candidate = Candidate::host(local, "udp").unwrap().to_sdp_string();
+                    let _ = reply.send(format!(
+                        "{}\r\n{}\r\nm=video 9 UDP/TLS/RTP/SAVPF 0\r\na=mid:0\r\na={}\r\n",
+                        value("a=ice-ufrag:"),
+                        value("a=ice-pwd:"),
+                        candidate.trim_start_matches("a=")
+                    ));
+                }
+                Some(Command::Restarted(fragment, done)) => {
+                    let answer = SdpAnswer::from_sdp_string(&restarted_answer(&answer, &fragment)).unwrap();
+                    rtc.sdp_api().accept_answer(restarting.take().unwrap(), answer).unwrap();
+                    // The offer's restart dropped the candidates of before: the new socket's.
+                    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+                    let _ = done.send(());
+                }
             },
             received = socket.recv_from(&mut buf) => {
                 let Ok((n, source)) = received else { continue };

@@ -6,7 +6,7 @@
 use std::process::Stdio;
 
 use bytes::BytesMut;
-use oxrtc_core::jpeg::Splitter;
+use oxrtc_core::jpeg::{MAX_PICTURE_BYTES, Splitter};
 use oxrtc_core::timeline::ticks;
 use oxrtc_core::{CancellationToken, Codec, Frame, ProducerSink, PublishError, SourceError, TrackInfo};
 use tokio::io::AsyncReadExt;
@@ -14,9 +14,6 @@ use tokio::time::Instant;
 
 use super::{FfmpegDriver, LAST_WORDS, exited, stop};
 use crate::process::{Tail, command, drain, spawn_as};
-
-/// Largest picture read from FFmpeg (the core's own bound for a frame).
-pub(crate) const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
 
 /// How much is read from the pipe at a time.
 const READ_BYTES: usize = 256 * 1024;

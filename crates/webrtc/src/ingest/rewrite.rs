@@ -41,6 +41,21 @@ pub(crate) fn for_str0m(sdp: &str, refused: &[usize]) -> String {
     out
 }
 
+/// `answer` with a data channel's line refused (port 0, out of the bundle):
+/// nothing here reads one, and str0m answers it accepted whatever the offer it
+/// is handed says. One that comes first is left accepted: str0m writes the
+/// candidates under the first line, and a client reads none under a refused one.
+pub(crate) fn refuse_data(answer: &str) -> String {
+    let data: Vec<usize> = answer
+        .lines()
+        .filter(|line| line.starts_with("m="))
+        .enumerate()
+        .filter(|(at, line)| *at > 0 && line.starts_with("m=application "))
+        .map(|(at, _)| at)
+        .collect();
+    refuse_lines(answer, &data)
+}
+
 /// `answer` with `b=AS:<kbps>` in each picture's section that has no bandwidth line, so that
 /// a browser or a camera that honours the remote description's ceiling sends no more than the
 /// server takes (`webrtc.publish_max_mbps`: what is over it is dropped, and a publisher that

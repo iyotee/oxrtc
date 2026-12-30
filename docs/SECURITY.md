@@ -224,6 +224,9 @@ cosign verify \
   ghcr.io/iyotee/oxrtc:0.3.1
 ```
 
+The Home Assistant app image, `ghcr.io/iyotee/oxrtc-app:<version>`, is signed by
+the same workflow and checked with the same `cosign verify` (D254).
+
 The first command says the asset was made by that workflow, from that tag, in
 that repository. Every asset and image also has GitHub's own attestation, which
 the GitHub command line checks with no other tool (as MediaMTX's archives can

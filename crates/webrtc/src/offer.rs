@@ -10,7 +10,7 @@ use str0m::media::{Direction, MediaKind as RtcKind};
 use crate::WhepError;
 use crate::candidates::readable;
 use crate::mic_offer::MicOffer;
-use oxrtc_core::h265_receiver::HevcReceiver;
+use oxrtc_core::video_receiver::VideoReceivers;
 
 /// Longest accepted offer (the HTTP API caps request bodies at the same size).
 pub const MAX_OFFER_BYTES: usize = 64 * 1024;
@@ -27,9 +27,10 @@ pub struct OfferedCodecs {
     pub video: Vec<Codec>,
     /// Audio codecs, Opus first, then PCMA and PCMU.
     pub audio: Vec<Codec>,
-    /// What each of the offer's H.265 payload types receives, in its order
-    /// (Chrome 157 offers Main and Main 10 at level 6.0).
-    pub h265: Vec<HevcReceiver>,
+    /// What the offer's video payload types receive: each H.265 one in its
+    /// order (Chrome 157 offers Main and Main 10 at level 6.0), and the VP9
+    /// and AV1 profiles it names.
+    pub receivers: VideoReceivers,
     /// Every media codec the offer's receiving lines list, sent by this
     /// server or not, as go2rtc names them (`video:VP8`, `audio:OPUS`), at
     /// most [`MAX_NAMED`]: what a refusal says the offer asked for.
@@ -72,14 +73,14 @@ impl OfferedCodecs {
         if self.video_unusable() { Want { video: MediaWant::Any, ..want } } else { want }
     }
 
-    /// The same offer without its H.265: what a viewer is subscribed to when
-    /// none of its H.265 payload types takes the camera's (`hevc.rs`).
-    pub(crate) fn without_h265(&self) -> Self {
-        Self {
-            video: self.video.iter().copied().filter(|c| *c != Codec::H265).collect(),
-            h265: Vec::new(),
-            ..self.clone()
+    /// The same offer without `codec`: what a viewer is answered with when it
+    /// does not take the camera's picture in it (`hevc.rs`).
+    pub(crate) fn without(&self, codec: Codec) -> Self {
+        let mut receivers = self.receivers.clone();
+        if codec == Codec::H265 {
+            receivers.h265 = Vec::new();
         }
+        Self { video: self.video.iter().copied().filter(|c| *c != codec).collect(), receivers, ..self.clone() }
     }
 
     /// What to subscribe to: each media the offer can receive, in this
@@ -101,7 +102,7 @@ pub fn parse_offer(sdp: &str) -> Result<(SdpOffer, OfferedCodecs), WhepError> {
     let offer = SdpOffer::from_sdp_string(&readable(sdp))
         .map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?;
     let mut seen: Vec<Codec> = Vec::new();
-    let mut h265: Vec<HevcReceiver> = Vec::new();
+    let mut receivers = VideoReceivers::default();
     let mut named: Vec<String> = Vec::new();
     let mut video_line = false;
     for (index, line) in offer.media_lines.iter().enumerate() {
@@ -124,24 +125,33 @@ pub fn parse_offer(sdp: &str) -> Result<(SdpOffer, OfferedCodecs), WhepError> {
                     named.push(name);
                 }
             }
+            // Absent parameters mean profile 0 (RFC 9628 6, the AV1 RTP
+            // specification 7.2.1).
+            match spec.codec {
+                RtcCodec::Vp9 => {
+                    receivers.add_vp9(u8::try_from(spec.format.profile_id.unwrap_or(0)).unwrap_or(u8::MAX))
+                }
+                RtcCodec::Av1 => receivers.add_av1(spec.format.profile.unwrap_or(0)),
+                _ => {}
+            }
             let Some(codec) = crate::codecs::from_rtc(spec.codec, spec.clock_rate.get()) else { continue };
             if !seen.contains(&codec) {
                 seen.push(codec);
             }
-            if codec == Codec::H265 && h265.len() < MAX_H265_TYPES {
+            if codec == Codec::H265 && receivers.h265.len() < MAX_H265_TYPES {
                 let raw = if params.spec().format.h265_profile_tier_level.is_none() {
                     written_level_id(sdp, index, *params.pt())
                 } else {
                     None
                 };
-                h265.push(crate::hevc::offered(&params, raw));
+                receivers.h265.push(crate::hevc::offered(&params, raw));
             }
         }
     }
     let codecs = OfferedCodecs {
         video: preferred(MediaKind::Video, &seen),
         audio: preferred(MediaKind::Audio, &seen),
-        h265,
+        receivers,
         named,
         video_line,
         mic: MicOffer::read(&offer),

@@ -80,7 +80,7 @@ fn an_offer_s_fmtp_is_read_as_str0m_reads_it_its_level_a_ceiling_only_when_writt
              a=setup:actpass\r\na=mid:0\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:49 H265/90000\r\n{fmtp}"
         )
     };
-    let read = |fmtp: &str| crate::offer::OfferedCodecs::from_sdp(&sdp(fmtp)).unwrap().h265;
+    let read = |fmtp: &str| crate::offer::OfferedCodecs::from_sdp(&sdp(fmtp)).unwrap().receivers.h265;
     let _ = SdpOffer::from_sdp_string(&sdp("")).unwrap();
     let chrome = "a=fmtp:49 level-id=180;profile-id=1;tier-flag=0;tx-mode=SRST\r\n";
     assert_eq!(read(chrome), vec![receiver(1, 0, Some(180))]);

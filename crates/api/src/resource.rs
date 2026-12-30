@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::ApiState;
-use crate::backend::{ResourceError, WebRtcAnswerer};
+use crate::backend::{IceRestart, ResourceError, WebRtcAnswerer};
 use crate::routes::{MAX_BODY_BYTES, Reply, text};
 
 /// The media type of a `PATCH` body.
@@ -93,7 +93,8 @@ fn is_trickle(value: &str) -> bool {
     value.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case(TRICKLE_CONTENT_TYPE))
 }
 
-/// `PATCH /api/webrtc/<id>`: remote candidates the offer did not carry. `204`.
+/// `PATCH /api/webrtc/<id>`: remote candidates the offer did not carry (`204`),
+/// or an ICE restart (`200`).
 pub(crate) async fn patch(State(state): State<ApiState>, Path(id): Path<String>, request: Request) -> Reply {
     let answerer = answerer(&state)?;
     let sent = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(is_trickle);
@@ -110,9 +111,21 @@ pub(crate) async fn patch(State(state): State<ApiState>, Path(id): Path<String>,
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "fragment too large"))?;
     let fragment = String::from_utf8(body.to_vec()).map_err(|_| text(StatusCode::BAD_REQUEST, "not UTF-8"))?;
     match answerer.trickle(id, fragment).await {
-        Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Ok(done) => Ok(patched(done)),
         Err(error) => Ok(refused(error)),
     }
+}
+
+/// The answer of a `PATCH` that was taken: `204` for candidates, `200` with
+/// the server's new fragment for an ICE restart (as MediaMTX 1.21.3).
+pub(crate) fn patched(done: Option<IceRestart>) -> Response {
+    let Some(restart) = done else { return StatusCode::NO_CONTENT.into_response() };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, TRICKLE_CONTENT_TYPE)
+        .header(header::ETAG, format!("\"{}\"", restart.ufrag))
+        .body(axum::body::Body::from(restart.fragment))
+        .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "response").into_response())
 }
 
 /// `DELETE /api/webrtc/<id>`: the session ends at once. `200`.

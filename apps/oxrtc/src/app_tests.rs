@@ -210,10 +210,17 @@ fn the_h264_transcode_is_sized_by_the_camera_s_picture() {
     };
     let uhd = camera("420101016000000300900000030000030096a001e020021c596e92930bc05a020000030002000003003210");
     let full_hd = camera("420101016000000300900000030000030078a003c08010e596566924caf0168080000003008000000c84");
-    assert_eq!(h264_transcode_source("cam", Some(&uhd)), "ffmpeg:cam#video=h264#threads=4");
-    assert_eq!(h264_transcode_source("cam", Some(&full_hd)), "ffmpeg:cam#video=h264");
-    assert_eq!(h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))), "ffmpeg:cam#video=h264");
-    assert_eq!(h264_transcode_source("cam", None), "ffmpeg:cam#video=h264");
+    assert_eq!(h264_transcode_source("cam", Some(&uhd)).as_deref(), Some("ffmpeg:cam#video=h264#threads=4"));
+    assert_eq!(h264_transcode_source("cam", Some(&full_hd)).as_deref(), Some("ffmpeg:cam#video=h264"));
+    assert_eq!(
+        h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))).as_deref(),
+        Some("ffmpeg:cam#video=h264")
+    );
+    assert_eq!(h264_transcode_source("cam", None).as_deref(), Some("ffmpeg:cam#video=h264"));
+    let jpeg = TrackInfo::video(Codec::Jpeg);
+    assert_eq!(h264_transcode_source("cam", Some(&jpeg)).as_deref(), Some("ffmpeg:cam#video=h264"));
+    let unserved = TrackInfo::video(Codec::PassVideo);
+    assert_eq!(h264_transcode_source("cam", Some(&unserved)), None);
 }
 
 /// The RTSP server's deadlines and `rtsp.pkt_size` (P7), and the API's, reach

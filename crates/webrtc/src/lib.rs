@@ -41,6 +41,7 @@ mod payload;
 mod registry;
 mod replay;
 mod resource;
+mod restart;
 pub(crate) mod rfc4571;
 mod server;
 mod session;
@@ -74,6 +75,7 @@ pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};
 pub use mic_offer::{MicCodec, MicLine, MicOffer};
 pub use offer::{MAX_NAMED, MAX_OFFER_BYTES, OfferedCodecs};
 pub use resource::{Answered, MAX_CANDIDATES_PER_PATCH, MAX_TRICKLED_CANDIDATES, ResourceError};
+pub use restart::{IceRestart, MAX_ICE_RESTARTS};
 pub use server::WebRtcServer;
 pub use turn::servers::{IceServer, IceSummary};
 

@@ -8,6 +8,7 @@
 use crate::credential::{Options, Secret, SecretKind};
 
 pub use crate::fuzzing_names::{cidr, config, pattern};
+pub use crate::http_fuzzing::backend_reply;
 pub use crate::jwt::fuzzing::jwks_doc;
 pub use crate::jwt::fuzzing::token as jwt_token;
 
