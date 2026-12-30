@@ -6,6 +6,9 @@
 //! both, the writer taking the root's name. The encoders, which differ in
 //! their children, are in [`crate::encoder`].
 
+use std::time::Duration;
+
+use crate::duration;
 use crate::tree::Node;
 use crate::value::{NodeExt, attr_or_kid_u32};
 use crate::writer::Writer;
@@ -56,7 +59,38 @@ pub struct PtzConfig {
     pub name: String,
     /// The PTZ node it drives.
     pub node_token: String,
+    /// The coordinate spaces a move uses when it names none. A client reads
+    /// their presence as "this kind of move works" (Home Assistant does).
+    pub spaces: PtzDefaultSpaces,
+    /// The move a `ContinuousMove` without a timeout is given.
+    pub timeout: Option<Duration>,
 }
+
+/// The six default coordinate spaces of a PTZ configuration (space URIs).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PtzDefaultSpaces {
+    /// `DefaultAbsolutePantTiltPositionSpace` (the schema's own spelling).
+    pub absolute_pan_tilt: Option<String>,
+    /// `DefaultAbsoluteZoomPositionSpace`.
+    pub absolute_zoom: Option<String>,
+    /// `DefaultRelativePanTiltTranslationSpace`.
+    pub relative_pan_tilt: Option<String>,
+    /// `DefaultRelativeZoomTranslationSpace`.
+    pub relative_zoom: Option<String>,
+    /// `DefaultContinuousPanTiltVelocitySpace`.
+    pub continuous_pan_tilt: Option<String>,
+    /// `DefaultContinuousZoomVelocitySpace`.
+    pub continuous_zoom: Option<String>,
+}
+
+const SPACE_ELEMENTS: [&str; 6] = [
+    "DefaultAbsolutePantTiltPositionSpace",
+    "DefaultAbsoluteZoomPositionSpace",
+    "DefaultRelativePanTiltTranslationSpace",
+    "DefaultRelativeZoomTranslationSpace",
+    "DefaultContinuousPanTiltVelocitySpace",
+    "DefaultContinuousZoomVelocitySpace",
+];
 
 /// A metadata configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -113,6 +147,18 @@ pub fn parse_ptz(node: &Node) -> PtzConfig {
         token: token(node),
         name: name(node),
         node_token: node.kid_text("NodeToken").unwrap_or_default().to_string(),
+        spaces: {
+            let [a, b, c, d, e, f] = SPACE_ELEMENTS.map(|n| node.kid_text(n).map(str::to_string));
+            PtzDefaultSpaces {
+                absolute_pan_tilt: a,
+                absolute_zoom: b,
+                relative_pan_tilt: c,
+                relative_zoom: d,
+                continuous_pan_tilt: e,
+                continuous_zoom: f,
+            }
+        },
+        timeout: node.kid_text("DefaultPTZTimeout").and_then(duration::parse),
     }
 }
 
@@ -166,10 +212,42 @@ pub fn write_audio_source(w: &mut Writer, root_prefix: &str, root_local: &str, c
 
 /// Writes `cfg` as `<root_prefix:root_local token="...">`.
 pub fn write_ptz(w: &mut Writer, root_prefix: &str, root_local: &str, cfg: &PtzConfig) {
+    write_ptz_with(w, root_prefix, root_local, cfg, |_| {}, |_| {});
+}
+
+/// [`write_ptz`] with what the PTZ service adds, in the schema's order:
+/// `speed` writes `DefaultPTZSpeed` and `limits` the pan, tilt and zoom limits.
+pub(crate) fn write_ptz_with(
+    w: &mut Writer,
+    root_prefix: &str,
+    root_local: &str,
+    cfg: &PtzConfig,
+    speed: impl FnOnce(&mut Writer),
+    limits: impl FnOnce(&mut Writer),
+) {
     w.open(root_prefix, root_local, &[("token", &cfg.token)]);
     w.element("tt", "Name", &[], &cfg.name);
     w.element("tt", "UseCount", &[], "1");
     w.element("tt", "NodeToken", &[], &cfg.node_token);
+    let s = &cfg.spaces;
+    let values = [
+        &s.absolute_pan_tilt,
+        &s.absolute_zoom,
+        &s.relative_pan_tilt,
+        &s.relative_zoom,
+        &s.continuous_pan_tilt,
+        &s.continuous_zoom,
+    ];
+    for (name, value) in SPACE_ELEMENTS.iter().zip(values) {
+        if let Some(uri) = value {
+            w.element("tt", name, &[], uri);
+        }
+    }
+    speed(w);
+    if let Some(t) = cfg.timeout {
+        w.element("tt", "DefaultPTZTimeout", &[], &duration::format(t));
+    }
+    limits(w);
     w.close(root_prefix, root_local);
 }
 
