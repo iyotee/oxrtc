@@ -1051,8 +1051,15 @@ reads an `application/trickle-ice-sdpfrag` body (`parse_fragment`: its
 `a=ice-ufrag`, at most 16 `a=candidate` lines) and hands the candidates to the
 session's `Rtc` under its lock (`add_remote_candidate`, panics contained as for
 datagrams), then asks the TURN relays for permissions for their addresses, as
-for an offer's. A user name fragment other than the offer's is an ICE restart:
-`501`. A session takes 64 trickled candidates in all. `DELETE`
+for an offer's. A user name fragment other than the one the session knows is an
+ICE restart (`restart.rs`, D256): the offer str0m answered, kept by the session
+(`Session::with_offer`), is answered again with the new credentials
+(`accept_offer`: ICE starts over, DTLS and SRTP go on), the session takes its
+new local user name fragment (`Registry::rename`) and the `PATCH` answers `200`
+with the server's fragment. A session takes 64 trickled candidates since its last
+restart and 64 restarts in all. A publisher's session does not end when ICE says
+disconnected: it waits for the restart until `session_idle_timeout`; its data
+channel's line is refused in the answer (`ingest/rewrite.rs`). `DELETE`
 (`WebRtcServer::close`) cancels the session's token and waits (2 s at most) for
 its `ended` token, which `session::run` fires through `Shared::retire` as soon as
 it has dropped its subscription: by then the consumer has left the stream's

@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use oxrtc_api::{Answered, PublishError, PublishVia, PublisherAnswerer, ResourceError};
+use oxrtc_api::{Answered, IceRestart, PublishError, PublishVia, PublisherAnswerer, ResourceError};
 use oxrtc_core::{BoxFuture, Stream};
 
 /// What a publisher is told while no ingest engine is behind the API.
@@ -29,7 +29,11 @@ impl PublisherAnswerer for NoPublishers {
         Box::pin(async { Err(PublishError::Unsupported(NOT_YET.to_owned())) })
     }
 
-    fn trickle(&self, _resource: String, _fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        _resource: String,
+        _fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         Box::pin(async { Err(ResourceError::NotFound) })
     }
 

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use common::ws::{Next, error_of, open, open_ok, serve};
 use common::*;
+use oxrtc_api::IceRestart;
 use oxrtc_api::{
     AnswerError, Answered, ApiState, PublishError, PublishVia, PublisherAnswerer, ResourceError, ServeLimits, WsLimits,
 };
@@ -72,9 +73,13 @@ impl PublisherAnswerer for FakePublisher {
         })
     }
 
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         self.patched.lock().unwrap().push((resource, fragment));
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Ok(None) })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

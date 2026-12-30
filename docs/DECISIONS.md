@@ -778,8 +778,7 @@ connected). oxrtc can, and RFC 9725 says how.
   otherwise) takes the `a=candidate` lines of the body: `204`; at most 16 lines
   in one request and 64 trickled candidates per session (`400` beyond); a
   candidate str0m cannot read (an mDNS name) is left out as in an offer; an
-  `a=ice-ufrag` other than the offer's is an ICE restart, `501` (RFC 9725 allows
-  a server that does trickle but not restarts to answer so). `a=end-of-candidates`
+  `a=ice-ufrag` other than the offer's is an ICE restart (`501` until D256). `a=end-of-candidates`
   and every other line are accepted and ignored. For a full-ICE session the
   candidates are checked by str0m's agent; for an ICE-lite one they change
   nothing the checks of the peer do not already (the server learns the peer's
@@ -802,7 +801,7 @@ connected). oxrtc can, and RFC 9725 says how.
   and `DELETE` are API requests under the API's own connection limits. A `DELETE`
   does not wait on anything but its session (2 s at most).
 
-Not done: ICE restart (`PATCH` with new credentials, an answer fragment), the
+Not done: the ICE restart is D256's since F11 WHIPE4; still not done, the
 `If-Match` precondition of RFC 9725, `OPTIONS` on the resource, and a way to list
 a resource's candidates; a session ended by the server (idle timeout, a source
 that closed) leaves a resource that answers `404`, which a client must read as
@@ -13905,3 +13904,33 @@ system's cache) and 4.4 ms with them; MediaMTX takes 1.6 s for each request.
 - **No sidecar and no header to patch**: a segment's duration is until the next
   one's keyframe when it was cut for it, else to the end of its last frame; the
   time index of a `.ts` file is F19S6's scan.
+
+## D256 - An ICE restart by PATCH, and a publisher that is silent is waited for (2026-12-30)
+
+Replaces the `501` of D23 (F11 WHIPE4).
+
+**Measured**: go2rtc 1.9.15 has no `PATCH` (`405`). MediaMTX 1.21.3 takes a
+fragment whose `a=ice-ufrag` differs from the offer's as a restart: it answers
+the offer again with the peer's new credentials and replies `200`
+`application/trickle-ice-sdpfrag`, `ETag: "<its new ufrag>"`, whatever
+`If-Match` says.
+
+**Decided**: the same, for viewers and publishers, on `/api/webrtc/<id>` and on
+MediaMTX's paths. str0m restarts ICE when it is offered new credentials, so the
+session keeps the offer it answered and answers it again; DTLS and SRTP go on.
+Better than MediaMTX: the credentials are checked (RFC 8839 `ice-char`s and
+lengths) before they are written into an SDP, restarts are bounded (64 a
+session), and the trickle bound starts again with each. `If-Match` is not read
+(a client that restarts sends `*`).
+
+A publisher's session no longer ends when str0m reports ICE disconnected: a
+camera whose network moved restarts, one that died is silent and ends at
+`webrtc.session_idle_timeout`. Takeover and `DELETE` end it at once, as before.
+Viewers' sessions end as before.
+
+A publisher's data channel line is answered refused (port 0, out of the bundle);
+MediaMTX (pion) accepts it, nothing in oxrtc reads one. A data channel that is
+the offer's first line is left accepted: the candidates are written under it.
+
+Changes if: a client needs the `If-Match` precondition, or one restarts more
+than 64 times in a session's life.

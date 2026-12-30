@@ -9,8 +9,9 @@ use std::sync::{Arc, OnceLock};
 use bytes::Bytes;
 use oxrtc_api::config::IceServer;
 use oxrtc_api::{
-    AnswerError, Answered, AudioPlayback, IceSummary, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest,
-    PlaybackStream, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+    AnswerError, Answered, AudioPlayback, IceRestart, IceSummary, PlaybackError, PlaybackFrame, PlaybackPacing,
+    PlaybackRequest, PlaybackStream, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter,
+    WebRtcAnswerer,
 };
 use oxrtc_core::jpeg::Shape;
 use oxrtc_core::raw_video::RawOptions;
@@ -132,7 +133,6 @@ pub fn resource_error(error: SessionError) -> ResourceError {
     match error {
         SessionError::NotFound => ResourceError::NotFound,
         SessionError::BadFragment(reason) => ResourceError::Bad(redact(&reason)),
-        SessionError::IceRestart => ResourceError::Unsupported("ice restart is not supported".into()),
     }
 }
 
@@ -228,9 +228,16 @@ impl WebRtcAnswerer for Answerer {
         })
     }
 
-    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>> {
+    fn trickle(
+        &self,
+        resource: String,
+        fragment: String,
+    ) -> BoxFuture<'static, Result<Option<IceRestart>, ResourceError>> {
         let server = self.0.clone();
-        Box::pin(async move { server.trickle(&resource, &fragment).await.map_err(resource_error) })
+        Box::pin(async move {
+            let done = server.trickle(&resource, &fragment).await.map_err(resource_error)?;
+            Ok(done.map(|restart| IceRestart { fragment: restart.fragment, ufrag: restart.ufrag }))
+        })
     }
 
     fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>> {

@@ -1,6 +1,7 @@
 //! The server: its shared UDP socket, its ICE-TCP listener, its ICE
 //! servers, and the answer to an offer.
 
+use std::borrow::Cow;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +30,7 @@ use crate::offer::{OfferedCodecs, parse_offer};
 use crate::payload::choose;
 use crate::registry::{Registry, Session, UNHEARD_MIN_AGE, Via};
 use crate::resource::{Answered, ResourceError, new_resource_id, offer_ufrag};
+use crate::restart::IceRestart;
 use crate::session;
 use crate::socket::{bind_udp_in, receive_loop};
 use crate::tcp::TcpEgress;
@@ -388,10 +390,12 @@ impl WebRtcServer {
         {
             refused.push(line.index);
         }
+        let answered_offer: Cow<'_, str> =
+            if refused.is_empty() { offer_sdp.into() } else { refuse_lines(offer_sdp, &refused).into() };
         let offer = if refused.is_empty() {
             offer
         } else {
-            SdpOffer::from_sdp_string(&readable(&refuse_lines(offer_sdp, &refused)))
+            SdpOffer::from_sdp_string(&readable(&answered_offer))
                 .map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?
         };
         let mids: Vec<Mid> = offer.media_lines.iter().map(|line| line.mid()).collect();
@@ -423,6 +427,7 @@ impl WebRtcServer {
         let session = Arc::new(
             Session::new(id, rtc, shared.cancel.child_token(), local.host.clone(), local.tcp.clone())
                 .with_resource(resource.clone(), offer_ufrag(offer_sdp))
+                .with_offer(&answered_offer)
                 .tells(unheard.clone()),
         );
         let (mic, outcome) = match accepted {
@@ -460,12 +465,15 @@ impl WebRtcServer {
     /// the session the resource `id` names (`PATCH`). Where the session is
     /// offered a relayed address, the TURN server is asked for permissions
     /// for the new candidates' addresses as it was for the offer's.
-    pub async fn trickle(&self, id: &str, fragment: &str) -> Result<(), ResourceError> {
-        let ips = self.shared.trickle(id, fragment)?;
+    ///
+    /// A fragment with other credentials than the session knows restarts its
+    /// ICE, and what the client needs to follow is returned (`200`).
+    pub async fn trickle(&self, id: &str, fragment: &str) -> Result<Option<IceRestart>, ResourceError> {
+        let (ips, restarted) = self.shared.trickle(id, fragment)?;
         for outgoing in self.shared.ice.permit(&ips) {
             outgoing.send().await;
         }
-        Ok(())
+        Ok(restarted)
     }
 
     /// Ends the session the resource `id` names (`DELETE`), returning once

@@ -569,7 +569,15 @@ or `webrtc.max_sessions_per_ip`.
 
 **oxrtc only.** Trickled candidates for a session, `application/trickle-ice-sdpfrag`
 (`415` otherwise): `204`. `404` for an unknown or ended session, `400` past 16
-candidates a request or 64 a session, `501` for an ICE restart.
+candidates a request or 64 a session.
+
+A fragment whose `a=ice-ufrag` is not the one the session knows, with its
+`a=ice-pwd`, is an **ICE restart** (RFC 9725, D256): `200`
+`application/trickle-ice-sdpfrag` with the server's new `a=ice-ufrag`, `a=ice-pwd`
+and candidates, and `ETag: "<new ufrag>"`; `If-Match` is not required and is not
+read. `400` for new credentials without a password, shorter than RFC 8839's (4
+and 22 characters), or past 64 restarts of one session. The media of the session
+goes on. A publisher's and a viewer's session alike.
 
 ### `DELETE /api/webrtc/{id}`
 
@@ -695,7 +703,8 @@ As `OPTIONS /{name}/whip`.
 ### `PATCH /{name}/whip/{id}`
 
 Trickled candidates for the publisher session `<id>`
-(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`. An id that is not
+(`application/trickle-ice-sdpfrag`, `415` otherwise): `204`, or `200` with a
+fragment for an ICE restart (as `PATCH /api/webrtc/{id}`). An id that is not
 the 32 hexadecimal digits of this server's is `400 invalid secret`, one that
 names no session `404 session not found`.
 

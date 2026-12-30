@@ -214,14 +214,14 @@ async fn an_unknown_id_is_not_found_whatever_it_looks_like() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_ice_restart_is_refused_and_the_same_fragment_is_not() {
+async fn an_ice_restart_is_answered_and_the_same_fragment_is_then_a_trickle() {
     let server = server(4, Duration::from_secs(10), WAIT).await;
     let session = offer_without_candidates(&server, camera()).await.unwrap();
     let id = session.answered.resource.clone();
     let restart =
         format!("a=ice-ufrag:not{}\r\na=ice-pwd:0123456789012345678901\r\n{}\r\n", session.ufrag, session.line);
-    assert_eq!(server.trickle(&id, &restart).await, Err(ResourceError::IceRestart));
-    server.trickle(&id, &session.fragment()).await.unwrap();
+    assert!(server.trickle(&id, &restart).await.unwrap().is_some(), "new credentials restart ICE");
+    assert_eq!(server.trickle(&id, &restart).await, Ok(None), "the same credentials are a trickle");
     // A fragment that names no fragment at all is a trickle of the same session.
     server.trickle(&id, &session.line).await.unwrap();
 }
