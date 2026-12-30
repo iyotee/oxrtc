@@ -18,10 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::header::{CONNECTION, CONTENT_LENGTH, HOST, RETRY_AFTER, USER_AGENT};
+use http::header::{CONNECTION, CONTENT_LENGTH, HOST, USER_AGENT};
 use http::{HeaderName, HeaderValue, Method, Version};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use http_body_util::Full;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
 use oxrtc_net::Tls;
@@ -236,9 +235,12 @@ impl HttpCaller {
         for (name, value) in &call.headers {
             headers.push(header(name, value)?);
         }
-        tokio::time::timeout(call.deadline, self.exchange(call, &key, &method, &headers))
+        let limits = Limits { keep: EXCERPT_BYTES, max: MAX_ANSWER_BYTES };
+        let answer = tokio::time::timeout(call.deadline, self.exchange(call, &key, &method, &headers, limits))
             .await
-            .map_err(|_| CallError::Timeout)?
+            .map_err(|_| CallError::Timeout)??;
+        let Answered { status, retry_after, body, read, cut, .. } = answer;
+        Ok(CallReply { status, retry_after, excerpt: body, read, cut })
     }
 
     async fn exchange(
@@ -247,7 +249,8 @@ impl HttpCaller {
         key: &Key,
         method: &Method,
         headers: &[(HeaderName, HeaderValue)],
-    ) -> Result<CallReply, CallError> {
+        limits: Limits,
+    ) -> Result<Answered, CallError> {
         let mut stale_retried = false;
         loop {
             let (mut conn, reused) = match self.take(key) {
@@ -274,7 +277,7 @@ impl HttpCaller {
             }
             let keep = response.version() != Version::HTTP_10
                 && !response.headers().get(CONNECTION).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"close"));
-            let (reply, complete) = read_answer(response).await?;
+            let (reply, complete) = read_answer(response, limits).await?;
             if keep && complete {
                 self.put(key, conn);
             }
@@ -371,30 +374,11 @@ impl HttpCaller {
     }
 }
 
-/// Reads the head and the start of the body. `complete` is whether the whole
-/// body was read (so the connection may be kept).
-async fn read_answer(response: http::Response<Incoming>) -> Result<(CallReply, bool), CallError> {
-    let status = response.status().as_u16();
-    let retry_after = response.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let mut body = response.into_body();
-    let mut excerpt = Vec::new();
-    let mut read = 0usize;
-    let mut cut = false;
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|e| io_error(&e))?;
-        let Some(data) = frame.data_ref() else { continue };
-        let room = MAX_ANSWER_BYTES - read;
-        let take = data.len().min(room);
-        let head_room = EXCERPT_BYTES.saturating_sub(excerpt.len());
-        excerpt.extend_from_slice(data.get(..take.min(head_room)).unwrap_or_default());
-        read += take;
-        if take < data.len() || read >= MAX_ANSWER_BYTES {
-            cut = true;
-            break;
-        }
-    }
-    Ok((CallReply { status, retry_after, excerpt, read, cut }, !cut))
-}
+#[path = "oneshot_fetch.rs"]
+mod answer;
+
+pub use answer::Fetched;
+use answer::{Answered, Limits, read_answer};
 
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]

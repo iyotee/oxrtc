@@ -226,6 +226,11 @@ macro_rules! rebuilt {
     }};
 }
 
+// Declared after `rebuilt!`, which it uses.
+#[path = "fuzzing_events.rs"]
+mod events_harness;
+pub use events_harness::onvif_events;
+
 fn typed(node: &Node) -> Result<(), String> {
     rebuilt!(
         node,

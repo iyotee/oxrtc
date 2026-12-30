@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::full_profile;
+use common::{case, full_profile};
 use oxrtc_onvif::clock::{DateTime, SystemDateTime};
 use oxrtc_onvif::config::{AudioSourceConfig, Bounds, MetadataConfig, VideoSourceConfig};
 use oxrtc_onvif::device::{Capabilities, DeviceInfo, Service, ServiceList};
@@ -20,28 +20,8 @@ use oxrtc_onvif::encoder::{AudioEncoderConfig, AudioEncoding, VideoEncoderConfig
 use oxrtc_onvif::media::{MediaUri, ProfileList, StreamType, StreamUriRequest, TransportProtocol};
 use oxrtc_onvif::media_cfg::{AudioSource, VideoSource};
 use oxrtc_onvif::media_opt::{AudioOptions, OptionsQuery, Range, VideoCodecOptions, VideoSourceOptions};
-use oxrtc_onvif::op::{Operation, request_envelope, response_envelope};
-use oxrtc_onvif::soap::Version;
 use oxrtc_onvif::svc_caps::ServiceCaps;
 use oxrtc_onvif::{device, device_net, device_sys, device_time, media, media_cfg, media_opt, media2, media2_cfg};
-
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/oxrtc_built");
-
-fn check(service: &str, name: &str, kind: &str, text: &str) {
-    let path = format!("{DIR}/{service}__{name}.{kind}.xml");
-    if std::env::var_os("OXRTC_WRITE_FIXTURES").is_some() {
-        std::fs::create_dir_all(DIR).unwrap();
-        std::fs::write(&path, text).unwrap();
-    }
-    let kept =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e} (run with OXRTC_WRITE_FIXTURES=1)"));
-    assert_eq!(kept.replace("\r\n", "\n"), text, "{path} is not what the builder writes now");
-}
-
-fn case<O: Operation>(service: &str, req: &O::Request, resp: &O::Response) {
-    check(service, O::NAME, "req", &request_envelope::<O>(Version::V12, req));
-    check(service, O::NAME, "resp", &response_envelope::<O>(Version::V12, resp));
-}
 
 fn flags(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()

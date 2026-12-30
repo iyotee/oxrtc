@@ -40,6 +40,8 @@ env:
   GO2RTC_SHA256_LINUX_AMD64: "20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712"
   GO2RTC_SHA256_LINUX_ARM64: "af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763"
   GO2RTC_SHA256_WIN64_ZIP: "5b448fc90f15c925406d8da0984301985e385050222c1c2bbdf0a76fe4b1e9cb"
+  # Drives the runner's Edge in the browser tests; the bench's version.
+  PLAYWRIGHT_VERSION: "1.65.2"
   # MediaMTX is the other peer of the interoperability tests (the release's own
   # checksums.sha256).
   MEDIAMTX_VERSION: "1.21.3"
@@ -117,7 +119,7 @@ jobs:
         if: matrix.container
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake rustup
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake python3 rustup
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,6 +206,19 @@ jobs:
           if ($hash -ne $env:MEDIAMTX_SHA256_WIN64_ZIP) { throw "mediamtx.zip: sha256 $hash" }
           Expand-Archive -Path $zip -DestinationPath $dir -Force
           "OXRTC_MEDIAMTX=$(Join-Path $dir 'mediamtx.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The browser tests drive the Edge the runner has; Playwright is the only
+      # piece missing (no browser downloaded, no install script run).
+      - name: Playwright for Edge (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'playwright'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content -Path (Join-Path $dir 'package.json') -Value '{"private":true}'
+          npm install --prefix $dir --ignore-scripts --no-audit --no-fund --save-exact "playwright@$env:PLAYWRIGHT_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "npm install playwright failed" }
+          "OXRTC_PLAYWRIGHT_FROM=$(Join-Path $dir 'package.json')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # A wrong path above would fail every test that needs the binary
       # (OXRTC_NO_SKIP), a hundred times over: say it once, here, first.
@@ -324,3 +339,70 @@ jobs:
       - run: cargo deny --locked check
       # The same RustSec database read by a second tool, yanked crates included.
       - run: cargo audit --deny warnings
+
+  # The Home Assistant app (packaging/home-assistant-addon, F33 PB1), when it,
+  # its scripts, the images' Dockerfile or this workflow change: the generator's
+  # output, the file and translation tests, hadolint, Home Assistant's app
+  # linter, the app image built from this commit's binary, and the harness of
+  # scripts/addon once the app wires the Ingress listener.
+  addon:
+    runs-on: ubuntu-24.04
+    env:
+      HADOLINT: hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Did the app change?
+        id: app
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=true
+          if [ ! -f packaging/home-assistant-addon/oxrtc/Dockerfile ]; then
+            run=false
+            echo "::notice::there is no app in packaging/home-assistant-addon"
+          elif git cat-file -e "$BEFORE^{commit}" 2> /dev/null \
+            && git diff --quiet "$BEFORE" HEAD -- packaging/home-assistant-addon 'scripts/addon*' Dockerfile .github/workflows/ci.yml; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: The generated app is the template's
+        if: steps.app.outputs.run == 'true' && hashFiles('scripts/addon_gen.py') != ''
+        run: python3 scripts/addon_gen.py --check
+      - name: File, translation and export tests
+        if: steps.app.outputs.run == 'true'
+        run: python3 -m unittest discover -s scripts/tests -p 'test_addon_*.py' -v
+      - name: hadolint
+        if: steps.app.outputs.run == 'true'
+        run: |
+          for file in packaging/home-assistant-addon/*/Dockerfile; do
+            echo "$file"
+            docker run --rm -i "$HADOLINT" < "$file"
+          done
+      - name: Home Assistant's app linter
+        if: steps.app.outputs.run == 'true'
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: packaging/home-assistant-addon/oxrtc
+      - name: Home Assistant's app linter, the isolated app
+        if: steps.app.outputs.run == 'true' && hashFiles('packaging/home-assistant-addon/oxrtc-isolated/config.yaml') != ''
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: packaging/home-assistant-addon/oxrtc-isolated
+      # As release.yml builds them: the archive, the ffmpeg image from it, and
+      # the app image from that.
+      - name: The app image, from this commit's binary
+        if: steps.app.outputs.run == 'true'
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-gnu
+          cargo install --locked cargo-cyclonedx@0.5.10
+          cargo install --locked cargo-about@0.9.3 --features cli
+          python3 scripts/release_local.py --platform linux-amd64 --out dist
+          docker build --target ffmpeg -t oxrtc:ffmpeg-local .
+          docker build --build-arg OXRTC_IMAGE=oxrtc:ffmpeg-local -t oxrtc-app:ci packaging/home-assistant-addon/oxrtc
+      - name: Run it
+        if: steps.app.outputs.run == 'true'
+        run: bash scripts/addon_smoke.sh oxrtc-app:ci

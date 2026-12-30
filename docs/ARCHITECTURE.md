@@ -188,6 +188,8 @@ JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is
 caller passes `now` and the keys.
 `jwt/jwks.rs`, `jwt/keyset.rs` and `jwt/discovery.rs` with `transport.rs` (F20X3, D216) give it keys from a JWKS: `jwks::parse` reads a document (128 KiB, 64 keys, strict JSON, a key skipped with a reason that never quotes it: encryption, no `verify`, private members, another family's `alg`, a short RSA key, an `oct` from an open source), `KeySet` fetches it through the `HttpTransport` trait (the binary implements it with F20X1's one-shot client; this crate opens no socket) at first use, every `refresh_s`, at once on a token its keys cannot verify but at most every `refresh_min_s`, keeps stale keys to `max_stale_s`, backs off 1 s to 60 s after a failure (503, not 401), reads a `jwks_file` by its length and time, and follows `issuer_discovery` to a `jwks_uri` on the issuer's own origin; `state()` is what `GET /api/auth` shows (no key material) and `refresh_now()` is `POST /api/auth/jwks/refresh`.
 
+`http_backend.rs` (F20X4) is the `http` method: an `Authorizer` that posts MediaMTX's ten keys (`http_payload.rs`, built as MediaMTX builds them) through `HttpTransport::post_json` and reads the answer (`http_reply.rs`: a 2xx allows, an unreadable or past `expireAt` refuses, 5xx and network errors are 503). `http_config.rs` reads `auth.http`; `http_cache.rs` reuses answers only when a cache time is set (keyed by an HMAC of the whole question but the session id); at most `max_in_flight` questions are in flight and 64 more wait. The grant covers the one action, stream and protocol that were asked and ends at `expireAt`. `crates/http-client` gained `HttpCaller::fetch` (the whole body up to a limit, with `ETag` and `Location`) for it and for the JWKS.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -202,7 +204,7 @@ that one place knows the format ("FLV and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages are OVA5's; the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ and Events messages of OVA5 (D257): `ptz` with `ptz_presets`, `ptz_nodes` and `ptz_types`, `imaging` with `imaging_settings`, `events` with `notification`, `topic_set` and `wsn`, `topics` (what a topic means) and `duration` (the one `xs:duration` reader, the client crate included); the WS-Discovery messages landed in OVA4: `wsd` (`Datagram`, six messages, both dialects), `wsd_device` (`DiscoveredDevice`), `scope` (ONVIF scopes) and `match_rules` (the `MatchBy` rules and type matching), the bounded tree keeping each element's own `xmlns` declarations (`tree::resolve_qname`)), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
 own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
@@ -327,7 +329,7 @@ client's `codec_table.rs` (rtpmap name and static payload type to codec), `crate
 trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
-`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
+`opus`, `jpeg`, and since F30 MPG4 (D251) `mpeg4v`, `mpeg12v`, `mpa`, `ac3`, whose frames are checked with `oxrtc-codec` first, with what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`: the text first goes through `oxrtc_depacketize::sdp_repair`, the one list of what real SDPs get wrong, shared with the camera client, D233), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
 `crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
 `crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and
@@ -1359,7 +1361,7 @@ receive through `close`.
 |---|---|
 | `mod.rs` | the route: the origin check (`OriginPolicy`, `api.origin`), the upgrade with its message, frame and write-buffer caps, the socket's two slots (`crate::slots::Slots`: the total and its address's), the listener told the connection now carries frames; `WsLimits` |
 | `message.rs` | the parser of a text frame (`Incoming`: an offer in either dialect, a candidate, `mse`, `mjpeg`, `hls`, `mp4`, anything else ignored) and the messages written (`Outgoing`, the error's reason redacted); fuzzed (`fuzzing.rs`, target `ws_message`) |
-| `publish.rs` | a `?dst=` socket is a publisher's (WHIPR2, D173): `target` (the role from the query, `src` first, `dst` an existing stream), `begin` (the offer to `PublisherAnswerer::accept` or `WebRtcAnswerer::answer`), `refusal`, and `trickle` / `close` for the backend of the session's role; the binary's `NoPublishers` answers until WHIPE2 |
+| `publish.rs` | a `?dst=` socket is a publisher's (WHIPR2, D173): `target` (the role from the query, `src` first, `dst` an existing stream), `begin` (the offer to `PublisherAnswerer::accept` or `WebRtcAnswerer::answer`), `refusal`, and `trickle` / `close` for the backend of the session's role; the binary's `Publishers` (`apps/oxrtc/src/backends_publish.rs`, D252) hands the offer to `WebRtcServer::accept_publisher` through the publisher registry |
 | `conn.rs` | one task per socket: its messages in order, the offer answered beside them (a cold source takes seconds while candidates arrive), candidates held until the answer, the socket's media (`media.rs`) written as it comes, the rate bound, pings and the idle bound, the server's stop; `hls` (an fMP4 HLS session opened by `crate::hls::open` in the list's codecs, answered with its master playlist, counted with the offers) |
 | `media.rs` | what a socket streams beside its offers, one at a time and counted with them: an `mse`'s MIME type, init segment and fragments (`crate::fmp4`'s `Feed`), an `mjpeg`'s answer then one JPEG per binary frame (`crate::mjpeg`'s `Pictures`, opened beside the loop, cancel-safe), or an `mp4`'s `mse` answer then, per keyframe of the picture, the latest init segment and that keyframe's fragment as one file (the same `Feed`, its other fragments not sent; `mse::mp4_wish`, the list's video alone); an error before the player was told what follows leaves the socket, one after closes it |
 | `mse.rs` | `mse`: the codec list to a `Want` and an H.265 entry (`wish`, the family of each name, then `Want::preferred`, the order WebRTC's offer uses too); the subscription and its muxer are `crate::fmp4`'s `Feed` (below) |
@@ -2811,10 +2813,10 @@ no-new-privileges: use the distribution's FFmpeg or a static build.
 
 **What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
 `CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
-replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+replaces) asks the operator's `ffmpeg.bin` eight questions at once through the
 same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
 object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
-`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+`-hwaccels`, `-devices`, `-protocols` and `-h demuxer=hls`, each bounded to 10 s and 256 KiB
 (`hardware::run::read_stdout`, the reader the hardware probe already had). The
 answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
 and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
@@ -2823,7 +2825,9 @@ probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
 most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
 `has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
 what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
-Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+Four decisions already hang on it. An input's `-extension_picky` is left out
+for an FFmpeg whose HLS demuxer does not list it (6.1.1, Ubuntu 24.04's: it
+refuses the whole command line, so no playlist played there). The relay's `-fpsprobesize 0` goes to an
 FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
 `-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
 60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds
@@ -3278,6 +3282,17 @@ in front of a camera server and records what it did as one JSON golden per case 
 `apps/oxrtc/tests/paths_golden.rs` holds the goldens to their shape in CI (a count, the M-facts pinned, an outcome class
 per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
 goes once PC1, PC2 and PF1 are on `main`.
+
+## The Home Assistant app harness (`scripts/addon/`, F33 PR1)
+
+A Home Assistant app run without Home Assistant, for the paths plain `docker run` cannot reach. `hassio_net.sh` makes the
+Supervisor's bridge (`hassio`, 172.30.32.0/23); `supervisor_standin.py` answers at 172.30.32.2 what an app asks
+`http://supervisor` (with the Supervisor's own access rules: no token 401, another token 403, `/network/info` only with
+`hassio_api`) and forwards `/core/websocket` to the stand-in Home Assistant `crates/hass/examples/fake_ha.rs`;
+`ingress_proxy.py` is the Ingress hop with the headers Core and the Supervisor send; `run_app.py` starts the app as the
+Supervisor does; `probe.sh` runs bashio from the Home Assistant base image against it; `edge_pages.mjs` opens every web page
+under the Ingress prefix. It is test tooling: nothing of it is in a release, and a stand-in is not the Supervisor
+(`scripts/addon/README.md` lists where they differ).
 
 ## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
 

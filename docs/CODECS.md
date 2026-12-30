@@ -64,13 +64,13 @@ Held to the code. A `lane(ID)` where a crate says no is the item that will make 
 | `vp8` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(WEB4) |
 | `vp9` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F10) | no(no registered MPEG-TS stream type) | no(no registered MPEG-TS stream type) | lane(F36) | lane(WEB4) |
 | `av1` | done | lane(WEB4) | lane(WEB4) | lane(WEB5) | lane(WEB5) | lane(WEB5) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(WEB6) | lane(F10) | lane(WEB6) | lane(WEB6) | lane(F36) | lane(WEB4) |
-| `mpeg4v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(MPG4) |
-| `mpeg12v` | done | lane(MPG4) | lane(MPG4) | lane(CDC5) | lane(CDC5) | lane(CDC5) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(MPG4) |
+| `mpeg4v` | done | done | done | no(no browser decodes MPEG-4 Part 2; the derived H.264 carries it, D253) | no(no browser decodes MPEG-4 Part 2; the derived H.264 carries it, D253) | no(no browser decodes MPEG-4 Part 2; the derived H.264 carries it, D253) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | done |
+| `mpeg12v` | done | done | done | no(no browser decodes MPEG-1/2 video; the derived H.264 carries it, D253) | no(no browser decodes MPEG-1/2 video; the derived H.264 carries it, D253) | no(no browser decodes MPEG-1/2 video; the derived H.264 carries it, D253) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | done |
 | `g722` | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | lane(AUD2) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722 in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
 | `g726` | lane(AUD3) | lane(AUD3) | lane(AUD3) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(AUD3) | lane(AUD3) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.726 in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
-| `mpa` | done | lane(MPG4) | lane(MPG4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
-| `ac3` | done | lane(MPG4) | lane(MPG4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
-| `eac3` | done | lane(MPG4) | lane(MPG4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
+| `mpa` | done | done | done | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
+| `ac3` | done | done | done | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
+| `eac3` | done | done | done | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(MPG5) | lane(MPG5) | lane(MPG6) | lane(MPG6) | lane(MPG6) | lane(F10) | lane(MPG6) | lane(MPG6) | lane(F36) | lane(CDC6) |
 | `flac` | no(FLAC has no RTP payload format; it arrives from files and containers) | no(FLAC has no RTP payload format; it is served in containers only) | no(FLAC has no RTP payload format; it is served in containers only) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(AUD5) | lane(AUD5) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(FLAC in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
 | `l8` | lane(AUD4) | lane(AUD4) | lane(AUD4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(AUD4) | lane(AUD4) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(8-bit PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
 | `l24` | lane(AUD4) | lane(AUD4) | lane(AUD4) | lane(CDC6) | lane(CDC6) | lane(CDC6) | lane(AUD4) | lane(AUD4) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(24-bit PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F10) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | no(G.722, G.726, FLAC and PCM in MPEG-TS: no stream type) | lane(F36) | lane(CDC6) |
@@ -83,14 +83,16 @@ Reading it:
 
 - **H.264 and H.265** go everywhere the code reaches today. A picture a viewer cannot decode
   gets an automatic derivation (D57, D253: one H.264 transcode shared by all such viewers) for
-  every codec the RTSP relay serves, which FFmpeg reads: H.265 and Motion JPEG today, VP8, VP9
-  and AV1 with WEB4, MPEG-4 and MPEG-1/2 video with MPG4.
+  every codec the RTSP relay serves, which FFmpeg reads: H.265, Motion JPEG, MPEG-4 and MPEG-1/2
+  video today, VP8, VP9 and AV1 with WEB4.
 - **Sound for a browser**: Opus, PCMA and PCMU go out over WebRTC as they are. AAC does not (no
   browser takes it over WebRTC): CDC6 derives Opus for such a viewer.
 - **The new codecs** (VP8, VP9, AV1, MPEG-4 Visual, MPEG-1/2 video, G.722, G.726, MPEG audio, AC-3,
   E-AC-3, FLAC, 8 and 24-bit PCM, KLV) are named, carry their parameters and are parsed
   (`crates/codec`, F30 CDC1 and WEB2, MPG2), but travel nowhere until the lane in the cell builds
   that path.
+- **MPEG-4 Visual, MPEG-1/2 video, MPEG audio, AC-3 and E-AC-3 over RTSP** go out to readers and come in
+  from publishers (MPG3, MPG4); the other paths are the lanes' in their cells.
 - **KLV** is a data track: a consumer asks for it by name (`?data`, D234); no source takes it and no
   egress sends it yet (MPG7).
 - **The pass-through codecs** are the names oxrtc gives an encoding it does not understand, so that

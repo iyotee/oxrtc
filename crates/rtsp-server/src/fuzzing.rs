@@ -242,7 +242,9 @@ fn roundtrip_with(
         let same_shape = info.codec == sent.codec && info.kind == sent.kind;
         let fixed = sent.codec == Codec::Opus;
         let same_rate = fixed || info.clock_rate == sent.clock_rate;
-        let same_channels = fixed || sent.kind == MediaKind::Video || info.channels == sent.channels.max(1);
+        // MPEG audio's channels are in its frames, not in its description (RFC 3551).
+        let unsaid = sent.kind == MediaKind::Video || sent.codec == Codec::MpegAudio;
+        let same_channels = fixed || unsaid || info.channels == sent.channels.max(1);
         if !(same_shape && same_rate && same_channels) || got.control != Some(control(index)) {
             return Err(format!("track {index} {sent:?} read back as {info:?} ({:?}): {}", got.control, lossy(&sdp)));
         }
@@ -424,17 +426,18 @@ pub fn packetize_roundtrip(codec: Codec, bodies: &[Vec<u8>]) -> Result<(), Strin
         }
         // Its own harness, `jpeg_frame`: a frame is a whole file there.
         Codec::Jpeg => return Ok(()),
+        // F30 MPG4: their own frames (`fuzzing_mpeg_frames.rs`).
+        Codec::Mpeg4Video => return mpeg_frames::roundtrip(codec, 9, bodies),
+        Codec::Mpeg12Video => return mpeg_frames::roundtrip(codec, 10, bodies),
+        Codec::MpegAudio => return mpeg_frames::roundtrip(codec, 11, bodies),
+        Codec::Ac3 => return mpeg_frames::roundtrip(codec, 12, bodies),
+        Codec::Eac3 => return mpeg_frames::roundtrip(codec, 13, bodies),
         // Named by F30 CDC1, with no payloader yet: each joins this round trip when its payloader lands.
         Codec::Vp8
         | Codec::Vp9
         | Codec::Av1
-        | Codec::Mpeg4Video
-        | Codec::Mpeg12Video
         | Codec::G722
         | Codec::G726
-        | Codec::MpegAudio
-        | Codec::Ac3
-        | Codec::Eac3
         | Codec::Flac
         | Codec::L8
         | Codec::L24
@@ -551,6 +554,9 @@ pub fn packetize_bytes(data: &[u8]) -> Result<(), String> {
     let bodies: Vec<Vec<u8>> = body.chunks(cut).map(<[u8]>::to_vec).collect();
     packetize_roundtrip(codec, &bodies)
 }
+
+#[path = "fuzzing_mpeg_frames.rs"]
+mod mpeg_frames;
 
 #[path = "fuzzing_jpeg.rs"]
 mod jpeg_harness;

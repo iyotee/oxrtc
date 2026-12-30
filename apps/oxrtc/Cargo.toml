@@ -50,6 +50,10 @@ oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 oxrtc-slate.workspace = true
 oxrtc-webrtc = { path = "../../crates/webrtc" }
 bytes = "1.12"
+# The authentication methods' HTTP (F20X4): the URL of a backend or a key set.
+# Both are already in the graph (http-client).
+url = "2.5"
+futures-util.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tracing = "0.1"

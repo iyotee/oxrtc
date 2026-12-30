@@ -152,7 +152,8 @@ async fn serving(hub: &Arc<Hub>) -> Running {
 
 /// A reader of `cam`, once its publisher has published.
 async fn reader(hub: &Hub) -> Subscription {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    // FFmpeg's start and its encoder's, on a machine that runs other tests.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(stream) = hub.get("cam")
             && let Ok(sub) = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await

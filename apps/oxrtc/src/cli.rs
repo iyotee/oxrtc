@@ -38,7 +38,7 @@ pub const USAGE: &str = "usage of oxrtc:
                  Print the pass: line to paste into auth.users for a password typed twice
                  at the terminal (or read from standard input), never from an argument
 
-  auth check -c <file> --action <a> --ip <address> --protocol <p> [--path <stream>] [--user <name> --password-stdin]
+  auth check -c <file> --action <a> --ip <address> --protocol <p> [--path <stream>] [--user <name> --password-stdin] [--query <raw>] [--user-agent <text>]
                  Ask the permission model what a request would get, with the users of the
                  file the listeners will use: prints allow or deny and the rule, exit 0 or 1
 

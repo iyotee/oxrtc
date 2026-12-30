@@ -14,6 +14,11 @@ use oxrtc_core::talk::{TalkFormat, TalkFrame};
 use oxrtc_talk::{Feeder, Settings};
 use tokio::time::Instant;
 
+fn skip(why: &str) {
+    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
+    eprintln!("SKIP: {why}");
+}
+
 fn ffmpeg() -> Option<PathBuf> {
     let path = std::env::var_os("OXRTC_FFMPEG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"));
     Command::new(&path)
@@ -150,11 +155,7 @@ fn feed(input: &TalkFormat, speaker: &TalkFormat, frames: Vec<TalkFrame>) -> Vec
 
 #[test]
 fn ffmpegs_sound_goes_through_and_ffmpeg_hears_the_same_tone() {
-    let Some(ffmpeg) = ffmpeg() else {
-        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "no FFmpeg, and OXRTC_NO_SKIP is set");
-        eprintln!("SKIP: no FFmpeg (set OXRTC_FFMPEG)");
-        return;
-    };
+    let Some(ffmpeg) = ffmpeg() else { return skip("no FFmpeg (set OXRTC_FFMPEG)") };
     let dir = std::env::temp_dir().join(format!("oxrtc-talk-ffmpeg-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = |name: &str| dir.join(name).to_string_lossy().into_owned();

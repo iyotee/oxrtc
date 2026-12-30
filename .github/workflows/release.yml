@@ -7,8 +7,10 @@
 # Sigstore bundle beside each archive and SHA256SUMS (keyless: this workflow's
 # identity, no key to keep or to lose, docs/DECISIONS.md D64); and the container
 # images ghcr.io/<owner>/oxrtc and :<version>-ffmpeg for linux/amd64, arm64 and
-# arm/v7, signed the same way. A manual run builds the same assets, runs every
-# image, signs, and publishes nothing. The same assets build on a developer's
+# arm/v7, signed the same way, and the Home Assistant app image
+# ghcr.io/<owner>/oxrtc-app:<version> (amd64, arm64) made from the ffmpeg one.
+# A manual run builds the same assets, runs every image, signs, and publishes
+# nothing. The same assets build on a developer's
 # machine: scripts/release_local.py.
 #
 # This workflow is what publishes a release (docs/DECISIONS.md, D33). A tag
@@ -34,7 +36,19 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       released: ${{ steps.look.outputs.released }}
+      app: ${{ steps.app.outputs.app }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is there a Home Assistant app in this commit?
+        id: app
+        run: |
+          if [ -f packaging/home-assistant-addon/oxrtc/Dockerfile ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Is this tag released already?
         id: look
         env:
@@ -373,13 +387,155 @@ jobs:
             cosign sign --yes "${tag%%:*}@$DIGEST"
           done
 
+  # The Home Assistant app (packaging/home-assistant-addon, F33): one image for
+  # both apps, only their config.yaml differs. Built on each of its
+  # architectures from this run's ffmpeg image and run, before anything of it is
+  # pushed; arm64 under qemu-user, as the images are.
+  app-smoke:
+    needs: [guard, checksums]
+    if: needs.guard.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    env:
+      DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Build the app image
+        run: |
+          docker build --target ffmpeg -t oxrtc:ffmpeg-app .
+          docker build --build-arg OXRTC_IMAGE=oxrtc:ffmpeg-app -t oxrtc-app:smoke packaging/home-assistant-addon/oxrtc
+      # The harness's own containers are the runner's architecture: only the
+      # app's image is the emulated one.
+      - name: Run it
+        run: |
+          unset DOCKER_DEFAULT_PLATFORM
+          bash scripts/addon_smoke.sh oxrtc-app:smoke
+
+  # The app image: made from the ffmpeg image by digest, pushed, signed by
+  # digest and attested once both architectures have run, before the release.
+  # A manual run publishes nothing: the image and the ffmpeg image under it go
+  # to a registry of the job's own, the app image is signed there and the
+  # signature is verified against this workflow's identity.
+  app:
+    needs: [checksums, app-smoke, images]
+    if: >-
+      ${{ !cancelled() && needs.app-smoke.result == 'success'
+      && (needs.images.result == 'success'
+      || (github.event_name == 'workflow_dispatch' && needs.images.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+      LOCAL_REGISTRY: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # The host's network, so that the builder reaches the job's own registry.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Names
+        id: names
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            base="ghcr.io/${GITHUB_REPOSITORY,,}"
+            version="${GITHUB_REF_NAME#v}"
+          else
+            base=localhost:5000/oxrtc
+            version=dry-run
+            docker run -d -p 127.0.0.1:5000:5000 "$LOCAL_REGISTRY"
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "image=$base-app" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: The ffmpeg image under it (a manual run)
+        if: env.PUBLISH != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ffmpeg
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}-ffmpeg
+      - name: Its digest
+        id: ffmpeg
+        env:
+          TAG: ${{ steps.names.outputs.base }}:${{ steps.names.outputs.version }}-ffmpeg
+        run: |
+          digest=$(docker buildx imagetools inspect "$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest == sha256:* ]]
+          echo "image=${TAG%:*}@$digest" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: packaging/home-assistant-addon/oxrtc
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
+          build-args: |
+            OXRTC_IMAGE=${{ steps.ffmpeg.outputs.image }}
+          labels: |
+            io.hass.type=addon
+            io.hass.version=${{ steps.names.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.names.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Attest the app image
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Sign the app image, and verify the signature
+        env:
+          SIGNED: ${{ steps.names.outputs.image }}@${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$SIGNED"
+          cosign verify "$SIGNED" \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+
   # The release itself, last: the assets are signed (publish), every image has
-  # run, been pushed and been signed (smoke, images). A failure of any of them
-  # leaves no release, so running the workflow again builds the tag again, where
-  # a release made first would have made `guard` skip everything.
+  # run, been pushed and been signed (smoke, images, and the app's when the tag
+  # holds one). A failure of any of them leaves no release, so running the
+  # workflow again builds the tag again, where a release made first would have
+  # made `guard` skip everything.
   release:
-    needs: [publish, images]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [guard, publish, images, app]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      && needs.publish.result == 'success' && needs.images.result == 'success'
+      && (needs.app.result == 'success'
+      || (needs.guard.outputs.app != 'true' && needs.app.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -392,7 +548,12 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_RESULT: ${{ needs.app.result }}
         run: |
+          app=""
+          if [ "$APP_RESULT" = success ]; then
+            app=" The Home Assistant app: ghcr.io/$GITHUB_REPOSITORY-app:${GITHUB_REF_NAME#v}."
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "Binaries for linux (amd64, 386, arm64, armv7, armv6), windows (amd64, 386, arm64) and macos (arm64, amd64) with their third-party notices, a CycloneDX SBOM per binary, SHA256SUMS, and a Sigstore bundle beside each archive and SHA256SUMS (cosign verify-blob: docs/SECURITY.md). Container images: ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v} and :${GITHUB_REF_NAME#v}-ffmpeg." \
+            --notes "Binaries for linux (amd64, 386, arm64, armv7, armv6), windows (amd64, 386, arm64) and macos (arm64, amd64) with their third-party notices, a CycloneDX SBOM per binary, SHA256SUMS, and a Sigstore bundle beside each archive and SHA256SUMS (cosign verify-blob: docs/SECURITY.md). Container images: ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v} and :${GITHUB_REF_NAME#v}-ffmpeg.$app" \
             -- *
