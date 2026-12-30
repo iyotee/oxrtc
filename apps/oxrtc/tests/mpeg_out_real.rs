@@ -195,24 +195,10 @@ fn longest_run(got: &[String], want: &[String]) -> usize {
 /// compares it with the clip.
 async fn read_and_compare(tools: &Tools, clip: &Clip, url: &str, dir: &Path) {
     let file = format!("read.{}", clip.format);
-    let args = [
-        "-v",
-        "error",
-        "-y",
-        "-rtsp_transport",
-        "tcp",
-        "-timeout",
-        "20000000",
-        "-i",
-        url,
-        "-t",
-        "4",
-        "-c",
-        "copy",
-        "-f",
-        clip.format,
-        &file,
-    ];
+    let mut args = vec!["-v", "error", "-y", "-rtsp_transport", "tcp", "-timeout", "20000000", "-i", url];
+    // FFmpeg 7.1 marks no AAC packet of RTP as a key one and, copying, writes none
+    // before a key one (8.0.1 does): every packet is asked for.
+    args.extend(["-t", "4", "-c", "copy", "-copyinkf", "-f", clip.format, &file]);
     ffmpeg(tools, &args, dir).await;
     let es = format!("clip.{}", clip.format);
     if matches!(clip.probe, "mpeg4" | "mpeg2video") {
