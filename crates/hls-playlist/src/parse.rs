@@ -47,7 +47,7 @@ pub fn parse_in(data: &[u8], limits: &Limits, ctx: &Context<'_>) -> Result<Playl
     let (text, quirks) = prepare(data, limits)?;
     let (mut media_tags, mut master_tags) = (false, false);
     for (_, line) in Lines::new(text) {
-        if line.starts_with("#EXTINF") {
+        if line.starts_with("#EXTINF") || line.starts_with("#EXT-X-PART:") {
             media_tags = true;
         } else if line.starts_with("#EXT-X-STREAM-INF")
             || line.starts_with("#EXT-X-I-FRAME-STREAM-INF")

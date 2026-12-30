@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::ll::{OpenSegment, Part, PreloadHint, RenditionReport, ServerControl, Skip};
+
 /// `EXT-X-BYTERANGE`, with the offset resolved (an omitted offset is the byte
 /// after the previous range of the same resource).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +88,8 @@ pub struct Segment {
     /// The duration, rounded, is above the target duration (RFC 8216 4.4.4.1
     /// forbids it; encoders write it anyway).
     pub over_target: bool,
+    /// The `EXT-X-PART`s of this segment, when the playlist still lists them.
+    pub parts: Vec<Part>,
 }
 
 /// `EXT-X-PLAYLIST-TYPE`.
@@ -233,6 +237,18 @@ pub struct Media {
     pub start: Option<Start>,
     /// The segments, in order.
     pub segments: Vec<Segment>,
+    /// The segment being built, when parts of it are listed.
+    pub open: Option<OpenSegment>,
+    /// `EXT-X-PART-INF`: `PART-TARGET`, in microseconds.
+    pub part_target_us: Option<u64>,
+    /// `EXT-X-SERVER-CONTROL`.
+    pub server_control: Option<ServerControl>,
+    /// `EXT-X-PRELOAD-HINT`s.
+    pub preload_hints: Vec<PreloadHint>,
+    /// `EXT-X-RENDITION-REPORT`s.
+    pub rendition_reports: Vec<RenditionReport>,
+    /// `EXT-X-SKIP`: this is a delta update.
+    pub skip: Option<Skip>,
     /// The date ranges.
     pub dateranges: Vec<DateRange>,
     /// The vendor tags.
@@ -242,9 +258,15 @@ pub struct Media {
 }
 
 impl Media {
-    /// The media sequence number of segment `index`.
+    /// The media sequence number of segment `index` of those listed (a
+    /// delta update's skipped segments come before them).
     pub fn sequence_of(&self, index: usize) -> u64 {
-        self.media_sequence.saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+        self.media_sequence.saturating_add(self.skipped()).saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+    }
+
+    /// The segments a delta update left out (0 otherwise).
+    pub fn skipped(&self) -> u64 {
+        self.skip.as_ref().map_or(0, |s| s.segments)
     }
 
     /// The summed duration of the segments, in microseconds.

@@ -3274,6 +3274,17 @@ in front of a camera server and records what it did as one JSON golden per case 
 per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
 goes once PC1, PC2 and PF1 are on `main`.
 
+## The Home Assistant app harness (`scripts/addon/`, F33 PR1)
+
+A Home Assistant app run without Home Assistant, for the paths plain `docker run` cannot reach. `hassio_net.sh` makes the
+Supervisor's bridge (`hassio`, 172.30.32.0/23); `supervisor_standin.py` answers at 172.30.32.2 what an app asks
+`http://supervisor` (with the Supervisor's own access rules: no token 401, another token 403, `/network/info` only with
+`hassio_api`) and forwards `/core/websocket` to the stand-in Home Assistant `crates/hass/examples/fake_ha.rs`;
+`ingress_proxy.py` is the Ingress hop with the headers Core and the Supervisor send; `run_app.py` starts the app as the
+Supervisor does; `probe.sh` runs bashio from the Home Assistant base image against it; `edge_pages.mjs` opens every web page
+under the Ingress prefix. It is test tooling: nothing of it is in a release, and a stand-in is not the Supervisor
+(`scripts/addon/README.md` lists where they differ).
+
 ## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1 and HSFM2, D142)
 
 `crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
