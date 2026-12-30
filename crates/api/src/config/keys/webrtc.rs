@@ -103,6 +103,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff"##,
     },
     Key {
+        path: "webrtc.pull_tcp_after_ms",
+        kind: Kind::Int { min: 1, max: Some(600000), unit: Unit::Millis },
+        default: Some(r##"2000"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"how long a pulled WebRTC source tries UDP before it also connects to the peer's ICE-TCP candidates"##,
+    },
+    Key {
         path: "webrtc.pull_tracks_timeout_ms",
         kind: Kind::Int { min: 1, max: Some(600000), unit: Unit::Millis },
         default: Some(r##"2000"##),

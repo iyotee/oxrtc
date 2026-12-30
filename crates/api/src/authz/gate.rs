@@ -119,7 +119,9 @@ fn socket_permitted(grant: &Grant, query: &str) -> bool {
     let reads = |name: &str| {
         [Protocol::Http, Protocol::Webrtc, Protocol::Hls].iter().any(|p| grant.allows_through(Action::Read, name, *p))
     };
-    match (value("src"), value("dst")) {
+    // An empty `src=` names no source: the socket is then the publisher's of
+    // `dst` (`ws::publish::target`), and is asked as one.
+    match (value("src").filter(|src| !src.is_empty()), value("dst").filter(|dst| !dst.is_empty())) {
         (Some(src), _) => reads(&src),
         (None, Some(dst)) => grant.allows_through(Action::Publish, &dst, Protocol::Webrtc),
         (None, None) => true,

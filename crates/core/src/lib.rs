@@ -79,6 +79,7 @@ mod retry;
 mod route;
 pub mod secret_values;
 pub mod secrets;
+pub mod sei;
 mod select;
 pub mod silent;
 mod slot;
