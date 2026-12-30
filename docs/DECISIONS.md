@@ -13803,3 +13803,20 @@ files FFmpeg 8.0.1 writes for H.264 with AAC, A-law, mu-law, PCM and MP3, video
 only, audio only, B-frames, a start at 20,000 s, H.265 (`hvc1`, and rewritten to
 id 12), in reads of the whole file, of 1,400 bytes and of 7, and on the live
 `/api/stream.flv` of go2rtc 1.9.15.
+
+## D247 - The RTMP listener is off until the file asks, and bounds what neither reference does (F10 SRV3, 2026-12-30)
+
+**Decision.** `rtmp.listen` is empty by default: no listener (go2rtc's default, and D28's rule that
+what opens the server stays off until the file allows it). When it is set: 256 connections, 128 an
+address, one deadline for the whole handshake (10 s), one from the handshake to `publish` or `play`
+(10 s), 10 s a write, 64 KiB a message before `publish`. `rtmp: false` is read as off. Until SRV4
+and SRV5, `publish` and `play` are refused with `NetStream.Publish.Failed` and `Play.Failed`.
+
+**Measured** on the binaries (one address on 127.0.0.1): go2rtc 1.9.15 (`rtmp.listen` set, default
+empty) still holds a silent connection, and one that only shook hands, after 25 s, and takes 600
+connections; MediaMTX 1.21.3 (`rtmp: yes`, `rtmpAddress: :1935` by default) closes both after 10 s
+and takes 600 connections.
+
+**Why.** Same as MediaMTX on time, and a cap where neither has one. The deadline to `publish` or
+`play` is absolute and not per read, so pings do not hold a place. A connection has nothing to send
+before `publish` but commands, so it is held to far less than a publisher's frame.

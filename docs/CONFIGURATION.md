@@ -659,6 +659,36 @@ webrtc:
       credential: "the static-auth-secret of the TURN server"
 ```
 
+## `rtmp:` - the RTMP server
+
+The listener of RTMP (go2rtc's `rtmp.listen`, with the bounds oxrtc puts on it). **It is off
+until `rtmp.listen` gives an address**, as in go2rtc; MediaMTX listens on `:1935` by default.
+`rtmp: false`, MediaMTX's way of saying so, is read as no listener.
+
+**What it serves today**: the handshake and the `connect` of a client, which is listed and
+counted. A `publish` and a `play` are both refused by name (`NetStream.Publish.Failed`,
+`NetStream.Play.Failed`), and no credential is asked: publishing and playing, with their
+authentication, are later steps (see [ROADMAP.md](ROADMAP.md)).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `rtmp.listen` | address | none | `:1935`, `127.0.0.1:1935`, `[::1]:1935` | where the listener is; empty, there is none |
+| `rtmp.max_connections` | count | `256` | 1 and up | (**oxrtc only**) connections held at once, every address together; one more takes the place of a connection still in its handshake after a second, else it is closed |
+| `rtmp.max_connections_per_ip` | count | `128` | 1 and up | (**oxrtc only**) connections one address holds (an IPv6 `/64` is one address) |
+| `rtmp.handshake_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) the whole handshake, however slowly its bytes come |
+| `rtmp.read_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) from the handshake to a `publish` or a `play`, whatever else the client keeps sending |
+| `rtmp.write_timeout_seconds` | seconds | `10` | 1 to 3600 | (**oxrtc only**) one write to a client that does not read |
+| `rtmp.max_message_mib` | MiB | `absent` | 1 to 16 | (**oxrtc only**) the longest message of a publisher (default: `api.max_frame_mib`). Before `publish` a connection is held to 64 KiB, whatever this says |
+| `rtmp.queue_max_mib` | MiB | the live readers' | 1 to 4096 | (**oxrtc only**) a player's queue; read once playing is served |
+| `rtmp.queue_max_seconds` | seconds | the live readers' | 1 to 3600 | (**oxrtc only**) how old the oldest item of that queue may be; read once playing is served |
+| `rtmp.create_streams` | boolean | `false` | `true` or `false` | (**oxrtc only**) whether publishing to a name nobody configured makes the stream; read once publishing is served |
+| `rtmp.override_publisher` | boolean | `true` | `true` or `false` | (**oxrtc only**) whether a new publisher takes the place of the one a stream has (MediaMTX's `overridePublisher`); read once publishing is served |
+
+A message longer than the bound is read past and not kept; 64 chunk streams per connection are
+the most. None of the three timeouts and two caps exists in go2rtc 1.9.15, which holds 600 silent
+connections of one address; MediaMTX 1.21.3 closes a silent or unpublished connection after 10 s
+and caps no number. `GET /api` reports the listener as `"rtmp": {"listen": ...}`.
+
 ## `streams:` - the cameras
 
 | Key | Type | Default | Range | What it does |
@@ -1498,4 +1528,4 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `api.allow_paths` | the `api.allow_*` switches instead, each route that changes the server off until the file allows it |
 | `rtsp.default_query` | a reader with no query gets every track; give the query in the URL (`?video&audio`) |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `rtmp:`, `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each) |
+| `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each) |

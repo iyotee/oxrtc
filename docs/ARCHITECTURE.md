@@ -2164,9 +2164,11 @@ never a value.
 
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
-nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3). Its commands are read and answered by
-the server session (SRV2, D204). The client's address book (`url.rs`, `client_tls.rs`,
+nothing. The wire is state machines on bytes with no socket and no clock; its
+commands are read and answered by the server session (SRV2, D204), and
+`server.rs` is the listener that puts both on sockets (SRV3, D247): the only
+part of the crate that looks at a clock. It takes a `connect`; `publish` and
+`play` are refused until SRV4 and SRV5. The client's address book (`url.rs`, `client_tls.rs`,
 CLI2, D92) is pure too - no socket - and depends on `oxrtc-core` for
 `SourceSpec`'s notation and redaction, which every other driver's URL already
 uses.
@@ -2186,6 +2188,10 @@ uses.
 | `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
 | `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
 | `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
+| `server.rs` | `RtmpServer::bind`/`run`: the accept loop, the total and per-address places, the silent-connection eviction, a 2 s shutdown grace | `rtmp.max_connections` 256, 128 per address (an IPv6 `/64` is one) |
+| `server/conn.rs` | one connection: the handshake, then messages into a `ServerSession` and its actions out | 10 s for the whole handshake, 10 s from it to `publish` or `play`, 10 s a write; 64 KiB a message before `publish` |
+| `server/registry.rs`, `server/stats.rs` | `ConnRegistry` (`list`, `get`, `kick`, for SRV8's routes) and the `Counter`s of `RtmpStats` (for the metrics page) | an entry lives as long as its place |
+| `server/redact.rs` | what of a client's query may be listed: the values of `video` and `audio`, every other blanked | 256 characters |
 | `fuzzing.rs` | the harnesses of `rtmp_handshake`, `rtmp_chunks`, `rtmp_url` and `rtmp_reject` | |
 
 `tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
@@ -2193,7 +2199,11 @@ publishes through it (every tag arrives as an event, in order) and plays from
 it, go2rtc 1.9.15's `publish:` pushes into it, MediaMTX 1.21.3's
 `source: rtmp://` pulls from it.
 
-The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
+`tests/listener.rs` holds the listener to each of its bounds on real sockets and
+puts FFmpeg 8.0.1 against it; `apps/oxrtc/tests/rtmp.rs` does the binary's
+`GET /api` and `POST /api/restart`.
+
+In the protocol modules the caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and
 MediaMTX 1.21.3 on the other end, and `tests/captures.rs` reads again what the
 three were captured sending (`tests/fixtures/`).
