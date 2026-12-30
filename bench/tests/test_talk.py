@@ -199,6 +199,12 @@ class FloodLine(unittest.TestCase):
         self.assertEqual((other["control"], pt), ("trackID=1", 96))
         self.assertEqual(talk_hostile.sending_line(sdp_media("v=0\r\n"), "PCMA", 8), (None, 8))
 
+    def test_the_flood_sends_on_the_channel_the_setup_answer_gave(self):
+        # go2rtc 1.9.15 answers interleaved=2-3 to a SETUP of its sending line that asked for 0-1
+        self.assertEqual(talk_hostile.rtp_channel("RTP/AVP/TCP;unicast;interleaved=2-3"), 2)
+        self.assertEqual(talk_hostile.rtp_channel("RTP/AVP/TCP;unicast;interleaved=0-1;mode=record"), 0)
+        self.assertEqual(talk_hostile.rtp_channel(""), 0)
+
 
 class Figures(unittest.TestCase):
     """What the drivers read off a real fixture that a real RTSP client talked to."""
