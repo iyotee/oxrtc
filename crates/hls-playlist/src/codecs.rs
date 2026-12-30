@@ -104,7 +104,7 @@ pub fn parse_codecs(list: &str) -> Vec<CodecEntry> {
         .map(text::trim)
         .filter(|e| !e.is_empty())
         .take(MAX_CODEC_ENTRIES)
-        .map(|entry| CodecEntry { text: crate::media_parse::cut(entry, MAX_CODEC_TEXT), family: family_of(entry) })
+        .map(|entry| CodecEntry { text: crate::text::cut(entry, MAX_CODEC_TEXT), family: family_of(entry) })
         .collect()
 }
 
@@ -138,7 +138,7 @@ pub fn family_of(entry: &str) -> Family {
         "wvtt" => Family::WebVtt,
         "stpp" => Family::Stpp,
         "id3" => Family::Id3,
-        _ => Family::Unknown(crate::media_parse::cut(head, 16)),
+        _ => Family::Unknown(crate::text::cut(head, 16)),
     }
 }
 
