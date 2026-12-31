@@ -194,6 +194,19 @@ fn a_server_that_runs_udp_takes_it_where_the_client_asks_for_it_first() {
 }
 
 #[test]
+fn a_list_without_tcp_holds_for_the_network_and_not_for_this_machine() {
+    let udp = [LowerTransport::Udp];
+    for far in ["192.168.1.9", "2001:db8::1", "::ffff:192.168.1.9"] {
+        assert_eq!(listed_for(&udp, far.parse().unwrap()), udp, "{far}");
+    }
+    for near in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+        assert_eq!(listed_for(&udp, near.parse().unwrap()), [LowerTransport::Udp, LowerTransport::Tcp], "{near}");
+    }
+    // TCP listed already: not listed twice.
+    assert_eq!(listed_for(&ALL, "127.0.0.1".parse().unwrap()), ALL);
+}
+
+#[test]
 fn the_udp_answer_is_the_clients_ports_the_servers_pair_and_the_ssrc() {
     assert_eq!(
         udp_answer((5000, 5001), (8000, 8001), 0xAB),

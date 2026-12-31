@@ -95,6 +95,7 @@ impl Publisher {
             self.waiting.push_back(Frame {
                 track: 0,
                 pts: packet.pts,
+                dts: None,
                 keyframe: true,
                 received: at,
                 data: Bytes::from(packet.data),

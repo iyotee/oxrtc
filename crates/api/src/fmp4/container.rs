@@ -83,7 +83,7 @@ impl Container for Mp4 {
     }
 
     fn push(&mut self, track: usize, frame: &Frame) -> Result<Option<Bytes>, String> {
-        let fragment = self.writer.push(track, frame).map_err(|e| e.to_string())?;
+        let fragment = self.writer.push_decoded(track, frame, frame.decode_time()).map_err(|e| e.to_string())?;
         self.last = fragment.as_ref().map(|f| f.span);
         Ok(fragment.map(|f| f.bytes))
     }
@@ -182,7 +182,7 @@ impl Container for Ts {
     }
 
     fn push(&mut self, track: usize, frame: &Frame) -> Result<Option<Bytes>, String> {
-        self.writer.push(track, frame).map(Some).map_err(|e| e.to_string())
+        self.writer.push_decoded(track, frame, frame.decode_time()).map(Some).map_err(|e| e.to_string())
     }
 
     fn tables(&mut self) -> Option<Bytes> {

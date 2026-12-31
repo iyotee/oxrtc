@@ -1,0 +1,33 @@
+# Speech on a camera's speaker: POST /api/ffmpeg?dst=<stream>&text=<phrase>
+# (and ffmpeg:tts?text=.. as a source of POST /api/streams?dst=). Keep one of the
+# blocks below. With none, FFmpeg's flite filter says it where FFmpeg has it.
+
+api:
+  username: admin
+  password: change-me
+
+talk:
+  tts:
+    # A Piper HTTP server (python3 -m piper.http_server -m en_US-lessac-medium):
+    url: http://127.0.0.1:5000/
+    method: POST
+    body: '{"text": "{text}"}'
+
+    # An OpenAI-compatible speech endpoint (OpenAI, LocalAI, Kokoro-FastAPI, openedai-speech):
+    # url: https://api.openai.com/v1/audio/speech
+    # body: '{"model": "tts-1", "voice": "{voice}", "input": "{text}", "response_format": "wav"}'
+    # headers:
+    #   Authorization: Bearer ${OPENAI_API_KEY}
+    # voice: alloy
+
+    # Home Assistant's own text to speech (any engine it has), with a long-lived token:
+    # url: http://homeassistant.local:8123/api/tts_get_url
+    # body: '{"engine_id": "tts.piper", "message": "{text}", "language": "{lang}"}'
+    # headers:
+    #   Authorization: Bearer ${HASS_TOKEN}
+    # response_url: url
+    # lang: en_US
+
+    # Any engine asked with GET (MaryTTS, a script of your own):
+    # url: http://127.0.0.1:59125/process?INPUT_TEXT={text}&INPUT_TYPE=TEXT&OUTPUT_TYPE=AUDIO&AUDIO=WAVE_FILE&LOCALE={lang}
+    # lang: en_US

@@ -117,6 +117,9 @@ pub struct Stub {
     pub announced: bool,
     pub frames: i64,
     pub step: i64,
+    /// For a stream with B-frames: where frame `n`, decoded at step `n`, is
+    /// shown (in steps).
+    pub shown: Option<fn(i64) -> i64>,
     /// Every byte the reader was given, when a test wants them.
     pub sink: Option<Arc<Mutex<Vec<u8>>>>,
 }
@@ -132,6 +135,7 @@ impl Stub {
             announced: false,
             frames: 0,
             step: 3600,
+            shown: None,
             sink: None,
         }
     }
@@ -153,12 +157,10 @@ impl RawReader for Stub {
         // One frame per 100 bytes (at least one a push), so that a test's count
         // does not depend on how the reads happened to be cut.
         for _ in 0..(data.len() / 100).max(1) {
-            out.push(Unit::Frame(Frame::new(
-                0,
-                self.frames * self.step,
-                self.frames == 0,
-                Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]),
-            )));
+            let shown = self.shown.map_or(self.frames, |shown| shown(self.frames));
+            let frame =
+                Frame::new(0, shown * self.step, self.frames == 0, Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]));
+            out.push(Unit::Frame(frame.decoded_at(self.frames * self.step)));
             self.frames += 1;
         }
         if self.fail_at == Some(pushes) {

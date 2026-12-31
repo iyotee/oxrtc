@@ -111,6 +111,7 @@ mod ts;
 mod unread;
 mod v3;
 mod web;
+mod whip;
 pub mod ws;
 mod y4m;
 

@@ -569,7 +569,7 @@ api:
 | `rtsp.override_publisher` | true/false | `true` | | MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400` at `RECORD`, `path already has a publisher`) |
 | `rtsp.max_connections` | count | `256` | 1 and up | (**oxrtc only**, D83) RTSP connections held at once, every address together; one more takes the place of a connection that has sent nothing, else it is closed. go2rtc and MediaMTX have no such bound: raise it, `rtsp.max_connections_per_ip` and `api.max_consumers_per_stream` for hundreds of readers of one stream |
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to `rtsp.max_connections` | RTSP connections one address holds |
-| `rtsp.transports` | list | `[tcp]`, or `[tcp, udp]` when `rtsp.udp_listen` is set and this key is not | `tcp` and `udp`; `multicast` is refused at start; `udp` needs `rtsp.udp_listen` | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78, D161): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists and the server runs, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP). `tcp` always runs; `udp` runs when `rtsp.udp_listen` is set and its sockets bind. A file that names `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` and a list without `udp`, is refused at start naming both keys; `multicast` (roadmap F13S4) is refused at start. go2rtc answers `461` to everything but TCP |
+| `rtsp.transports` | list | `[tcp]`, or `[tcp, udp]` when `rtsp.udp_listen` is set and this key is not | `tcp` and `udp`; `multicast` is refused at start; `udp` needs `rtsp.udp_listen` | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78, D161): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists and the server runs, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP); a peer on loopback (the server's own FFmpeg) may use TCP whatever is listed (D267). `tcp` always runs; `udp` runs when `rtsp.udp_listen` is set and its sockets bind. A file that names `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` and a list without `udp`, is refused at start naming both keys; `multicast` (roadmap F13S4) is refused at start. go2rtc answers `461` to everything but TCP |
 | `rtsp.udp_listen` | address | none | an address (`:8000`, `127.0.0.1:8000`) | RTP over UDP for readers (D161): where the shared RTP socket listens, MediaMTX's `rtpAddress`; the RTCP socket takes the next port (MediaMTX's `rtcpAddress`), so a firewall or a container publishes two ports however many readers there are (`0` picks a free even port and its neighbour). Unset: no UDP. Set alone, it turns `udp` on in `rtsp.transports`. A pair that cannot be bound (Windows reserves ranges of ports) leaves the server up without UDP and the log says so once. A reader's datagrams go only to the address of its own TCP connection, whatever a `destination=` says. Publishers that `RECORD` over UDP use the same two sockets (D240): their datagrams are believed only from that address and from the `client_port` it announced (a publisher behind a NAT that changes its ports publishes over TCP) |
 | `rtsp.udp_max_payload` | bytes | `1472` | 200 to 1472 | the largest datagram sent over UDP, an RTP packet with its 12-byte header, MediaMTX's `udpMaxPayloadSize` (1500 less the IP and UDP headers: a larger one would fragment); the packetizers of a UDP reader size to it when it is below `rtsp.pkt_size` |
 | `rtsp.udp_buffer_kib` | KiB | `512` | 0 to 16384 | (**oxrtc only**) the send and receive buffer of each of the two UDP sockets; `0` leaves the system's (Linux caps it at `net.core.rmem_max` and `wmem_max`) |
@@ -1003,12 +1003,31 @@ MediaMTX has no two-way audio.
 | `talk.max_lead_ms` | milliseconds | `200` | 0 to 2000 | how far ahead of real time a packet may be sent to a speaker: a file decoded faster than real time is held to the speaker's pace with this much in hand against the network's jitter; a live microphone is never delayed by it |
 | `talk.volume_percent` | percent | `100` | 0 to 400 | the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was |
 | `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
+| `talk.tts` | map | none |  | how a phrase is spoken on a camera (`text=` of `POST /api/ffmpeg`, `ffmpeg:tts?text=`): every key is the file's, a request chooses the text, the voice and the language only (oxrtc only, F12C3, D262; go2rtc has `text=` with `flite` alone and no setting, MediaMTX has no speech) |
+| `talk.tts.engine` | string | unset | `flite`, `http` | the engine: FFmpeg's `flite` filter or the HTTP engine of `talk.tts.url`; unset, `flite` when this FFmpeg has it, else `http` when a URL is set, else `500` saying which key to set |
+| `talk.tts.url` | string | none | `http://`, `https://` | the HTTP engine's address, `{text}`, `{voice}` and `{lang}` percent-encoded into its path or query (never its host); redirects are not followed; a placeholder in the host, a user or password in it and a space are refused at start; 15 s and 8 MiB per phrase |
+| `talk.tts.method` | string | unset | `GET`, `POST` | the HTTP engine's method: `GET`, or `POST` when there is a body |
+| `talk.tts.body` | string | none | JSON | the JSON body of a `POST`, `{text}`, `{voice}` and `{lang}` as the content of its strings; sent as `application/json` unless the headers say otherwise |
+| `talk.tts.headers` | map | none |  | headers sent to the HTTP engine (an API key or a bearer token among them; `${VAR}` reads it from the environment); never logged |
+| `talk.tts.headers.<name>` | string | none |  | the value of one header, with no control character |
+| `talk.tts.response_url` | string | none | field name | for an engine that answers with the address of the audio (Home Assistant's `/api/tts_get_url`): the field of its JSON answer that holds it; the headers go with that request only to the same server |
+| `talk.tts.voice` | string | none | a token | the voice of a request that names none (`flite`: awb, kal, kal16, rms, slt; unset, FFmpeg's own, as go2rtc) |
+| `talk.tts.lang` | string | none | a language tag | the language of a request that names none, for the HTTP engine's `{lang}` (`flite` speaks English only) |
 
 ```yaml
 talk:
   max_lines: 4
   idle_seconds: 30
   takeover: refuse
+```
+
+Speech with an HTTP engine (more in `docs/examples/talk-tts.yaml`):
+
+```yaml
+talk:
+  tts:
+    url: http://127.0.0.1:5002/api/tts?text={text}&voice={voice}
+    voice: en_US-lessac-medium
 ```
 
 ## `onvif:` - oxrtc as an ONVIF device

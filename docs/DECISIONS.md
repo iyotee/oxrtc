@@ -10474,6 +10474,10 @@ so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by th
    lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
    `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
    as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+   The keys of `-x264-params`, `-x264opts` and `-x265-params` are a list too (`rawargs/params.rs`, review of FFRAW3): the
+   encoders read them as their own configuration and `dump-yuv=oxrtc.yaml`, `stats=`, `csv=` or `analysis-save=` wrote or
+   replaced a file in the server's working directory, `cqmfile=` read one (each measured on FFmpeg 8.0.1); go2rtc runs
+   them, and its own templates' `level=5.1:high-tier=0` passes.
 3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
    two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
 4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
@@ -13105,6 +13109,7 @@ picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with t
 for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
+Measured again on a quiet PC (2026-12-31, release build, one 1080p25 H.264 camera, `ffmpeg -frames:v 1` over RTSP, 6 runs each in A B B A order): `#hardware=cuda` 4.2 s median (3.8 to 6.0) against go2rtc 1.9.15's 4.7 s (3.8 to 7.4), software 3.6 s against 4.8 s: the 13 to 20 s does not reproduce.
 
 **Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
 than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
@@ -13239,9 +13244,13 @@ place for 78 MB/s), and a raw track on a stream would serve nobody who cannot al
 templates `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p`, `raw/yuv444p` and `output/raw` stay in the table: `raw` is what the
 route runs (`-c:v rawvideo`, read from the file's `ffmpeg:` section when the operator overrides it).
 
-**What is not as the plan wrote it.** The plan's slot bound was 64 in all and 16 an address (the MP4 response class); D69's 4 and
-2 stay, because each reader is an FFmpeg decoding a camera and `ffmpeg.max_processes` is the bound the operator turns for the
-machine. The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
+**The places (the review of this step).** D69's 4 at once and 2 an address left oxrtc behind go2rtc, whose one FFmpeg a raw
+source serves any number of readers: an analyser on one host reading three cameras got a `503` on the third. The plan's bounds
+now hold, 64 in all and 16 an address (`raw_video::MAX_READERS`, `MAX_READERS_PER_IP`), and `ffmpeg.max_processes`, the
+operator's bound for the machine, lowers the total where it is lower. The queue between FFmpeg and a response is 4 chunks
+(1 MiB), so 64 readers hold at most 64 MiB outside the output budget beyond FFmpeg's own pipes.
+
+**What is not as the plan wrote it.** The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
 or Motion JPEG pictures only, as before.
 
 **Measured.** `apps/oxrtc/tests/stream_y4m.rs` on the real binary's API with go2rtc and FFmpeg as the camera (1280x720 H.264
@@ -14271,6 +14280,70 @@ the offer's first line is left accepted: the candidates are written under it.
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
 
+## D261 - The player's Talk button, two-way audio on webrtc.html, and a refused microphone that tags the bundle (F12B3, 2026-12-30)
+
+**Measured** (headless Edge 158, a file as its microphone, a speaker camera of `bench/cams/speaker.py`, `crates/api/tests/browser/talk_page.mjs`).
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A page that talks | `webrtc.html?media=video+audio+microphone`: the microphone asked for as the page loads, one connection | no two-way audio | the same page name, the same one connection; and a **Talk** button on the player |
+| 4 s of sound from the page | on the camera, 4.1 s | - | 4.1 s, A-law, 387 packets none lost (player), 412 (`webrtc.html`) |
+| Permission refused | the picture plays, nothing is said | - | the picture plays (`webrtc.html`), the page says it was refused and how to allow it |
+| A camera with no speaker | the picture plays, nothing is said | - | the reason is said and the microphone let go |
+| An insecure origin | the picture plays, nothing is said | - | said, with the addresses that work |
+
+**Chosen.**
+
+- The player's Talk opens its **own** connection (`/api/ws?src=`, one sending audio line) rather than
+  adding a line to the viewing one: the picture never restarts, it works with every mode the player
+  plays (MSE, HLS, MJPEG have no peer connection at all), and the server only asks the camera for its
+  speaker when somebody talks, not for every viewer. The one-connection shape go2rtc's clients use is
+  `webrtc.html`.
+- A click leaves the microphone open until the next one; a press held over 350 ms is push-to-talk.
+  **Space only holds**: a tap by accident must never leave a microphone open.
+- A browser's noise suppression, echo cancellation and gain control stay on (the camera's sound plays
+  on the same page). They fade a steady tone, which only matters to a test.
+- **A refused line that tags the bundle** (the offer's first, where go2rtc's page and the WebRTC Camera
+  card put the microphone) is answered `a=inactive` at its port instead of port 0: Edge refused the
+  whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
+  that page. Every other refused line keeps port 0.
+
+## D262 - A phrase is spoken by FFmpeg's flite or by the operator's HTTP engine, and no character of it is syntax (F12C3, 2026-12-30)
+
+go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
+`flite=text='<phrase>'` (`internal/ffmpeg/virtual/virtual.go`), and therefore
+refuses a phrase with `'`, `"`, `&`, `%` or `$` (`400`); its `voice=` appends
+`:voice<name>`, which FFmpeg refuses (7.1.5: `No option name near 'voiceslt'`):
+its `voice=` answers `200` and nothing reaches the camera (measured in Debian
+against the speaker-camera fixture: the phrase with no voice 2.72 s on the
+camera, the same phrase with an apostrophe `400`, with `voice=slt` `200` and no
+sound; oxrtc spoke all three, 2.75 s, 2.31 s and 1.46 s). No other engine, no
+setting. MediaMTX 1.21.3 has no speech.
+
+oxrtc:
+
+- **`flite`** reads the phrase from a file of a private directory
+  (`flite=textfile=s<n>.txt`, run in that directory), so every character a
+  person writes is spoken; the voice is one of those FFmpeg lists, passed as
+  `voice=`; one process per phrase, counted and confined, 15 s, 8 MiB.
+- **An HTTP engine** (`talk.tts.*`) for every FFmpeg without `flite` (the
+  Windows builds) and every better voice: a URL template and a JSON body with
+  `{text}`, `{voice}`, `{lang}`, headers from the file, the answer an audio
+  file or, with `response_url`, a JSON naming one (Home Assistant). A request
+  chooses the three values only.
+- **Which one**: `talk.tts.engine`, else `flite` when the FFmpeg has it, else
+  the URL, else `500` naming `talk.tts.url`.
+- The last 16 phrases (2 MiB) are kept: a doorbell's announcement is said once.
+- The audio is played by the player that plays any file (pacing, gain, loop,
+  duration, the process cap), from a private file removed with the sound: one
+  path, not a second one for speech.
+
+A command of the operator's (`espeak-ng`, a `piper` binary) is not built: it is
+the owner's question, like `exec:`.
+
+Changes if: the owner wants a command engine, or an engine that streams is
+needed (the answer is then played as it comes, not whole).
+
 ## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
 
 - **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
@@ -14370,3 +14443,49 @@ alone therefore starts up to 6 s later on a camera whose picture never shows a k
 Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
 bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
 core's selection and is in the ROADMAP.
+
+
+## D267 - What UDP changes for the clients that do not use it, and what a publisher's goodbye ends (F13S3 review, 2026-12-31)
+
+**Context.** Four behaviours of D161 and D240 found by running them. A `SETUP` over UDP refused for ports in use left
+the session with an empty UDP side: a reader that turned to TCP on the same connection got no media at all, and a
+publisher that did was closed after ten seconds as silent. With `rtsp.transports: [udp]` the server's own FFmpeg, which
+publishes its transcodes and reads its inputs over TCP on loopback, was answered `461`. A `SETUP` over UDP after `PLAY`
+was taken and its track never sent. A goodbye about one track ended the whole publication.
+
+**Decision.**
+
+1. A UDP side exists only while a track is registered on it: a refused `SETUP` leaves the session as it was.
+2. `rtsp.transports` is about the network: a peer on loopback may always use TCP, whatever the list says (MediaMTX
+   1.21.3, measured with `rtspTransports: [udp]`, answers `461` to a loopback TCP `SETUP`; it starts no program of its
+   own that would be refused). A list that lists `udp` first is still taken by a local client that offers UDP first.
+   Behind a proxy on the same machine every client is on loopback and the list does not hold them, as
+   `rtsp.local_auth` says of credentials.
+3. A `SETUP` over UDP after `PLAY` is `455` (MediaMTX answers `400` to any `SETUP` after `PLAY`; a TCP one is still
+   taken, as before).
+4. An RTCP goodbye is about one source (RFC 3550 6.6): the publication ends when every track set up over UDP has said
+   it. MediaMTX 1.21.3, measured, ends nothing on a publisher's goodbye; go2rtc takes no UDP publisher.
+5. A datagram that fills the 2,048 byte read buffer was cut by the system (Linux; Windows refuses it): it is counted
+   as malformed, never published as if it were whole.
+
+**Proof.** `tests/udp_fallback.rs` (the reader, the publisher past the ten seconds, loopback TCP under `[udp]`, `455`),
+`udp/inbound_tests.rs` (one goodbye of two), `udp/mux_tests.rs` (the cut datagram), `transport_tests.rs` (a LAN peer is
+held to the list).
+
+Changes if: PROXY protocol support (F13S8) gives a proxied client its own address, which then decides.
+
+## D268 - `POST /api/webrtc?dst=` is go2rtc's WHIP, with `DELETE ?id=` and `OPTIONS` beside it (F11 WHIPR1, WHIPR3 review, 2026-12-31)
+
+WHIPR1's route was never built: the publisher backend had reached the binary (D252) through `/api/ws?dst=` and
+MediaMTX's `/<name>/whip` only, so go2rtc's own WHIP address answered `400 src is required`, and `publish.html` and
+`/<name>/publish`, which post to it, could not publish to this server. go2rtc 1.9.15 (measured) takes the offer on
+`POST /api/webrtc?dst=` whatever its media type (`201`, `Location: webrtc?id=`; unknown stream `404 stream not found`;
+no SDP `500`), `DELETE ?id=` (`200`, `404`, `400`) and `OPTIONS` (`204`); `src` wins over `dst`.
+
+oxrtc does the same with these choices. 1. **One call to the publisher backend over HTTP** (`whip::publish`), which
+this route words in plain text and `/<name>/whip` in MediaMTX's JSON: one mapping of a refusal to a status. 2. The
+statuses are D224's, not go2rtc's `500` for an offer that cannot be read. 3. A JSON description is also taken and
+answered in kind; a form media type is read raw, as go2rtc does (`curl --data-binary` names one). 4. The permission
+is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
+(go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
+would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.

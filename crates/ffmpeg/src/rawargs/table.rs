@@ -33,8 +33,9 @@ pub(super) enum Kind {
     VideoFilter,
     /// An audio filter chain.
     AudioFilter,
-    /// `name=value` pairs joined by `:` (`level=5.1:high-tier=0`).
-    Pairs,
+    /// `name=value` pairs joined by `:` (`level=5.1:high-tier=0`) of the
+    /// encoder's settings that name no file.
+    Pairs(Params),
     /// A user agent: letters, digits and `._/-`, starting with a letter or digit.
     Agent,
     /// A time in microseconds, or the plan's `{timeout}` placeholder.
@@ -154,6 +155,7 @@ const BOOL: &[&str] = &["0", "1"];
 /// sources' own (FFIN5), not an operator's.
 pub(super) const DEMUXERS: &[&str] = &["v4l2", "alsa", "dshow", "avfoundation", "gdigrab", "x11grab", "decklink"];
 
+use super::params::Encoder as Params;
 use Kind::{
     AudioFilter, Bitrate, Encoder, Flag, Flags, Float, Int, Map, Name, Pairs, Rate, Size, Time, VideoFilter, Word,
 };
@@ -235,9 +237,9 @@ pub(super) static OPTIONS: &[Def] = &[
     def("readrate_initial_burst", Float(0.0, 3600.0), Input, false),
     def("c", Encoder, Output, true),
     def("codec", Encoder, Output, true),
-    def("x264-params", Pairs, Output, false),
-    def("x264opts", Pairs, Output, false),
-    def("x265-params", Pairs, Output, false),
+    def("x264-params", Pairs(Params::X264), Output, false),
+    def("x264opts", Pairs(Params::X264), Output, false),
+    def("x265-params", Pairs(Params::X265), Output, false),
     def("vf", VideoFilter, Output, false),
     def("af", AudioFilter, Output, false),
     Def { name: "map", kind: Map, scope: Output, spec: false, repeat: true },

@@ -294,3 +294,20 @@ fn a_refused_picture_is_skipped_up_to_the_next_keyframe() {
     assert_eq!(s.refused, 1);
     assert_eq!(segments(&out)[0].samples(1).len(), 2, "the two keyframes");
 }
+
+#[test]
+fn b_frames_are_recorded_in_decode_order_with_their_composition_offsets() {
+    let mut segmenter = segmenter(1_000, 60_000);
+    let mut out = Vec::new();
+    segmenter.tracks(&[h264()], &mut out);
+    // I0 P3 B1 B2: decoded one frame apart, shown two frames later.
+    for (n, shown) in [0, 3, 1, 2].iter().enumerate() {
+        let n = i64::try_from(n).unwrap();
+        let frame = (*picture((shown + 2) * 3_600, n == 0, 40)).clone().decoded_at(n * 3_600);
+        segmenter.frame(0, Arc::new(frame), &mut out);
+    }
+    segmenter.finish(EndReason::Stopped, &mut out);
+    let samples = segments(&out)[0].samples(1);
+    let got: Vec<(u64, i64)> = samples.iter().map(|s| (s.decode_time, s.composition_offset)).collect();
+    assert_eq!(got, vec![(0, 7_200), (3_600, 14_400), (7_200, 3_600), (10_800, 3_600)]);
+}

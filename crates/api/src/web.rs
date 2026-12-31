@@ -70,6 +70,8 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/streams.js", "streams.js", JS),
     asset!("/ui/session.js", "session.js", JS),
     asset!("/ui/player.js", "player.js", JS),
+    asset!("/ui/talk_parts.js", "talk_parts.js", JS),
+    asset!("/ui/talk.js", "talk.js", JS),
     asset!("/ui/hls.js", "hls.js", JS),
     asset!("/ui/links.js", "links.js", JS),
     asset!("/ui/add_finders.js", "add_finders.js", JS),
@@ -191,8 +193,17 @@ pub(crate) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
 /// and the only ones whose own frame may ask for it.
 const CAPTURE_PAGES: [&str; 2] = ["/publish.html", "/webrtc.html"];
 
-/// The `Permissions-Policy` of every file but the capture pages: no camera, no
-/// microphone, no screen, so a page of another site that frames one of them
+/// The player, whose Talk control sends this browser's microphone to a camera's
+/// speaker (F12B3): its own origin may open the microphone, and nothing else.
+const TALK_PAGE: &str = "/stream.html";
+
+/// The player's: the microphone, for this origin (an embedding page that
+/// `frame-ancestors` let in may delegate it with `allow="microphone"`).
+const TALK_PERMISSIONS: &str =
+    "camera=(), microphone=(self), display-capture=(), geolocation=(), payment=(), usb=(), fullscreen=(self)";
+
+/// The `Permissions-Policy` of every file but the player and the capture
+/// pages: no camera, no microphone, no screen, so a page of another site that frames one of them
 /// cannot ask for any (and an embedding page cannot delegate it).
 const PERMISSIONS: &str =
     "camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=(), fullscreen=(self)";
@@ -208,6 +219,8 @@ pub(crate) fn policy_of(path: &str, headers: &HeaderMap, frame_ancestors: &str) 
     let policy = content_security_policy(headers, frame_ancestors);
     if CAPTURE_PAGES.contains(&path) {
         (policy.replacen("media-src 'self' blob:", "media-src 'self' blob: mediastream:", 1), CAPTURE_PERMISSIONS)
+    } else if path == TALK_PAGE {
+        (policy, TALK_PERMISSIONS)
     } else {
         (policy, PERMISSIONS)
     }
@@ -304,13 +317,24 @@ mod tests {
         for grant in ["camera=(self)", "microphone=(self)", "display-capture=(self)"] {
             assert!(permissions.contains(grant), "{grant}: {permissions}");
         }
-        for asset in ASSETS.iter().filter(|a| !CAPTURE_PAGES.contains(&a.path)) {
+        for asset in ASSETS.iter().filter(|a| !CAPTURE_PAGES.contains(&a.path) && a.path != TALK_PAGE) {
             let (policy, permissions) = policy_of(asset.path, &headers, SELF);
             assert!(!policy.contains("mediastream:"), "{}: {policy}", asset.path);
             for denied in ["camera=()", "microphone=()", "display-capture=()"] {
                 assert!(permissions.contains(denied), "{}: {denied} not in {permissions}", asset.path);
             }
         }
+    }
+
+    #[test]
+    fn the_player_may_open_the_microphone_and_nothing_else() {
+        let (policy, permissions) = policy_of(TALK_PAGE, &HeaderMap::new(), SELF);
+        assert!(permissions.contains("microphone=(self)"), "{permissions}");
+        for denied in ["camera=()", "display-capture=()", "geolocation=()"] {
+            assert!(permissions.contains(denied), "{denied}: {permissions}");
+        }
+        // The page plays no capture of its own: the policy is every other page's.
+        assert_eq!(policy, content_security_policy(&HeaderMap::new(), SELF));
     }
 
     #[test]

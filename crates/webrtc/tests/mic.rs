@@ -52,6 +52,12 @@ async fn connected(client: &mut MicClient) {
 }
 
 /// The `index`th media section of an SDP.
+/// The offer's first line refused: it tags the bundle, so it keeps its port and
+/// is inactive (a browser refuses an answer that gives the tag port 0).
+fn assert_refused_tag(line: &str) {
+    assert!(line.starts_with("m=audio 9 ") && line.contains("a=inactive"), "refused, inactive: {line}");
+}
+
 fn answer_line(sdp: &str, index: usize) -> String {
     let mut sections: Vec<String> = Vec::new();
     for line in sdp.split_inclusive('\n') {
@@ -124,7 +130,7 @@ async fn a_stream_with_no_speaker_refuses_the_line_and_says_why_and_the_viewer_p
     let server = server(4, Duration::from_secs(10), WAIT).await;
     let mut client = connect_mic(&server, stream, page(), &[MIC, VIEW_VIDEO, VIEW_AUDIO]).await.unwrap();
     let line = answer_line(&client.answered.sdp, 0);
-    assert!(line.starts_with("m=audio 0 "), "refused with port 0: {line}");
+    assert_refused_tag(&line);
     let Some(MicOutcome::Refused(reason)) = &client.answered.mic else { panic!("{:?}", client.answered.mic) };
     assert!(reason.starts_with("no speaker"), "{reason}");
     connected(&mut client).await;
@@ -156,7 +162,7 @@ async fn a_switched_off_microphone_is_refused_with_the_reason_it_was_given() {
     let client = connect_mic(&server, stream, page(), &[MIC, VIEW_VIDEO, VIEW_AUDIO]).await.unwrap();
     let Some(MicOutcome::Refused(reason)) = &client.answered.mic else { panic!("{:?}", client.answered.mic) };
     assert_eq!(reason, "microphones are switched off (webrtc.allow_microphone)");
-    assert!(answer_line(&client.answered.sdp, 0).starts_with("m=audio 0 "));
+    assert_refused_tag(&answer_line(&client.answered.sdp, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

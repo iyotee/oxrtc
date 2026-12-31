@@ -22,6 +22,7 @@ use crate::split::{SplitError, quote_split};
 
 mod expr;
 mod filter;
+mod params;
 mod table;
 mod time;
 
@@ -223,7 +224,7 @@ impl Checker {
             Kind::Map => ok(map(value)),
             Kind::VideoFilter => filter::chain(value, Media::Video, self.fonts.as_ref()),
             Kind::AudioFilter => filter::chain(value, Media::Audio, None),
-            Kind::Pairs => ok(pairs(value)),
+            Kind::Pairs(encoder) => ok(pairs(encoder, value)),
             Kind::Agent => ok(agent(value)),
             Kind::Timeout => ok(timeout(value)),
             Kind::Demuxer => ok(table::DEMUXERS
@@ -349,19 +350,20 @@ fn map(value: &str) -> Result<(), &'static str> {
     }
 }
 
-/// `level=5.1:high-tier=0`, up to 12 pairs.
-fn pairs(value: &str) -> Result<(), &'static str> {
+/// `level=5.1:high-tier=0`, up to 12 pairs of the encoder's [`params`] keys.
+fn pairs(encoder: params::Encoder, value: &str) -> Result<(), &'static str> {
     let list: Vec<&str> = value.split(':').collect();
-    let shaped = |(k, v): (&str, &str)| {
-        (1..=24).contains(&k.len())
-            && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-            && (1..=24).contains(&v.len())
+    let shaped = |v: &str| {
+        (1..=24).contains(&v.len())
             && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
     };
-    if list.len() <= 12 && list.iter().all(|p| p.split_once('=').is_some_and(shaped)) {
+    if list.len() > 12 || !list.iter().all(|p| p.split_once('=').is_some_and(|(_, v)| shaped(v))) {
+        return Err("expected up to 12 name=value pairs joined by :");
+    }
+    if list.iter().filter_map(|p| p.split_once('=')).all(|(k, _)| params::known(encoder, k)) {
         Ok(())
     } else {
-        Err("expected up to 12 name=value pairs joined by :")
+        Err("a setting that is not offered (some write or read files); a template of the ffmpeg: section takes any")
     }
 }
 

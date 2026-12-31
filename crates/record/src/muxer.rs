@@ -118,7 +118,9 @@ impl Muxer {
     /// if it closed one.
     pub(crate) fn push(&mut self, track: usize, frame: &Frame, at: Duration) -> Result<Option<Part>, String> {
         match self {
-            Self::Fmp4(writer) => writer.push(track, frame).map(|f| f.map(part)).map_err(|e| e.to_string()),
+            Self::Fmp4(writer) => {
+                writer.push_decoded(track, frame, frame.decode_time()).map(|f| f.map(part)).map_err(|e| e.to_string())
+            }
             Self::Ts(ts) => ts.push(track, frame, at),
         }
     }
@@ -195,7 +197,7 @@ impl TsParts {
         if frame.data.len() > self.max {
             return Err(format!("a frame of {} bytes is over the part's limit", frame.data.len()));
         }
-        let bytes = self.mux.push(track, frame).map_err(|e| e.to_string())?;
+        let bytes = self.mux.push_decoded(track, frame, frame.decode_time()).map_err(|e| e.to_string())?;
         let key = self.video == Some(track) && frame.keyframe;
         let due = self.since.is_some_and(|since| {
             key || at.saturating_sub(since) >= self.length || self.buffer.len().saturating_add(bytes.len()) > self.max

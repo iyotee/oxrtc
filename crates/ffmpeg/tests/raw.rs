@@ -12,7 +12,10 @@ use common::{Clip, Harness, encode, ffmpeg};
 use oxrtc_core::jpeg::{Rotate, Shape};
 use oxrtc_core::raw_video::{PixelFormat, RawOptions};
 use oxrtc_core::{Codec, ConsumerTag};
-use oxrtc_ffmpeg::{MAX_READERS, RawError, RawStream, RawVideo};
+use oxrtc_ffmpeg::{RawError, RawStream, RawVideo};
+
+/// The readers' bound of the test that fills it.
+const MAX_PROCESSES: usize = 6;
 
 /// The file's header line and `frames` frames of it.
 async fn read(file: &mut RawStream, frames: usize) -> (String, usize, Vec<Bytes>) {
@@ -86,7 +89,9 @@ async fn the_readers_are_bounded_and_one_that_goes_frees_its_process() {
         &bin,
         vec![("cam", Clip::from_annex_b(Codec::H264, &source))],
         &[],
-        16,
+        // `ffmpeg.max_processes`: the lower bound, so it is the readers' (and
+        // the test starts that many FFmpeg processes, not `MAX_READERS`).
+        MAX_PROCESSES,
         Duration::from_secs(20),
         None,
     )
@@ -94,11 +99,11 @@ async fn the_readers_are_bounded_and_one_that_goes_frees_its_process() {
     let stream = h.stream("camera", &["clip:cam"]);
     let raw = RawVideo::new(h.config.clone());
     let mut held = Vec::new();
-    for _ in 0..MAX_READERS {
+    for _ in 0..MAX_PROCESSES {
         held.push(raw.y4m(stream.clone(), RawOptions::default(), ConsumerTag::new("yuv4mpegpipe")).await.unwrap());
     }
     let refused = raw.y4m(stream.clone(), RawOptions::default(), ConsumerTag::new("yuv4mpegpipe")).await.err();
-    assert_eq!(refused, Some(RawError::Busy(MAX_READERS)));
+    assert_eq!(refused, Some(RawError::Busy(MAX_PROCESSES)));
     // One goes: its process ends and its place is free.
     drop(held.pop());
     let mut again = None;

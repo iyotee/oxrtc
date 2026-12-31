@@ -9,6 +9,7 @@ fn fields<'a>(pairs: &[(&str, &'a str)]) -> FfmpegFields<'a> {
             "url" => &mut f.url,
             "text" => &mut f.text,
             "voice" => &mut f.voice,
+            "lang" => &mut f.lang,
             "volume" => &mut f.volume,
             "loop" => &mut f.looped,
             _ => &mut f.duration,
@@ -46,14 +47,25 @@ fn go2rtcs_order_is_file_then_live_then_text_and_an_empty_value_is_absent() {
     assert!(from_ffmpeg(FfmpegFields::default()).is_err());
 }
 
+fn spoken(wanted: &Wanted) -> (&str, Option<&str>, Option<&str>) {
+    let Input::Speech(request) = &wanted.input else { panic!("{wanted:?}") };
+    (&request.text, request.voice.as_deref(), request.lang.as_deref())
+}
+
 #[test]
-fn a_phrase_with_a_character_go2rtc_refuses_is_refused() {
+fn a_phrase_keeps_the_characters_go2rtc_refuses() {
     for text in ["it's", "say \"x\"", "a&b", "100%", "$HOME"] {
-        let error = from_ffmpeg(fields(&[("text", text)])).unwrap_err();
-        assert!(error.0.contains("cannot be spoken"), "{text}");
+        let wanted = from_ffmpeg(fields(&[("text", text)])).unwrap();
+        assert_eq!(spoken(&wanted), (text, None, None));
     }
-    let said = from_ffmpeg(fields(&[("text", "the door is open"), ("voice", "fr")])).unwrap();
-    assert_eq!(said.input, Input::Speech { text: "the door is open".into(), voice: Some("fr".into()) });
+    let said = from_ffmpeg(fields(&[("text", "the door is open"), ("voice", "fr"), ("lang", "fr-CH")])).unwrap();
+    assert_eq!(spoken(&said), ("the door is open", Some("fr"), Some("fr-CH")));
+    for bad in
+        [[("text", "a\0b"), ("voice", "")], [("text", "hi"), ("voice", "a/b")], [("text", "hi"), ("lang", "e n")]]
+    {
+        assert!(from_ffmpeg(fields(&bad)).is_err(), "{bad:?}");
+    }
+    assert!(from_ffmpeg(fields(&[("text", &"a".repeat(1001))])).is_err());
 }
 
 #[test]
@@ -107,10 +119,12 @@ fn a_stream_name_is_an_intercom_and_an_unknown_name_is_an_address() {
 
 #[test]
 fn tts_in_a_source_is_a_phrase_and_the_same_phrase_rules_hold() {
-    let wanted = from_source("ffmpeg:tts?text=hello%20there&voice=en#audio=auto", no_stream).unwrap();
-    assert_eq!(wanted.input, Input::Speech { text: "hello there".into(), voice: Some("en".into()) });
+    let wanted = from_source("ffmpeg:tts?text=hello%20there&voice=en&lang=en-GB#audio=auto", no_stream).unwrap();
+    assert_eq!(spoken(&wanted), ("hello there", Some("en"), Some("en-GB")));
     assert!(from_source("ffmpeg:tts?voice=en", no_stream).is_err());
-    assert!(from_source("ffmpeg:tts?text=a%26b", no_stream).is_err());
+    let wanted = from_source("ffmpeg:tts?text=it%27s%26co", no_stream).unwrap();
+    assert_eq!(spoken(&wanted).0, "it's&co");
+    assert!(from_source("ffmpeg:tts?text=a&voice=x%3Dy", no_stream).is_err());
 }
 
 #[test]

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b090fbf059f3b933f9cd26bccb0631c5a2896fde3b966525b155c5315a6e8e5a # shrinks to lines = [("video", "sendonly", ["red/90000"]), ("audio", "sendrecv", ["PCMU/8000"])]

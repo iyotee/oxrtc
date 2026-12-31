@@ -138,7 +138,9 @@ impl Sender {
         if out.info.kind == MediaKind::Video {
             out.keys.saw(frame.pts, frame.keyframe);
         }
-        if out.repeats(frame.pts) {
+        // By decode time: a B-frame is shown before a frame already sent
+        // without being a repeat of it.
+        if out.repeats(frame.decode_time()) {
             self.repeated = self.repeated.saturating_add(1);
             return;
         }

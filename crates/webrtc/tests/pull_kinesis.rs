@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 
 use common::kinesis_master::{Master, master, master_with};
 use common::pull_sources::{failure, hub, mtx, pictures};
-use common::refs::{binary, decode, ffmpeg_camera, free_port, mediamtx, scratch, spawn, wait_tcp};
+use common::refs::{binary, decode, ffmpeg_camera, free_port, mediamtx, scratch, spawn, wait_tcp, wait_tcp_within};
 use serde_json::json;
 
 const GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
@@ -188,4 +188,13 @@ async fn a_source_with_no_client_id_is_refused_naming_it() {
         .map(|e| e.to_string())
         .unwrap_or_default();
     assert!(error.contains("#client_id") && !error.contains("abc"), "{error}");
+}
+
+#[tokio::test]
+async fn waiting_for_a_server_that_is_not_there_gives_up_on_time() {
+    let port = free_port();
+    let started = std::time::Instant::now();
+    let waited = tokio::spawn(wait_tcp_within(port, std::time::Duration::from_secs(3))).await;
+    assert!(waited.is_err_and(|e| e.is_panic()));
+    assert!(started.elapsed() < std::time::Duration::from_secs(8), "{:?}", started.elapsed());
 }

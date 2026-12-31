@@ -39,5 +39,9 @@ class Rust2rtcGpl(Go2rtc):
             self.binary_path(), ["--version"]
         )
 
+    @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        return f"the {cls.name} adapter has no HLS source"
+
 
 ADAPTER = Rust2rtcGpl
