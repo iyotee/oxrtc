@@ -148,6 +148,16 @@ impl Pattern {
         Ok(Self::Exact(text.to_owned()))
     }
 
+    /// Whether every name is covered, as far as the pattern's shape says:
+    /// none written, or a glob of stars alone. An expression is not read.
+    pub fn is_any(&self) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Glob(glob) => glob.pieces.is_empty(),
+            Self::Exact(_) | Self::Regex(_) => false,
+        }
+    }
+
     /// Whether `name` is covered.
     pub fn matches(&self, name: &str) -> bool {
         match self {

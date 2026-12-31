@@ -276,9 +276,11 @@ async fn the_log_and_the_stats_never_hold_the_url_token_a_header_or_the_secret()
             self.clone()
         }
     }
+    // Global, not per thread: a call site another test's thread met first
+    // stays silent for a thread's own subscriber.
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt().with_writer(capture.clone()).with_ansi(false).finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
     let echo = "you called /hook/TOKEN-IN-THE-PATH with HEADER-VALUE-KEY. sorry";
     let answer = format!("HTTP/1.1 500 Oops\r\nContent-Length: {}\r\n\r\n{echo}", echo.len());
     let sink = serve(move |_| Act::Say(answer.clone().into_bytes())).await;

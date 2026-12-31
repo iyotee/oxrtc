@@ -681,6 +681,21 @@ proptest! {
     }
 }
 
+/// The furthest packet ahead of the one due, with no buffer (found by chance in CI: 36742 then 3974): it
+/// comes out, and the one after it is behind and does not.
+#[test]
+fn rtp_ingest_half_the_counter_ahead_is_in_sequence() {
+    for second in [3974_u16, 3975] {
+        let mut data = vec![0, 0];
+        for seq in [36742_u16, second] {
+            data.push(3);
+            data.extend_from_slice(&seq.to_be_bytes());
+            data.push(0);
+        }
+        assert_eq!(rtp_ingest(&data), Ok(()), "{second}");
+    }
+}
+
 proptest! {
     /// Random bytes as a publisher's stream.
     #[test]

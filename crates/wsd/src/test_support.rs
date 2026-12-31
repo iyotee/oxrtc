@@ -4,6 +4,9 @@
 use std::net::{IpAddr, Ipv4Addr};
 
 use oxrtc_net::host_interfaces;
+use oxrtc_onvif::writer::ns;
+use oxrtc_onvif::wsd::{Datagram, Dialect, Message, NS_DN, Probe, Target};
+use oxrtc_onvif::xml::QName;
 
 /// Every live test of this crate multicasts on the same group and port 3702 of
 /// the same interface, so a fixture or a responder started by one test answers
@@ -40,4 +43,42 @@ pub fn live_interface() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) if e.up && !e.loopback && !ip.is_link_local() => Some(ip),
         _ => None,
     })
+}
+
+/// A Probe as a client sends it: `dn:` and `tds:` types, any scopes.
+pub fn build_probe(message_id: &str, types: &[&str], scopes: &[&str]) -> Vec<u8> {
+    let types = types
+        .iter()
+        .map(|t| match t.split_once(':') {
+            Some(("dn", local)) => QName::new(NS_DN, local),
+            Some(("tds", local)) => QName::new(ns::TDS, local),
+            _ => QName::local(*t),
+        })
+        .collect();
+    let probe = Probe { types, scopes: scopes.iter().map(|s| (*s).to_string()).collect(), ..Probe::default() };
+    Datagram::probe(Dialect::V10, message_id.to_string(), probe).build().into_bytes()
+}
+
+/// What a test asks of a datagram it heard.
+#[derive(Debug, Default)]
+pub struct Heard {
+    pub relates_to: Option<String>,
+    pub matches: Vec<Target>,
+    pub bye: bool,
+}
+
+pub fn parse_envelope(data: &[u8]) -> Heard {
+    let Ok(datagram) = Datagram::parse(data) else { return Heard::default() };
+    let mut heard = Heard { relates_to: datagram.header.relates_to, ..Heard::default() };
+    match datagram.message {
+        Message::ProbeMatches(all) => heard.matches = all,
+        Message::Hello(t) => heard.matches = vec![t],
+        Message::Bye(t) => {
+            heard.matches = vec![t];
+            heard.bye = true;
+        }
+        Message::ResolveMatches(found) => heard.matches = found.into_iter().collect(),
+        Message::Probe(_) | Message::Resolve(_) => {}
+    }
+    heard
 }

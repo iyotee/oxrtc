@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use super::*;
-use crate::message::{build_probe, parse_envelope, random_message_id};
 use crate::probe::{Probe, ProbeSpec};
+use crate::random_message_id;
 use crate::test_support::{LIVE, live_interface, skip};
+use crate::test_support::{build_probe, parse_envelope};
 
 fn device(listen: &str) -> DeviceEntry {
     DeviceEntry {
@@ -39,7 +40,7 @@ fn spec(interface: Ipv4Addr) -> ProbeSpec {
 }
 
 /// Everything heard on the group for `window`, parsed.
-async fn listen(listener: &mut DiscoveryListener, window: Duration) -> Vec<crate::message::ParsedEnvelope> {
+async fn listen(listener: &mut DiscoveryListener, window: Duration) -> Vec<crate::test_support::Heard> {
     let mut heard = Vec::new();
     let _ = tokio::time::timeout(window, async {
         while let Ok(r) = listener.recv().await {
@@ -70,9 +71,9 @@ async fn our_own_probe_client_finds_the_responder_with_its_scopes_and_address() 
 
     assert_eq!(devices.len(), 1, "{devices:?}");
     let found = &devices[0];
-    assert_eq!(found.endpoint.as_deref(), Some("urn:uuid:11111111-2222-4333-8444-555555555555"));
-    assert_eq!(found.xaddrs, [format!("http://{interface}:8080/onvif/device_service")]);
-    assert!(found.scopes.contains(&"onvif://www.onvif.org/name/FixtureCam".to_owned()));
+    assert_eq!(found.device.endpoint, "urn:uuid:11111111-2222-4333-8444-555555555555");
+    assert_eq!(found.device.xaddrs, [format!("http://{interface}:8080/onvif/device_service")]);
+    assert!(found.device.scopes.contains(&"onvif://www.onvif.org/name/FixtureCam".to_owned()));
     assert!(counters.probes_answered.load(Relaxed) >= 1);
 }
 
@@ -82,7 +83,7 @@ async fn a_probe_for_another_type_draws_no_answer() {
     let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let service = ResponderService::start(config(interface, false), vec![device("0.0.0.0")]).await.unwrap();
     let mut asking = spec(interface);
-    asking.types = vec!["tds:Printer".into()];
+    asking.types = vec![crate::QName::new(oxrtc_onvif::writer::ns::TDS, "Printer")];
     asking.window = Duration::from_millis(1200);
     asking.quiet_after = Duration::from_millis(400);
     let devices = Probe::run(&asking).await.unwrap();
@@ -131,7 +132,7 @@ async fn non_discoverable_silences_the_answers_and_a_changed_scope_is_announced(
     let (_, heard) =
         tokio::join!(service.set_devices(vec![changed]), listen(&mut listener, Duration::from_millis(1500)));
     let hello = heard.iter().find(|e| !e.bye && !e.matches.is_empty()).expect("no Hello for the changed scope");
-    assert_eq!(hello.matches[0].metadata_version, Some(2));
+    assert_eq!(hello.matches[0].metadata_version, 2);
     assert!(hello.matches[0].scopes.contains(&"onvif://www.onvif.org/location/porch".to_owned()));
 
     let (_, heard) = tokio::join!(service.set_discoverable(false), listen(&mut listener, Duration::from_millis(1200)));
