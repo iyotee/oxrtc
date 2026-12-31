@@ -8,7 +8,10 @@
 //!
 //! The tracks are announced when every stream of the program has given its
 //! first frame, or when `probe_ms` of the stream have gone by, or `probe_bytes`
-//! are held: the frames read meanwhile are held and given after. A stream that
+//! are held. A picture stream that is sending and has not given a frame yet (a
+//! reader that joins between two keyframes waits for the parameter sets) is
+//! waited for longer, `video_probe_ms`: announced without it, a viewer that
+//! starts then gets the sound alone. The frames the frames read meanwhile are held and given after. A stream that
 //! shows itself later is added to the end of the tracks, which are said again
 //! with the indices of the ones that stay unchanged.
 
@@ -33,6 +36,9 @@ struct Slot {
     reader: Box<dyn EsReader>,
     info: Option<TrackInfo>,
     dead: bool,
+    video: bool,
+    /// A PES of it has been read.
+    fed: bool,
 }
 
 fn signature(stream: &StreamInfo) -> Vec<u8> {
@@ -207,7 +213,10 @@ impl TsSource {
             match build(stream, &self.limits) {
                 Build::Read(reader) => {
                     self.skipped.remove(&stream.pid);
-                    self.slots.push(Slot { pid: stream.pid, signature: sig, reader, info: None, dead: false });
+                    let video = stream.kind.is_video();
+                    let slot =
+                        Slot { pid: stream.pid, signature: sig, reader, info: None, dead: false, video, fed: false };
+                    self.slots.push(slot);
                 }
                 Build::Skip => {
                     if self.skipped.insert(stream.pid) {
@@ -252,6 +261,7 @@ impl TsSource {
         }
         let mut outs = std::mem::take(&mut self.outs);
         if let Some(slot) = self.slots.get_mut(index) {
+            slot.fed = true;
             slot.reader.push(Stamp { pts, dts }, &pes.data, &mut outs, &mut self.counters);
         }
         self.drain(index, &mut outs, events);
@@ -330,7 +340,10 @@ impl TsSource {
         let go = if self.announced {
             self.slots.iter().any(|s| ready(s) && !self.tracks.contains(&s.pid))
         } else {
-            let waited = self.probe_from.is_some_and(|from| self.latest - from >= i64::from(self.limits.probe_ms) * 90);
+            let picture_due = self.slots.iter().any(|s| s.video && s.fed && !s.dead && s.info.is_none());
+            let probe = self.limits.probe_ms;
+            let probe = if picture_due { probe.max(self.limits.video_probe_ms) } else { probe };
+            let waited = self.probe_from.is_some_and(|from| self.latest - from >= i64::from(probe) * 90);
             force || ready_now == live || waited || self.held_bytes >= self.limits.probe_bytes
         };
         if go {
