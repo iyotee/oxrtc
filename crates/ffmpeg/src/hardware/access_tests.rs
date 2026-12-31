@@ -53,8 +53,8 @@ fn argv(launch: &Launch) -> Vec<String> {
 #[cfg(unix)]
 #[test]
 fn a_confined_launch_for_an_engine_opens_its_device_and_a_plain_one_does_not() {
-    let mut config = FfmpegConfig::default();
-    config.confine = Some(Confinement::new(PathBuf::from("/opt/oxrtc-exec")));
+    let confine = Some(Confinement::new(PathBuf::from("/opt/oxrtc-exec")));
+    let config = FfmpegConfig { confine, ..FfmpegConfig::default() };
     let launch = Launch::new(&config);
     let option =
         |argv: &[String], name: &str, value: &Path| argv.windows(2).any(|w| w[0] == name && Path::new(&w[1]) == value);
