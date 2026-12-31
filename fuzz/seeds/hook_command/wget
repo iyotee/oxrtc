@@ -1,0 +1,1 @@
+wget -qO- --post-data=p=$MTX_PATH --header="Authorization: $TOKEN" --tries=3 https://h/x

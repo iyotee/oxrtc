@@ -48,7 +48,7 @@ pub const MAX_RECORDS: usize = 32;
 /// Variables of oxrtc that are not configuration: the tools' paths, the
 /// daemon's marker and the test harness's switches. A registry constant: a
 /// row of the key registry may not take one of these names.
-pub const RESERVED: [&str; 11] = [
+pub const RESERVED: [&str; 13] = [
     "OXRTC_CONFIG",
     "OXRTC_CONFKEY",
     "OXRTC_FFMPEG",
@@ -60,6 +60,8 @@ pub const RESERVED: [&str; 11] = [
     "OXRTC_PROPTEST_CASES",
     "OXRTC_BIN",
     "OXRTC_PYTHON",
+    "OXRTC_PLAYWRIGHT_FROM",
+    "OXRTC_BROWSER_CHANNEL",
 ];
 
 /// Prefixes of the bench's and the proofs' own variables.

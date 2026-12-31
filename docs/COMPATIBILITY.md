@@ -2670,3 +2670,19 @@ Measured with FFmpeg 8.0.1 as the camera and `crates/rtmp/tests/pull.rs`
 | MediaMTX 1.21.3 | writes its Enhanced RTMP H.265 frames with no frame type (`0x83` for a keyframe too) | a picture that holds an IDR or IRAP NAL unit is a keyframe |
 | MediaMTX 1.21.3 | a path it does not have: closes at `play`, no status | declined, the slow retry |
 | FFmpeg 8.0.1 `-listen 1` | plays to one client | read as any server |
+
+## MediaMTX's command hooks as web hooks (F23 HKB3, D263)
+
+MediaMTX 1.21.3 running `curl -s "http://h/hook?path=$MTX_PATH&type=$MTX_READER_TYPE&id=$MTX_READER_ID"`
+on an FFmpeg RTSP reader, and oxrtc's engine sending the translation of the same line:
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| request | `GET /hook?path=cam1&type=rtspSession&id=...` | the same |
+| reader id | a UUID | oxrtc's own id |
+| process | one `curl` per event | none |
+| failure | logged, not retried | retried, counted, shown by `GET /api/hooks` |
+
+The oxrtc column is the engine fed the event by the test: the server binary does not emit hooks
+yet. A `runOn*` value that starts another program is refused at load.
+
