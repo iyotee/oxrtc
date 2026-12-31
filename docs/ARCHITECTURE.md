@@ -2354,7 +2354,9 @@ of at most 120 ms rounded to 2.5 ms, DTX packets counted; its fuzz target is `op
 sessions are waited for apart from the reader's, and the `AuthGate` it shares with the reading session). `talk.rs` has the
 probe (`formats`: one `DESCRIBE` with `Require: www.onvif.org/ver20/backchannel`, `lines_of` reads the `a=sendonly`
 audio lines into `TalkFormat`s) and the taxonomy of answers (`talk_error`); `talk_session.rs` opens a line (`DESCRIBE`,
-`SETUP` of the sending stream only, `PLAY`) and runs it as one task: retina's session is split, one future reads the
+`SETUP` of the sending stream only, `PLAY`; the probe's session is kept 250 ms and a line opened by then goes on with it,
+because go2rtc stops the speaker it started for the probe a moment after the connection closed, and a line that dials
+again in between is accepted and silent) and runs it as one task: retina's session is split, one future reads the
 camera's side (keepalives, RTCP, anything sent back) and one writes the line's frames as `SendingPacket`s, until the
 line is closed, the core's token fires (the line was dropped, taken over or abandoned) or the camera ends the session;
 dropping the session sends TEARDOWN. `talk_options.rs` reads `#backchannel`, `#talk_format`, `#talk_timeout`,

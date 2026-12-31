@@ -176,6 +176,25 @@ mod tests {
         start_native(99).expect("a new capture starts after the first").stop().expect("and ends");
     }
 
+    /// The first sample of a function may fall in one inlined there: the name
+    /// is the compiled function's, for every sample counted with it.
+    #[test]
+    fn an_inlined_function_does_not_take_the_time_of_the_one_that_holds_it() {
+        let named = |name: &str| pprof::Symbol {
+            name: Some(name.as_bytes().to_vec()),
+            addr: None,
+            lineno: None,
+            filename: None,
+        };
+        let frames = Frames {
+            frames: vec![vec![named("wrapping_mul"), named("busy_loop")], vec![], vec![named("main")]],
+            thread_name: "t".into(),
+            thread_id: 1,
+            sample_timestamp: std::time::SystemTime::UNIX_EPOCH,
+        };
+        assert_eq!(root_first(&frames), ["main", "busy_loop"]);
+    }
+
     #[test]
     fn a_dropped_capture_frees_the_slot_without_a_report() {
         let _exclusive = ONLY_ONE_CAPTURE_TEST_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
