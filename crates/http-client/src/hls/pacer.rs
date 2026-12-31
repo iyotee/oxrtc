@@ -38,7 +38,8 @@ pub(super) async fn publish(
                 if let Some(due) = start.checked_add(frame.media_time.saturating_sub(first)) {
                     tokio::time::sleep_until(due).await;
                 }
-                match sink.publish(Frame::new(frame.track, frame.pts, frame.keyframe, frame.data)) {
+                let out = Frame::new(frame.track, frame.pts, frame.keyframe, frame.data).decoded_at(frame.dts);
+                match sink.publish(out) {
                     Ok(()) => {}
                     Err(error @ (PublishError::TooLarge { .. } | PublishError::Malformed(_))) => {
                         debug!(%error, "hls: a frame is refused");
