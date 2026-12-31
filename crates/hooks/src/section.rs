@@ -161,7 +161,8 @@ impl HooksConfig {
     /// Refuses an endpoint that calls one of this server's own listeners
     /// (`hooks.allow_self` lifts it): a hook that causes the events it
     /// listens to is a loop. Only a literal address is judged here: the host
-    /// is a loopback address or `localhost`, or the listener's own host, on
+    /// is a loopback or unspecified address or `localhost` (in any spelling), or
+    /// the listener's own host, on
     /// the listener's port.
     ///
     /// # Errors
@@ -172,9 +173,8 @@ impl HooksConfig {
         }
         for endpoint in &self.endpoints {
             let (host, port) = endpoint.url.authority();
-            let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
             for (listen_host, listen_port) in listeners {
-                if *listen_port == port && same_host(&host, listen_host) {
+                if *listen_port == port && same_host(host, listen_host) {
                     return Err(ConfigError::new(
                         format!("endpoints.{}.url", endpoint.name),
                         "calls one of this server's own listeners: its events would cause themselves \
@@ -187,15 +187,23 @@ impl HooksConfig {
     }
 }
 
-fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+/// A literal host as one spelling: without brackets, case or a trailing dot,
+/// an IPv4 address written inside IPv6 as the IPv4 address it is.
+fn canonical(host: &str) -> String {
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
+    host.parse::<IpAddr>().map_or(host, |ip| ip.to_canonical().to_string())
+}
+
+/// Loopback, `localhost`, or the unspecified address: a connection to any of
+/// them stays on this machine.
+fn is_local(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
 /// Whether a literal host can be the listener's own address.
 fn same_host(host: &str, listen: &str) -> bool {
-    let listen = listen.trim_matches(['[', ']']).to_ascii_lowercase();
-    let unspecified = listen.is_empty() || listen.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified());
-    host == listen || (is_loopback(host) && (unspecified || is_loopback(&listen)))
+    let (host, listen) = (canonical(host), canonical(listen));
+    host == listen || (is_local(&host) && (listen.is_empty() || is_local(&listen)))
 }
 
 #[cfg(test)]

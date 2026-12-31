@@ -2570,21 +2570,17 @@ destination for the same stream twice is one push; a destination is a
 The first piece of the ONVIF gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F18-ONVIF.md`):
 a protocol crate that finds cameras on the LAN with the OASIS WS-Discovery
 1.1 `Probe`/`ProbeMatches` exchange ONVIF's Core discovery chapter uses. The
-responder half (oxrtc answering a `Probe` and announcing itself, D164, `OVD2`) lives in the same crate; the typed
-messages of the planned `oxrtc-onvif` helper crate (`OVA4`), and the `onvif`
-scheme's source and device (`crates/onvif-client`, `crates/onvif-server`,
-`OVB`/`OVC`) are later steps of the same gap; `crates/wsd` does not depend
-on them, or on each other protocol crate, as `CLAUDE.md` asks.
+responder half (oxrtc answering a `Probe` and announcing itself, D164, `OVD2`)
+lives in the same crate. The messages, their match rules and what a discovered
+device is come from `crates/onvif` (`wsd`, `match_rules`, `wsd_device`, D236):
+`crates/wsd` holds the sockets, what is merged, matched, limited and answered,
+and no XML of its own.
 
 | File | What it holds |
 |---|---|
 | `socket.rs` | `DiscoveryListener` (the receiving side, built on `oxrtc-net`'s `UdpListener` with `Interface::All`: no second multicast-join implementation), `MulticastSender` (the sending side `oxrtc-net` has none of: a socket bound to one interface's own address with `IP_MULTICAST_IF`, TTL and loopback delivery set through `socket2`), `sending_addresses_v4`/`sending_interfaces_v6` (the same interface selection `oxrtc-net::select_v4`/`select_v6` give a listener, reused for where to send from) |
-| `message.rs` | A small, bounded reader and writer of the handful of WS-Discovery elements the client needs (`Probe`, `ProbeMatches`, `Hello`, `Bye`): not a validating XML parser, written because this step runs before `OVA4`'s typed messages land, and meant to be replaced by them |
-| `collector.rs` | `Collector`/`DiscoveredDevice`: merges answers by endpoint reference or by a shared `XAddrs`, fixes an `http://0.0.0.0/...` `XAddrs` to the sender's address (the bug go2rtc's own client has for exactly that string), keeps every `XAddrs` of a multi-address camera (go2rtc keeps one and breaks), 1024 devices at most |
+| `collector.rs` | `Collector`/`Found`: merges answers by endpoint reference or by a shared `XAddrs` and gives each as `oxrtc_onvif::wsd_device::DiscoveredDevice` (name, hardware, kind; the addresses to try best first, an `0.0.0.0` or loopback host replaced by the sender, where go2rtc repairs `http://0.0.0.0` only and keeps one address), 1024 devices at most, 64 types, scopes and addresses each |
 | `probe.rs` | `Probe::run(ProbeSpec)`: sends on every selected interface 3 times with a jittered 50-250 ms gap (the OASIS repeat schedule), reads every sender's own unicast port and, when asked, the multicast group for `Hello`, drops any answer whose `RelatesTo` is not the sent `Probe`'s own `MessageID` |
-| `request.rs` | Reads a datagram a prober sent: a `Probe` (types resolved against the `xmlns` in scope, scopes and their `MatchBy`) or a `Resolve`; bounded to 16 KiB and 16 tokens, never panics |
-| `matching.rs` | When a `Probe` matches a device: types by namespace, scopes by RFC 3986 prefix (or `uuid`, `strcmp0`, `ldap`; `none` matches nothing) |
-| `announce.rs` | The messages the responder writes: `Hello`, `Bye`, `ProbeMatches`, `ResolveMatches`, with `AppSequence` |
 | `device.rs` | `DeviceEntry` (identity, scopes, where the device service listens) and the `XAddrs` it can honestly list for a prober or an interface |
 | `subnets.rs` | The host's addresses with their prefixes: the choice of address and the spoofing guard (a source on no local subnet is dropped) |
 | `limiter.rs` | `RateLimiter` (2 a second and 10 a minute per source, 50 a second overall, 4096 sources) and `Recent` (a repeated `MessageID` answered once) |
@@ -2592,7 +2588,7 @@ on them, or on each other protocol crate, as `CLAUDE.md` asks.
 | `responder.rs` | `Responder`: a datagram in, at most one `Reply` out; devices and addresses in, the `Hello`/`Bye` they call for out; no socket, no clock (D164) |
 | `service.rs` | `ResponderService`: the group joined on the selected interfaces, answers sent after their jitter, `Hello`/`Bye` repeated, refuses to start with nothing reachable |
 | `fuzzing_responder.rs` | The `wsd_responder` harness: datagrams from sources on and off the local subnets at moments the input chooses, with the limits written out as constants |
-| `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through `message.rs` and `collector.rs` the way the read loop does |
+| `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through the codec and `collector.rs` the way the read loop does |
 
 **Reused, not rewritten.** `oxrtc-net`'s `UdpListener` already joins a
 multicast group on every up, non-loopback interface with the `SO_REUSEADDR`
