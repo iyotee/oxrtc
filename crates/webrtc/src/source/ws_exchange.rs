@@ -26,7 +26,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine;
 use oxrtc_core::{CancellationToken, LocalCandidate, LocalCandidates, PeerConnector, PeerError, PeerSession};
 use oxrtc_net::Tls;
 use oxrtc_net::ws::{self, WebSocket, WsError, WsMessage, WsOptions};
@@ -36,6 +35,7 @@ use url::Url;
 
 use super::dialect::{DialectRequest, DialectSession};
 use super::go2rtc_ws_session::{Shared, WsSession};
+use super::http::authorization_of;
 use super::signal::{DecodeError, Envelope, Incoming, MAX_MESSAGE};
 use super::spec::PullOptions;
 
@@ -77,26 +77,14 @@ pub fn class(error: WsError) -> PeerError {
 /// The address without its user and password, and the headers of the upgrade.
 fn request_of(options: &PullOptions, raw: &str) -> Result<(String, WsOptions), PeerError> {
     let mut url = Url::parse(raw).map_err(|_| PeerError::Unsupported("the address is not a URL".to_owned()))?;
-    let mut headers: Vec<(String, String)> = Vec::new();
-    let own_authorization = options.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization"));
-    if let Some(token) = &options.token {
-        headers.push(("Authorization".to_owned(), format!("Bearer {}", token.expose())));
-    } else if !url.username().is_empty() && !own_authorization {
-        let pair = format!("{}:{}", decoded(url.username()), decoded(url.password().unwrap_or_default()));
-        let basic = base64::engine::general_purpose::STANDARD.encode(pair);
-        headers.push(("Authorization".to_owned(), format!("Basic {basic}")));
-    }
+    let mut headers: Vec<(String, String)> =
+        authorization_of(options, &url).map(|value| ("Authorization".to_owned(), value)).into_iter().collect();
     headers.extend(options.headers.iter().map(|h| (h.name.clone(), h.value.clone())));
     let _ = url.set_username("");
     let _ = url.set_password(None);
     let ws =
         WsOptions { connect_timeout: CONNECT_TIMEOUT, max_message: MAX_MESSAGE, verify: !options.insecure, headers };
     Ok((url.into(), ws))
-}
-
-/// A URL's percent-encoded user or password, as the text it stands for.
-fn decoded(text: &str) -> String {
-    String::from_utf8_lossy(&percent_encoding::percent_decode_str(text).collect::<Vec<u8>>()).into_owned()
 }
 
 async fn open(options: &PullOptions, raw: &str) -> Result<WebSocket, PeerError> {

@@ -401,8 +401,17 @@ async fn a_flood_of_candidates_is_cut_at_the_bound_each_way() {
     script.then = (0..200).map(|n| candidate_frame(&fresh(n))).collect();
     let server = serve(script).await;
     let local: Vec<String> = (0..200).map(fresh).collect();
-    let run = connect_to(&url(&server, ""), peer_with(local)).await;
-    run.result.unwrap();
+    // The socket closes its linger after the peer connection is up, and with the
+    // session: both would cut the flood short on a loaded machine, so it connects
+    // late and is held.
+    let slow = FakePeer::with_script(FakePeerScript {
+        offer_sdp: OFFER.to_owned(),
+        local_candidates: local,
+        connect_delay: Duration::from_secs(3),
+        ..FakePeerScript::default()
+    });
+    let run = connect_with(&url(&server, ""), slow, ANSWER_TIMEOUT, Duration::ZERO, CancellationToken::new()).await;
+    let _session = run.result.unwrap();
     eventually(&run.peer, "the candidates the engine was given", |calls| {
         calls.iter().filter(|c| matches!(c, FakeCall::RemoteCandidate(_))).count() >= MAX_CANDIDATES
     })
@@ -432,4 +441,55 @@ fn a_token_and_an_authorization_header_together_are_refused_at_build() {
         SourceSpec::parse("webrtc:wss://h/?X-Amz-ClientId=a#format=kinesis#token=t#header=Authorization: Basic x")
             .unwrap();
     assert!(spec::parse(&source, &registry()).is_err());
+}
+
+#[tokio::test]
+async fn the_request_a_dialect_is_given_never_prints_the_signed_urls_secrets() {
+    let source = SourceSpec::parse(
+        "webrtc:wss://v-1.kinesisvideo.eu-west-1.amazonaws.com/?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-ClientId=a&\
+         X-Amz-Credential=AKIDSECRET%2F20261230&X-Amz-Security-Token=TOKENSECRET&X-Amz-Signature=SIGSECRET\
+         #format=kinesis",
+    )
+    .unwrap();
+    let parsed = spec::parse(&source, &registry()).unwrap();
+    let (sink, _hub, _held) = sink().await;
+    let request = DialectRequest {
+        url: parsed.url,
+        options: parsed.options,
+        config: PeerConfig::default(),
+        sink,
+        cancel: CancellationToken::new(),
+    };
+    let shown = format!("{request:?} {}", request.redacted());
+    for secret in ["AKIDSECRET", "TOKENSECRET", "SIGSECRET"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
+    assert!(shown.contains("wss://v-1.kinesisvideo") && !shown.contains("webrtc:"), "{shown}");
+}
+
+#[test]
+fn a_client_id_as_long_as_amazon_allows_is_taken() {
+    let id = "c".repeat(256);
+    let source =
+        SourceSpec::parse(&format!("webrtc:wss://h/?X-Amz-Signature=s#format=kinesis#client_id={id}")).unwrap();
+    assert_eq!(spec::parse(&source, &registry()).unwrap().options.client_id.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn a_signed_url_with_a_long_session_token_and_the_services_relays_is_taken() {
+    // A temporary credential's session token alone runs past a kilobyte, and
+    // the service's two relays each have three URLs and a long user name.
+    let token = "T".repeat(2000);
+    let server = format!(
+        r#"{{"urls":["turn:a.kinesisvideo.eu-west-1.amazonaws.com:443?transport=udp","turns:a.kinesisvideo.eu-west-1.amazonaws.com:443?transport=udp","turns:a.kinesisvideo.eu-west-1.amazonaws.com:443?transport=tcp"],"username":"{}","credential":"{}"}}"#,
+        "u".repeat(250),
+        "p".repeat(44)
+    );
+    let text = format!(
+        "webrtc:wss://v-1.kinesisvideo.eu-west-1.amazonaws.com/?X-Amz-ClientId=a&X-Amz-Security-Token={token}&\
+         X-Amz-Signature={SIGNATURE}#format=kinesis#ice_servers=[{server},{server},{server},{server}]"
+    );
+    assert!(text.len() > 4096, "{}", text.len());
+    let source = SourceSpec::parse(&text).unwrap();
+    assert_eq!(spec::parse(&source, &registry()).unwrap().options.ice_servers.len(), 4);
 }

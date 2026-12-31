@@ -383,3 +383,40 @@ fn the_password_and_the_token_are_hidden_in_every_listing_of_the_source() {
     assert!(!listed.contains("secretvalue") && !listed.contains("#token=tok"), "{listed}");
     assert!(listed.contains("cameraId=c1"), "what is not a secret stays: {listed}");
 }
+
+#[test]
+fn a_milestone_source_takes_no_redirect_to_another_host() {
+    // Every request of this dialect carries the password, the token or a TURN credential in its
+    // body, which a 307 to another host would repeat there.
+    let any = refused("webrtc:http://h/api#format=milestone#username=u#password=p#cameraId=c#redirect=any");
+    assert!(any.contains("#redirect=any"), "{any}");
+    let same = "webrtc:http://h/api#format=milestone#username=u#password=p#cameraId=c#redirect=same";
+    assert!(spec::parse(&SourceSpec::parse(same).unwrap(), &registry()).is_ok());
+}
+
+#[tokio::test]
+async fn a_renewed_token_the_gateway_could_not_take_is_offered_again_soon() {
+    let logins = Arc::new(Mutex::new(0u32));
+    let (counter, renewals) = (logins.clone(), Arc::new(Mutex::new(0u32)));
+    let server = serve(move |seen: &Seen| match (seen.method.as_str(), seen.path.as_str()) {
+        ("POST", "/api/IDP/connect/token") => {
+            let mut n = counter.lock().unwrap();
+            *n += 1;
+            token_reply(&format!("tok-{n}"), 10)
+        }
+        ("PATCH", "/api/REST/v1/WebRTC/Session/sess-1") if seen.body.contains("token") => {
+            let mut n = renewals.lock().unwrap();
+            *n += 1;
+            Reply::status(if *n == 1 { 503 } else { 200 })
+        }
+        _ => gateway()(seen),
+    })
+    .await;
+    let session = connect_to(&url(&server, "")).await.result.unwrap();
+    // Renewed 5 s in and refused; the next try is a quarter of the token's life later, not at
+    // the next renewal (past the end of the token the session holds).
+    tokio::time::sleep(Duration::from_millis(9000)).await;
+    let tokens = server.of("PATCH").iter().filter(|p| body_of(p).get("token").is_some()).count();
+    assert_eq!(tokens, 2);
+    session.close().await;
+}

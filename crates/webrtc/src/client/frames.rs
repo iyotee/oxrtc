@@ -374,9 +374,10 @@ impl Publisher {
         // Full: the oldest sound makes room (a keyframe that ends a long wait
         // must not be the unit refused).
         while (self.waiting.len() >= MAX_WAITING_FRAMES || self.waiting_bytes + unit.data.len() > MAX_WAITING_BYTES)
-            && let Some(at) = self.waiting.iter().position(|w| {
-                self.lines.iter().any(|l| l.mid == w.mid && l.kind == MediaKind::Audio)
-            })
+            && let Some(at) = self
+                .waiting
+                .iter()
+                .position(|w| self.lines.iter().any(|l| l.mid == w.mid && l.kind == MediaKind::Audio))
             && let Some(old) = self.waiting.remove(at)
         {
             self.waiting_bytes = self.waiting_bytes.saturating_sub(old.data.len());

@@ -28,7 +28,7 @@ use oxrtc_core::{BoxFuture, MediaKind, PeerConnector, PeerError, Secret, SourceS
 use url::Url;
 
 use super::dialect::{Dialect, DialectRequest, DialectSession, Signalled};
-use super::http::Http;
+use super::http::{Http, decoded};
 use super::milestone_api::{Api, Verb};
 use super::milestone_session::{Remote, Unfinished, exchange_candidates, keep_token};
 use super::milestone_wire::{
@@ -72,13 +72,9 @@ fn once<'a>(spec: &'a SourceSpec, key: &'a str) -> Result<Option<&'a str>, SpecE
     Ok(first)
 }
 
-/// A fragment value that may carry a `#` or a space as `%23` and `%20`.
-fn unescaped(text: &str) -> String {
-    String::from_utf8_lossy(&percent_encoding::percent_decode_str(text).collect::<Vec<u8>>()).into_owned()
-}
-
 fn credential(spec: &SourceSpec, key: &str) -> Result<String, SpecError> {
-    let text = once(spec, key)?.map(unescaped).filter(|t| !t.is_empty());
+    // A `#` or a space is written `%23` and `%20` in a fragment's value.
+    let text = once(spec, key)?.map(decoded).filter(|t| !t.is_empty());
     match text {
         Some(t) if t.len() <= MAX_CREDENTIAL_BYTES && !t.chars().any(char::is_control) => Ok(t),
         Some(_) => Err(invalid(format!("#{key} is at most {MAX_CREDENTIAL_BYTES} bytes with no control character"))),
@@ -100,8 +96,14 @@ fn id_of(spec: &SourceSpec, key: &str, required: bool) -> Result<Option<String>,
 fn settings_of(options: &PullOptions) -> Result<Settings, SpecError> {
     let spec = options.spec();
     match spec.fragment("redirect") {
-        None | Some("same" | "any") => {}
-        Some(_) => return Err(invalid("#redirect is same (the default) or any")),
+        None | Some("same") => {}
+        // go2rtc's client follows anywhere and sends the body again, password included.
+        Some("any") => {
+            return Err(invalid(
+                "a milestone source takes no #redirect=any: every request carries a password or a token in its body",
+            ));
+        }
+        Some(_) => return Err(invalid("#redirect is same")),
     }
     if options.token.is_some() || options.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization")) {
         return Err(invalid(

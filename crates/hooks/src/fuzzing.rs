@@ -3,8 +3,10 @@
 //! through every context, held to the invariants `docs/THREAT_MODEL.md`
 //! names. Compiled for the tests and for the fuzz crate only.
 
+use crate::config::Endpoint;
 use crate::render::Vars;
 use crate::template::{Context, Template, Var, known_names};
+use crate::translate::{Translated, translate_command};
 use crate::url::UrlTemplate;
 
 const CONTEXTS: [Context; 5] = [Context::Url, Context::Header, Context::Json, Context::Form, Context::Text];
@@ -87,6 +89,50 @@ pub fn endpoints_hold(hooks: &crate::section::HooksConfig) -> Result<(), String>
         }
         if !(1..=1024).contains(&endpoint.concurrency) || endpoint.queue == 0 || endpoint.rate_per_second == 0 {
             return Err(format!("{}: a limit out of its range", endpoint.name));
+        }
+    }
+    Ok(())
+}
+
+/// A `runOn*` value as MediaMTX's file holds it, translated (F23 HKB3, the
+/// `hook_command` target).
+///
+/// Held: never a panic; a refusal is one short line; a rule loads as an
+/// endpoint, its address renders as `http` or `https` with the same host and
+/// port whatever the values are, and no header it sends holds a control
+/// character.
+///
+/// # Errors
+/// The invariant that does not hold, with the input that broke it.
+pub fn hook_command(data: &[u8]) -> Result<(), String> {
+    let Ok(line) = std::str::from_utf8(data) else { return Ok(()) };
+    for key in ["runOnRead", "runOnDemand"] {
+        match translate_command(key, line) {
+            Translated::Unsupported(reason) => {
+                if reason.len() > 700 || reason.chars().any(char::is_control) {
+                    return Err(format!("{line:?}: a reason of {} bytes: {reason:?}", reason.len()));
+                }
+            }
+            Translated::Hook(rule) => {
+                let endpoint = Endpoint::build("fuzz", rule.endpoint).map_err(|e| format!("{line:?}: {e}"))?;
+                let mut vars = Vars::new();
+                for name in known_names() {
+                    if let Some(var) = Var::from_name(name) {
+                        vars.set(var, "a b\r\n/?#@:&=\"{}");
+                    }
+                }
+                let url = endpoint.url.render(&vars).map_err(|e| format!("{line:?}: {e}"))?;
+                let (host, port) = endpoint.url.authority();
+                if url.host() != host || url.port() != port {
+                    return Err(format!("{line:?}: the rendered address moved to {url}"));
+                }
+                for (name, value) in &endpoint.headers {
+                    if value.render(&vars).chars().any(|c| c.is_control() && c != ' ') {
+                        return Err(format!("{line:?}: the header {name} holds a control character"));
+                    }
+                }
+            }
+            Translated::Setting(_) | Translated::Dropped(_) => {}
         }
     }
     Ok(())

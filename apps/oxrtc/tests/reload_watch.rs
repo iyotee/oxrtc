@@ -205,11 +205,15 @@ async fn a_thousand_rewrites_in_ten_seconds_are_a_few_reloads() {
         let due = started + Duration::from_millis(u64::from(n + 1) * 10);
         tokio::time::sleep(due.saturating_duration_since(Instant::now())).await;
     }
+    let stormed = started.elapsed();
     // The last write names a stream no earlier one had.
     std::fs::write(&run.file, run.text(&["keep", "final"], "# done\n")).unwrap();
     run.until_stream("final").await;
     let (reloads, failed) = run.quiet().await;
-    assert_eq!(failed, 0, "no half-written file was parsed");
+    // A writer that never stops is waited for 10 s, then the file is read once as it is
+    // (`app.watch_settle_ms`): that read alone may find it half written, and is refused.
+    let as_it_was = usize::try_from(stormed.as_secs() / 10).unwrap();
+    assert!(failed <= as_it_was, "{failed} half-written files parsed in a storm of {stormed:?}");
     assert!((1..=4).contains(&reloads), "{reloads} reloads for 1000 writes");
 }
 

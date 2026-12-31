@@ -85,12 +85,8 @@ pub(crate) fn headers_of(options: &PullOptions, url: &Url) -> Result<Headers, Pe
         headers.push((name, value));
         Ok(())
     };
-    let own_authorization = options.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization"));
-    if let Some(token) = &options.token {
-        sensitive(header::AUTHORIZATION, &format!("Bearer {}", token.expose()))?;
-    } else if !url.username().is_empty() && !own_authorization {
-        let pair = format!("{}:{}", decoded(url.username()), decoded(url.password().unwrap_or_default()));
-        sensitive(header::AUTHORIZATION, &format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair)))?;
+    if let Some(authorization) = authorization_of(options, url) {
+        sensitive(header::AUTHORIZATION, &authorization)?;
     }
     for h in &options.headers {
         let name = HeaderName::from_bytes(h.name.as_bytes()).map_err(|_| invalid("a #header name"))?;
@@ -99,7 +95,22 @@ pub(crate) fn headers_of(options: &PullOptions, url: &Url) -> Result<Headers, Pe
     Ok(headers)
 }
 
+/// The `Authorization` a signalling request is sent with, over HTTP or a
+/// WebSocket: the `#token` as a bearer, else the address's user and password as
+/// `Basic` unless the operator wrote a header of that name.
+pub(crate) fn authorization_of(options: &PullOptions, url: &Url) -> Option<String> {
+    if let Some(token) = &options.token {
+        return Some(format!("Bearer {}", token.expose()));
+    }
+    let own = options.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization"));
+    if url.username().is_empty() || own {
+        return None;
+    }
+    let pair = format!("{}:{}", decoded(url.username()), decoded(url.password().unwrap_or_default()));
+    Some(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair)))
+}
+
 /// A URL's percent-encoded user or password, as the text it stands for.
-pub(crate) fn decoded(text: &str) -> String {
+fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&percent_encoding::percent_decode_str(text).collect::<Vec<u8>>()).into_owned()
 }
