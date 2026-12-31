@@ -14260,3 +14260,70 @@ than 64 times in a session's life.
   card put the microphone) is answered `a=inactive` at its port instead of port 0: Edge refused the
   whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
   that page. Every other refused line keeps port 0.
+
+## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
+
+- **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
+  Low-Latency tag, reloads once a second and finds its place by a byte search
+  for the last URI it read: a URI that repeats, or a token that changes on each
+  reload, loses it. MediaMTX 1.21.3's HLS source, measured on 2026-12-30
+  against its own Low-Latency output through a logging proxy (136 requests in
+  20 s for a picture and a sound): it asks the preload-hint part and reloads each
+  media playlist with `_HLS_skip=YES`, and never names `_HLS_msn` or
+  `_HLS_part`.
+- **Identity**: a segment is its media sequence number, a part is that and its
+  place in the segment. The URI is never an identity: MediaMTX 1.21.3 lists
+  `gap.mp4` six times in the first playlist after a start.
+- **Restart** (`Event::Reset`): the end of the playlist goes back and what is
+  listed is not what was held; or the same numbers carry program dates further
+  apart than the target duration (counted forward from the last written one);
+  or every overlapping name changed and some duration did (a token in a path
+  keeps the name and the duration: no reset). An older copy that agrees with
+  what is held (a cache) is ignored (`stale`) twice; the third is a restart.
+- **Missed**: a playlist that begins past what was held says how many segments
+  left unseen. A discontinuity sequence number that rose without its tag is a
+  discontinuity at the next segment.
+- **Delta updates**: the skipped segments, their map, keys and bitrate come
+  from what is held, and date ranges are merged by id. A delta that skips what
+  is not held, or leaves a byte-range offset to a skipped segment, changes
+  nothing and is refused (`CannotCover`, `DeltaRange`): the engine reloads in
+  full. `_HLS_skip` is asked only while the copy held is younger than half of
+  `CAN-SKIP-UNTIL` (RFC 8216bis); MediaMTX asks it always.
+- **The next reload**: `CAN-BLOCK-RELOAD=YES` is used as RFC 8216bis describes
+  it (`_HLS_msn`, `_HLS_part`: the part not yet listed; segment `MSN+1`, part 0,
+  once the open segment has no room for another part), and the preload hint is
+  exposed to the engine, which may request it as MediaMTX does (HSEN5).
+- **The live edge**: `HOLD-BACK`, else three target durations; with parts
+  `PART-HOLD-BACK`, else three part targets. The join point is the newest
+  independent part (or segment start) at least that far from the end; a gap is
+  never one.
+- **Bounds**: a window holds what the playlist lists, at most 100 000 segments
+  and 100 000 parts; a media sequence number above `u64::MAX / 2` is refused, so
+  numbers never repeat.
+- **Proof**: traces polled every 100 ms from MediaMTX 1.21.3 (Low-Latency fMP4
+  with its delta updates, MPEG-TS, both across a restart of the server), oxrtc's
+  own Low-Latency session, go2rtc 1.9.15 and FFmpeg 8.0.1's event playlist
+  (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
+  every listed segment and part comes exactly once, from any split of a trace
+  into reloads, and the delta updates give what the full playlists give.
+
+## D263 - MediaMTX's `curl` and `wget` hook lines are sent as web requests, never run (F23 HKB3, 2026-12-30)
+
+MediaMTX 1.21.3 runs the value of a `runOn*` key: `shellquote.Split`, `os.Expand` on each word,
+`exec` (`internal/externalcmd`); its documentation's samples are `curl` lines, one process per
+event, no timeout, no retry. go2rtc 1.9.15 has no hook. Measured on the binary: `runOnRead: curl
+-s "http://h/hook?path=$MTX_PATH&type=$MTX_READER_TYPE&id=$MTX_READER_ID"` on an FFmpeg RTSP
+reader sends `GET /hook?path=cam1&type=rtspSession&id=<uuid>`.
+
+Decision: oxrtc reads such a line as MediaMTX does and sends the request it describes
+(`hooks.streams.<name>.on_*`, and `oxrtc_hooks::translate::translate_command` for an importer).
+A fixed list of options is carried over (`docs/HOOKS.md`); everything else is refused at load with
+the reason and no argument, because an option silently dropped would change what is sent or how.
+An empty line is a hook not set. No program is started, so there is no shell to abuse and no
+process per event.
+
+Same or better: a migrated line sends the same method, address, headers and data (compared with
+the real `curl` on nine lines and with MediaMTX itself, `crates/hooks/tests/translate_real.rs`),
+and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a line that starts
+a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
+is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.

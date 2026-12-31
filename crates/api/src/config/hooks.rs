@@ -215,7 +215,7 @@ fn stream_hooks(value: &Value, warnings: &mut Vec<String>) -> Result<Vec<Endpoin
             }
         }
         out.extend(
-            sugar::compile(stream, &hooks)
+            sugar::compile(stream, &hooks, warnings)
                 .map_err(|e| ConfigError::Invalid(format!("hooks.{}: {}", e.key, e.reason)))?,
         );
     }

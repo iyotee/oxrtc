@@ -12,3 +12,4 @@ fuzz/seeds/mp4_scan/* binary
 fuzz/seeds/depacketize/* binary
 fuzz/seeds/rfc4571_stream/* binary
 fuzz/seeds/hls_target/* binary
+fuzz/seeds/hls_window/* binary

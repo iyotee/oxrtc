@@ -173,8 +173,12 @@ async fn a_publisher_that_never_connects_gives_the_stream_back() {
     let ingest = ingest_of(&hub, true);
     let quick = PublishConfig { handshake_timeout: Duration::from_millis(400), ..PublishConfig::default() };
     let server = whip_server(quick, 4).await;
-    let client = publish(&server, &ingest, "cam").await.unwrap();
-    client.vanish().await;
+    // An offer whose camera never says a word: one that vanishes after the answer may have
+    // connected first, and then has the silence bound of a connected session (30 s).
+    let offered = common::publisher::offerer(camera(), &[RtcKind::Video]).await;
+    let request = oxrtc_core::PublishRequest { protocol: "whip", path: "cam", peer: offered.local, credentials: None };
+    server.accept_publisher(&ingest, &request, &offered.sdp, None).await.unwrap();
+    assert_eq!(server.publisher_count(), 1);
     assert!(eventually(Duration::from_secs(5), || server.publisher_count() == 0 && hub.get("cam").is_none()).await);
     assert_eq!(server.publisher_count(), 0, "the handshake bound ended the session");
     assert!(ingest.publishers().is_empty());

@@ -46,6 +46,8 @@ mod write_ll;
 pub mod fuzzing;
 #[cfg(test)]
 mod fuzzing_tests;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing_window;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

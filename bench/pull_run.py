@@ -83,6 +83,15 @@ def finish(record: dict, relay: Impaired) -> None:
         record["error"] = "the media did not cross the impairment relay: this run says nothing about loss"
 
 
+def read_at(data: dict, raw: dict) -> float | None:
+    """When an impaired run's readings were taken (the probe's launch plus its seconds), or None: a viewer still
+    frozen then is in its longest wait, and only the loss rows ask (other scenarios let viewers leave early)."""
+    launched, seconds = raw.get("launchedAt"), raw.get("seconds")
+    if not pull_keys.impair(data) or launched is None or seconds is None:
+        return None
+    return launched + 1000 * seconds
+
+
 def cameras(data: dict, server_cls, cam_server, count: int, port: int | None = None) -> list[Camera]:
     """Camera N as the contender sees it: the source lines it pulls the camera server's WebRTC with (at `port`, the
     impairment proxy's, when there is one)."""
