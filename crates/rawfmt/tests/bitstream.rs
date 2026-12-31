@@ -261,15 +261,10 @@ async fn a_stream_joined_in_the_middle_of_a_gop_starts_at_its_next_keyframe() {
     assert!(packets >= joined.frames.len());
 }
 
-async fn free_port() -> u16 {
-    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    socket.local_addr().unwrap().port()
-}
-
 /// A pump on a real TCP socket FFmpeg serves, reading the stream with the real
 /// reader: what the hub's consumer receives.
 async fn pumped(ffmpeg: &Path, args: &[&str], format: Format) -> (Vec<(i64, bool)>, Duration, Result<(), SourceError>) {
-    let port = free_port().await;
+    let port = common::free_port();
     let url = format!("tcp://127.0.0.1:{port}?listen=1");
     let mut all = vec!["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", VIDEO];
     all.extend_from_slice(args);

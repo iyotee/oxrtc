@@ -123,15 +123,10 @@ async fn what_ffmpeg_writes_that_is_not_a_camera_stream_is_refused_and_named() {
     assert!(refused >= 5, "only {refused} files were made");
 }
 
-async fn free_port() -> u16 {
-    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    socket.local_addr().unwrap().port()
-}
-
 /// A pump on a real TCP socket served by FFmpeg, sniffing, with a stub reader.
 async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt::PumpStats, Result<(), SourceError>) {
     let ffmpeg = ffmpeg().unwrap();
-    let port = free_port().await;
+    let port = common::free_port();
     let url = format!("tcp://127.0.0.1:{port}?listen=1");
     let mut all = vec!["-hide_banner", "-loglevel", "error"];
     all.extend_from_slice(args);
