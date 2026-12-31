@@ -67,7 +67,7 @@ async fn a_source_built_before_the_probe_is_refused_when_it_runs() {
     let refused = driver("ffmpeg:rtsp://192.0.2.10/live#video=h264").arguments("", None).await.unwrap_err();
     assert!(matches!(&refused, SourceError::Unsupported(why) if why.contains("libx264")), "{refused:?}");
     assert!(!refused.is_retryable(), "asking again gets the same answer");
-    let args = driver("ffmpeg:rtsp://192.0.2.10/live#video=mjpeg").arguments("", None).await.unwrap();
+    let (args, _) = driver("ffmpeg:rtsp://192.0.2.10/live#video=mjpeg").arguments("", None).await.unwrap();
     assert!(args.windows(2).any(|pair| pair == ["-c:v", "mjpeg"]), "{args:?}");
 }
 

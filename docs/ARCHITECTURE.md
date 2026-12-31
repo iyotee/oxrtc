@@ -2787,6 +2787,21 @@ and nothing else of the file system opens. Proven on a Linux kernel with
 Landlock by `oxrtc-exec`'s `a_named_device_...` tests and by a real FFmpeg
 refused a file its plan does not name (`confine_tests.rs`).
 
+A hardware engine needs the GPU (`crates/ffmpeg/src/hardware/access.rs`): a
+probe of an engine, and a run of a source on it, also get its device nodes
+(`/dev/dri` for vaapi, qsv and amf; `/dev/nvidia*` for cuda; `/dev/dxg` of a
+Windows Subsystem for Linux; `/dev/video*` and `/dev/media*` for v4l2m2m;
+`/dev/mpp_service`, `/dev/rga`, `/dev/dri`, `/dev/dma_heap` for rkmpp), `/sys`
+and the driver's own files to read, and, for v4l2m2m and rkmpp, `/dev` to list
+and not to read (`--list`: FFmpeg looks for `video*` there). Every other
+FFmpeg keeps the sandbox above. FFmpeg's environment also keeps
+`CUDA_VISIBLE_DEVICES`, `LIBVA_DRIVER_NAME` and `LIBVA_DRIVERS_PATH` (the
+last one's directories readable). Without this every engine failed on Linux
+under `oxrtc-exec` (measured on WSL's NVENC: "No device available for
+decoder: device type cuda"). Proven with that GPU; VA-API, V4L2 M2M and RKMPP
+are not proven on a board, and the user must still be in the `video` or
+`render` group (a container: `--gpus` or `--device /dev/dri`), as for go2rtc.
+
 `PR_SET_PDEATHSIG` fires when the *thread* that started the process ends,
 not the process (prctl(2)). Every FFmpeg is therefore started from one
 thread that never ends (`crates/ffmpeg/src/spawner.rs`), on every platform,
