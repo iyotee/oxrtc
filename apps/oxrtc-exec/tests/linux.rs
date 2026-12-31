@@ -213,7 +213,9 @@ fn a_listed_directory_is_listed_and_nothing_in_it_is_opened() {
         eprintln!("NOTE: no Landlock on this kernel, the list grant is not checked");
         return;
     }
-    let script = "for f in /dev/*; do echo \"$f\"; done; cat /dev/kmsg >/dev/null";
+    // `/dev/zero` is there in a container too (`/dev/kmsg` is not), and anyone
+    // may read it: the refusal is the sandbox's, not the file mode's.
+    let script = "for f in /dev/*; do echo \"$f\"; done; : < /dev/zero";
     let (denied, _) = confined(&[], script);
     assert!(!denied.contains("/dev/zero"), "an unlisted directory was listed: {denied:?}");
     let (listed, said) = confined(&["--list", "/dev"], script);
