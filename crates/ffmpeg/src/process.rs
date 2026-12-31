@@ -13,12 +13,23 @@ use tokio::process::{Child, Command};
 
 use crate::FfmpegConfig;
 use crate::confine::Confinement;
+use crate::hardware::Engine;
 
 /// Environment variables FFmpeg is given; everything else is cleared, so the
 /// child never sees our secrets. `PATH` resolves a bare `ffmpeg`; Windows needs
 /// `SystemRoot` for its socket and crypto libraries; a portable build may need
-/// its library path.
-const KEPT_ENV: [&str; 5] = ["PATH", "SystemRoot", "windir", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"];
+/// its library path; the last three choose the GPU and its driver.
+const KEPT_ENV: [&str; 8] = [
+    "PATH",
+    "SystemRoot",
+    "windir",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    // Which GPU and which VA-API driver (`#hardware`).
+    "CUDA_VISIBLE_DEVICES",
+    "LIBVA_DRIVER_NAME",
+    "LIBVA_DRIVERS_PATH",
+];
 
 /// Longest error line kept; the rest is cut.
 const MAX_LINE: usize = 512;
@@ -40,11 +51,14 @@ pub(crate) struct Launch {
     read: Vec<PathBuf>,
     /// Device nodes a confined FFmpeg may open (F16 FFIN3).
     devices: Vec<PathBuf>,
+    /// Directories a confined FFmpeg may list (`#hardware=v4l2m2m`).
+    list: Vec<PathBuf>,
 }
 
 impl Launch {
     pub(crate) fn new(config: &FfmpegConfig) -> Self {
-        Self { bin: config.bin.clone(), confine: config.confine.clone(), read: Vec::new(), devices: Vec::new() }
+        let (bin, confine) = (config.bin.clone(), config.confine.clone());
+        Self { bin, confine, read: Vec::new(), devices: Vec::new(), list: Vec::new() }
     }
 
     /// The same launch, its confined FFmpeg also allowed to read `path`.
@@ -60,6 +74,15 @@ impl Launch {
         let mut launch = self.clone();
         launch.read.extend_from_slice(reads);
         launch.devices.extend_from_slice(devices);
+        launch
+    }
+
+    /// The same launch, its confined FFmpeg also allowed to use `engine`'s
+    /// device ([`crate::hardware::access`]); unchanged for software.
+    pub(crate) fn for_engine(&self, engine: Engine) -> Self {
+        let access = crate::hardware::access::of(engine);
+        let mut launch = self.allowing(&access.read, &access.devices);
+        launch.list.extend(access.list);
         launch
     }
 }
@@ -91,7 +114,7 @@ pub(crate) fn command_with(
     let bin = launch.bin.clone();
     let mut command = match &launch.confine {
         Some(confine) => {
-            let (wrapper, argv) = confine.wrap_access(&bin, args, &env, &launch.read, &launch.devices);
+            let (wrapper, argv) = confine.wrap_access(&bin, args, &env, &launch.read, &launch.devices, &launch.list);
             let mut command = Command::new(wrapper);
             command.args(argv);
             command
@@ -431,7 +454,8 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        let launch = Launch { bin: bin.to_owned(), confine: None, read: Vec::new(), devices: Vec::new() };
+        let launch =
+            Launch { bin: bin.to_owned(), confine: None, read: Vec::new(), devices: Vec::new(), list: Vec::new() };
         let process = spawn(command(&launch, &args, Stdio::null(), Stdio::null()), bin).await.unwrap();
         let (mut socket, _) =
             tokio::time::timeout(Duration::from_secs(20), listener.accept()).await.expect("never connected").unwrap();

@@ -111,6 +111,6 @@ pub(crate) fn authorization_of(options: &PullOptions, url: &Url) -> Option<Strin
 }
 
 /// A URL's percent-encoded user or password, as the text it stands for.
-fn decoded(text: &str) -> String {
+pub(crate) fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&percent_encoding::percent_decode_str(text).collect::<Vec<u8>>()).into_owned()
 }
