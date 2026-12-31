@@ -9,6 +9,7 @@ use tokio::io::AsyncReadExt;
 
 use oxrtc_core::BoxFuture;
 
+use super::Engine;
 use crate::process::{Launch, command, spawn_as};
 
 /// Longest reason kept for an engine that failed.
@@ -41,8 +42,9 @@ impl Outcome {
 
 /// What the prober needs from FFmpeg; the tests put a script in its place.
 pub(crate) trait Runner: Send + Sync + 'static {
-    /// One probe: FFmpeg with `args`, killed after `limit`.
-    fn run(&self, args: Vec<String>, limit: Duration) -> BoxFuture<'_, Outcome>;
+    /// One probe: FFmpeg with `args`, allowed `engine`'s device, killed after
+    /// `limit`.
+    fn run(&self, engine: Engine, args: Vec<String>, limit: Duration) -> BoxFuture<'_, Outcome>;
 
     /// The names of the encoders this FFmpeg has, `None` when it cannot say.
     fn encoders(&self, limit: Duration) -> BoxFuture<'_, Option<BTreeSet<String>>>;
@@ -52,8 +54,8 @@ pub(crate) trait Runner: Send + Sync + 'static {
 pub(crate) struct Ffmpeg(pub(crate) Launch);
 
 impl Runner for Ffmpeg {
-    fn run(&self, args: Vec<String>, limit: Duration) -> BoxFuture<'_, Outcome> {
-        Box::pin(async move { run_process(&self.0, &args, limit).await })
+    fn run(&self, engine: Engine, args: Vec<String>, limit: Duration) -> BoxFuture<'_, Outcome> {
+        Box::pin(async move { run_process(&self.0.for_engine(engine), &args, limit).await })
     }
 
     fn encoders(&self, limit: Duration) -> BoxFuture<'_, Option<BTreeSet<String>>> {

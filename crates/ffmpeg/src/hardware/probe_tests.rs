@@ -31,7 +31,7 @@ impl Drop for Running<'_> {
 }
 
 impl Runner for Arc<Fake> {
-    fn run(&self, args: Vec<String>, _limit: Duration) -> BoxFuture<'_, Outcome> {
+    fn run(&self, _: Engine, args: Vec<String>, _limit: Duration) -> BoxFuture<'_, Outcome> {
         Box::pin(async move {
             self.runs.fetch_add(1, Ordering::SeqCst);
             let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
@@ -314,4 +314,32 @@ fn a_probe_that_was_killed_is_asked_again_soon() {
     assert!(!aged(vec![row(false)], TTL.as_secs() + 1).fresh(TTL));
     // A short life stays short.
     assert!(!aged(vec![row(true)], 2).fresh(Duration::from_secs(1)));
+}
+
+/// A source's run is ended at its start timeout while the probe still runs:
+/// the probe goes on, and the next attempt reads its answer.
+#[tokio::test]
+async fn a_run_ended_while_probing_leaves_the_answer_to_the_next() {
+    let fake = Fake { delay: Duration::from_millis(300), ..works(&["h264_nvenc"]) };
+    let (probe, fake) = probe_of(fake, Platform::LinuxX86, hour());
+    let ended = tokio::time::timeout(Duration::from_millis(50), probe.auto_engine(Codec::H264)).await;
+    assert!(ended.is_err(), "the run was ended first: {ended:?}");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(probe.auto_engine(Codec::H264).await, Engine::Cuda);
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 1, "probed once");
+}
+
+/// `GET /api/ffmpeg/hardware` probing the whole table does not hold up a
+/// source that starts meanwhile.
+#[tokio::test]
+async fn the_automatic_engine_does_not_wait_for_a_table_being_probed() {
+    let fake = Fake { delay: Duration::from_millis(500), ..works(&["h264_nvenc"]) };
+    let (probe, _) = probe_of(fake, Platform::Windows, hour());
+    let other = probe.clone();
+    let table = tokio::spawn(async move { other.rows(true).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // The table takes six rounds of 500 ms; the pick takes one.
+    let picked = tokio::time::timeout(Duration::from_millis(1500), probe.auto_engine(Codec::H264)).await;
+    assert_eq!(picked, Ok(Engine::Cuda));
+    table.await.unwrap();
 }
