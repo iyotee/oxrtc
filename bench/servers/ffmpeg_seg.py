@@ -76,5 +76,9 @@ class Go2rtcFfmpeg(Go2rtc):
     def record_pids(self) -> list[int]:
         return [w.pid for w in self._writers if w.popen is not None and w.alive()]
 
+    @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        return f"the {cls.name} adapter has no HLS source"
+
 
 ADAPTER = Go2rtcFfmpeg

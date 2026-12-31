@@ -136,8 +136,22 @@ class Go2rtc(Server):
 
     @staticmethod
     def source_line(url: str) -> str:
-        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one is written as is."""
-        return url if url.startswith(("webrtc:", "hass:", "onvif:")) else f"{url}#timeout=15"
+        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one, or an HLS
+        playlist, is written as is."""
+        if url.startswith(("webrtc:", "hass:", "onvif:")) or url.split("?", 1)[0].endswith(".m3u8"):
+            return url
+        return f"{url}#timeout=15"
+
+    @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        """go2rtc 1.9.15's own HLS reader (internal/hls, pkg/hls: COMPATIBILITY.md, 'HLS as a source on the
+        references'): MPEG-TS segments only, no key."""
+        if spec["segment"] != "mpegts":
+            return ("unsupported by the reference: go2rtc 1.9.15's HLS reader hands every segment to its MPEG-TS "
+                    "probe (fMP4 and Low-Latency segments are refused: 'mpegts: wrong sync byte')")
+        if spec["encrypted"]:
+            return "unsupported by the reference: go2rtc 1.9.15's HLS reader has no EXT-X-KEY handling"
+        return None
 
     # -- ONVIF (onvif_keys.py): go2rtc 1.9.15 has the source, the device on its API port and a discovery client; oxrtc
     # answers the same URLs (D1) and adds a responder.

@@ -668,13 +668,14 @@ def main(argv: list[str] | None = None) -> int:
     real_runs, syn_runs = load(ns.real), load(ns.synthetic)
     real, syn = by_scenario(real_runs), by_scenario(syn_runs)
     import family_rows  # imported here: they import this module
+    import hls_rows
     import ingest_rows
 
     real_rows = rows_real(real)
     import run as runner
 
     syn_rows = (rows_synthetic(syn) + family_rows.rows_families(syn) + ingest_rows.rows(syn)
-                + rec_rows.rows(syn, sys.modules[__name__]))
+                + rec_rows.rows(syn, sys.modules[__name__]) + hls_rows.rows(syn, sys.modules[__name__]))
     unsupported = {**family_rows.unsupported_cells(syn), **ingest_rows.unsupported_cells(syn),
                    **shim_rows.unsupported_cells(syn, runner.adapter, CONTENDERS),
                    **rec_rows.unsupported_cells(syn, runner.adapter)}
