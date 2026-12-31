@@ -87,6 +87,8 @@ async fn the_page_on_its_own_listener_tells_the_truth_about_a_server_with_reader
         if sample(&page, "oxrtc_stream_ready{stream=\"cam\"") == Some(1.0)
             && sample(&page, "oxrtc_consumers{kind=\"rtsp\"").is_some_and(|n| n >= 3.0)
             && sample(&page, "oxrtc_consumers{kind=\"mp4\"").is_some_and(|n| n >= 1.0)
+            // A reader is attached before its first packet leaves.
+            && sample(&page, "paths_outbound_bytes{name=\"cam\"").is_some_and(|n| n > 0.0)
         {
             break page;
         }
