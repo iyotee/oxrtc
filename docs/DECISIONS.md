@@ -13414,6 +13414,19 @@ better than MediaMTX, which refuses a camera's direction attribute and every qui
 against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
 secure profile named and dropped).
 
+**Review (2026-12-31).** Two defects. A media whose codec is carried but whose description no depacketizer can read
+(AAC without its `config=`, H.264 on another clock than 90000) was dropped without being named: alone it was a `415`
+whose body said `unsupported: ` and nothing, beside another it went silently. It is now named as the other refused medias
+are (`what_cannot_be_carried_is_a_415_...` failed before). A second `RECORD` published the same tracks again and so
+emptied the keyframe cache; it is now answered and does nothing
+(`a_second_record_is_answered_and_keeps_what_a_new_reader_starts_from` failed before). Proven on the release build with
+FFmpeg 8.0.1 publishing and headless Edge 157 reading over WHEP: H.264 relayed; H.265, Motion JPEG, MPEG-4 and MPEG-2
+video transcoded to H.264 and decoded; Opus, A-law and mu-law heard; two video tracks and video with two sounds
+accepted. AAC, L16 and MPEG audio published alone have no WebRTC picture or sound (`400 codecs not matched`, go2rtc's
+answer without an `#audio=` source). G.722 is still refused with a `415` until F30 AUD2 has its payloader, where go2rtc
+and MediaMTX carry it: that row is behind until then.
+
+
 ## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
 
 F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,

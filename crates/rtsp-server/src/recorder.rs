@@ -15,29 +15,13 @@ use crate::Shared;
 use crate::conn::{Reply, Req, is_loopback, target};
 use crate::publish::PUBLISH_PREFIX;
 use crate::recorder_dating::Dating;
+use crate::recorder_tracks::{Track, find, tracks_of};
 use crate::recorder_udp::{PublisherLeg, SILENCE};
-use crate::sdp::{Announced, Announcement, Medium, parse_announce_report};
+use crate::sdp::parse_announce_report;
 use crate::transport::{self, LowerTransport, Role};
 use crate::udp::{Datagram, SenderInfo};
 use crate::wire::reply;
-use oxrtc_depacketize::{Depacketized, TrackDepacketizer};
-
-/// A media of the announcement.
-pub(crate) struct Track {
-    /// Its `a=control`, which names it in a `SETUP`.
-    pub(crate) control: Option<String>,
-    /// How it is carried; `None` for a media this server does not carry,
-    /// whose `SETUP` is answered and whose data is dropped.
-    pub(crate) carried: Option<Carried>,
-    /// Interleaved RTP and RTCP channels, once set up.
-    pub(crate) channels: Option<(u8, u8)>,
-}
-
-/// What a carried media needs to become frames.
-pub(crate) struct Carried {
-    pub(crate) announced: Announced,
-    pub(crate) depacketizer: TrackDepacketizer,
-}
+use oxrtc_depacketize::Depacketized;
 
 /// A publishing session.
 pub(crate) struct Recorder {
@@ -92,38 +76,6 @@ impl Drop for Recorder {
     }
 }
 
-/// The medias of an announced SDP as tracks to set up, in the order the SDP
-/// listed them. A media whose depacketizer cannot be built is one that is
-/// not carried.
-pub(crate) fn tracks_of(announcement: Announcement, max_frame_bytes: usize) -> Vec<Track> {
-    announcement
-        .media
-        .into_iter()
-        .map(|medium| match medium {
-            Medium::Carried(announced) => {
-                let control = announced.control.clone();
-                let depacketizer =
-                    TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, max_frame_bytes).ok();
-                Track {
-                    control,
-                    carried: depacketizer.map(|depacketizer| Carried { announced, depacketizer }),
-                    channels: None,
-                }
-            }
-            Medium::Skipped(skipped) => Track { control: skipped.control, carried: None, channels: None },
-        })
-        .collect()
-}
-
-/// The path of a URL, without its scheme, authority, query and outer slashes
-/// (`rtsp://h:554/live/trackID=1?x=1` is `live/trackID=1`); a bare path is
-/// itself.
-fn url_path(url: &str) -> &str {
-    let url = url.split(['?', '#']).next().unwrap_or(url);
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest.split_once('/').map_or("", |(_, path)| path));
-    rest.trim_matches('/')
-}
-
 impl Recorder {
     /// A session with its tracks and nothing held yet.
     pub(crate) fn new(tracks: Vec<Track>, ended: CancellationToken, owns_ended: bool, wait: Duration) -> Self {
@@ -163,7 +115,7 @@ impl Recorder {
             tracing::debug!(%error, "rtsp: refused announce");
             fail(StatusCode::BadRequest)
         })?;
-        let tracks = tracks_of(announcement, limits.max_frame_bytes);
+        let (tracks, _) = tracks_of(announcement, limits.max_frame_bytes);
         if !tracks.iter().any(|track| track.carried.is_some()) {
             return Err(fail(StatusCode::UnsupportedMediaType));
         }
@@ -187,24 +139,6 @@ impl Recorder {
     /// How long it may stay silent, when it said.
     pub(crate) fn idle(&self) -> Option<Duration> {
         self.idle
-    }
-
-    fn find(&self, uri: &str) -> Option<usize> {
-        let wanted = url_path(uri);
-        let controls = || self.tracks.iter().enumerate().filter_map(|(i, t)| Some((i, t.control.as_deref()?)));
-        // The whole control, absolute or relative, then its last segment (an
-        // encoder that wrote its own address in an absolute control is behind
-        // another one by the time it reaches us), then the first media not
-        // yet set up (no control at all: the URL itself, in order).
-        let whole = controls().find(|(_, c)| {
-            let c = if c.contains("://") || c.starts_with('/') { url_path(c) } else { c.trim_matches('/') };
-            !c.is_empty() && (wanted == c || wanted.ends_with(&format!("/{c}")))
-        });
-        let last = || {
-            let tail = wanted.rsplit('/').next().filter(|t| !t.is_empty())?;
-            controls().find(|(_, c)| url_path(c).rsplit('/').next() == Some(tail))
-        };
-        whole.or_else(last).map(|(i, _)| i).or_else(|| self.tracks.iter().position(|t| t.channels.is_none()))
     }
 
     pub(crate) fn setup(&mut self, request: &Req, session: &str, shared: &Shared, ip: IpAddr) -> Reply {
@@ -232,7 +166,7 @@ impl Recorder {
             return fail(StatusCode::BadRequest);
         }
         let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
-        let Some(index) = self.find(&uri) else { return fail(StatusCode::NotFound) };
+        let Some(index) = find(&self.tracks, &uri) else { return fail(StatusCode::NotFound) };
         // A track is set up once.
         if self.tracks.get(index).is_some_and(|t| t.channels.is_some()) {
             return fail(StatusCode::BadRequest);
@@ -274,6 +208,12 @@ impl Recorder {
 
     pub(crate) fn record(&mut self, request: &Req, session: &str) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
+        // Already recording: the answer again, and nothing redone. A second
+        // `set_tracks` would tell every reader its tracks changed and empty
+        // the keyframe cache.
+        if self.recording {
+            return reply(request, StatusCode::Ok).header(SESSION, session).build(Vec::new());
+        }
         // Something carried must be set up: a publication of media nobody carries is nothing.
         if self.published.is_empty() {
             return fail(StatusCode::MethodNotValidInThisState);
