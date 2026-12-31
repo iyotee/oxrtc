@@ -15,6 +15,18 @@ use crate::secrets::{Within, extra_secret_keys, redact_ambiguous, redact_secret_
 /// Longest accepted source string.
 pub const MAX_SPEC_LEN: usize = 4096;
 
+/// Longest accepted `webrtc:` source: a signed signalling URL (Amazon Kinesis'
+/// carries a session token of a kilobyte or more) with the service's TURN
+/// servers in `#ice_servers=` does not fit in [`MAX_SPEC_LEN`], and go2rtc takes
+/// any length.
+pub const MAX_WEBRTC_SPEC_LEN: usize = 16 * 1024;
+
+/// The longest source accepted for `raw`, by its scheme.
+pub fn max_spec_len(raw: &str) -> usize {
+    let webrtc = raw.trim_start().get(..7).is_some_and(|head| head.eq_ignore_ascii_case("webrtc:"));
+    if webrtc { MAX_WEBRTC_SPEC_LEN } else { MAX_SPEC_LEN }
+}
+
 /// Longest `#timeout=N` accepted, in seconds.
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
 
@@ -45,8 +57,9 @@ impl SourceSpec {
         if raw.is_empty() {
             return Err(SpecError::Empty);
         }
-        if raw.len() > MAX_SPEC_LEN {
-            return Err(SpecError::TooLong(MAX_SPEC_LEN));
+        let longest = max_spec_len(raw);
+        if raw.len() > longest {
+            return Err(SpecError::TooLong(longest));
         }
         if raw.chars().any(char::is_control) {
             return Err(SpecError::ControlCharacter);
@@ -318,6 +331,17 @@ mod tests {
         assert_eq!(SourceSpec::parse("1rtsp://x"), Err(SpecError::BadScheme));
         assert_eq!(SourceSpec::parse("rtsp://x\r\nHost: evil"), Err(SpecError::ControlCharacter));
         assert_eq!(SourceSpec::parse(&format!("rtsp://{}", "a".repeat(5000))), Err(SpecError::TooLong(MAX_SPEC_LEN)));
+    }
+
+    #[test]
+    fn a_webrtc_source_holds_a_signed_url_but_stays_bounded() {
+        let long = format!("WebRTC:wss://h/?X-Amz-Security-Token={}", "a".repeat(8000));
+        assert!(SourceSpec::parse(&long).is_ok());
+        let longer = format!("webrtc:wss://h/{}", "a".repeat(MAX_WEBRTC_SPEC_LEN));
+        assert_eq!(SourceSpec::parse(&longer), Err(SpecError::TooLong(MAX_WEBRTC_SPEC_LEN)));
+        // No other scheme gets the longer bound, whatever it names.
+        let other = format!("ffmpeg:webrtc:{}", "a".repeat(MAX_SPEC_LEN));
+        assert_eq!(SourceSpec::parse(&other), Err(SpecError::TooLong(MAX_SPEC_LEN)));
     }
 
     #[test]

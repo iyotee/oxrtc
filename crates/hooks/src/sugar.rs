@@ -2,16 +2,18 @@
 //! request, compiled into endpoints of their own.
 //!
 //! MediaMTX (1.21.3) runs a command per hook (`runOnRead: curl ...`); oxrtc
-//! never runs one (CLAUDE.md: no shell), so a value here is an address, in
-//! which MediaMTX's variables (`$MTX_PATH`...) work, and the request is the
-//! signed envelope POSTed as JSON. A value that is a command is refused with
-//! a message that says what to write instead. The hooks that start or stop a
+//! never runs one (no shell). A value here is either an address, in which
+//! MediaMTX's variables (`$MTX_PATH`...) work and to which the signed
+//! envelope is POSTed as JSON, or MediaMTX's own `curl` or `wget` line, sent
+//! as the request that line describes ([`crate::translate`]). Every other
+//! command is refused with a message that says what to write instead. The hooks that start or stop a
 //! source on demand (`runOnDemand`, `runOnUnDemand`) are gate hooks, a
 //! different mechanism (`docs/HOOKS.md`, "Gate hooks"), and are refused here
 //! rather than taken for a notification.
 
 use crate::config::{ConfigError, Endpoint, MAX_URLS_PER_HOOK, RawEndpoint};
 use crate::mediamtx::{self, HookRow, Scope};
+use crate::translate::{Translated, translate_command};
 
 /// oxrtc's spelling of each MediaMTX hook, and MediaMTX's deprecated names.
 const SNAKE: &[(&str, &str)] = &[
@@ -55,17 +57,9 @@ pub fn notification_keys() -> Vec<&'static str> {
 }
 
 /// The hook a key names, in either spelling.
-fn row_of(key: &str) -> Option<&'static HookRow> {
+pub(crate) fn row_of(key: &str) -> Option<&'static HookRow> {
     let camel = SNAKE.iter().find(|(snake, _)| *snake == key).map_or(key, |(_, camel)| *camel);
     mediamtx::by_hook(camel)
-}
-
-/// The first word of a command, when it is short and holds nothing that could
-/// be part of an address or a credential.
-fn first_word(value: &str) -> Option<&str> {
-    let word = value.split_whitespace().next()?;
-    (word.len() <= 24 && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')))
-        .then_some(word)
 }
 
 fn is_address(value: &str) -> bool {
@@ -79,7 +73,11 @@ fn is_address(value: &str) -> bool {
 /// # Errors
 /// A hook that is a command, a gate, a server-wide hook or named twice, and an
 /// address a [`Endpoint`] refuses; the error names the key and never the value.
-pub fn compile(stream: &str, hooks: &[(String, Vec<String>)]) -> Result<Vec<Endpoint>, ConfigError> {
+pub fn compile(
+    stream: &str,
+    hooks: &[(String, Vec<String>)],
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Endpoint>, ConfigError> {
     let mut seen: Vec<&'static str> = Vec::new();
     let mut out = Vec::new();
     for (key, values) in hooks {
@@ -112,23 +110,28 @@ pub fn compile(stream: &str, hooks: &[(String, Vec<String>)]) -> Result<Vec<Endp
             return Err(err(format!("at most {MAX_URLS_PER_HOOK} addresses")));
         }
         for (index, value) in values.iter().enumerate() {
-            if !is_address(value) {
-                let word = first_word(value).map_or(String::new(), |w| format!(" (first word: {w})"));
-                return Err(err(format!(
-                    "a command{word} is not a web hook: command hooks are not built (CLAUDE.md); \
-                     write the http:// or https:// address of a web hook (docs/HOOKS.md)"
-                )));
-            }
+            let raw = if is_address(value) {
+                RawEndpoint { url: Some(value.clone()), ..RawEndpoint::default() }
+            } else {
+                match translate_command(row.hook, value) {
+                    Translated::Hook(rule) => {
+                        warnings.extend(rule.notes.iter().map(|note| format!("hooks.{at}: {note}")));
+                        rule.endpoint
+                    }
+                    Translated::Unsupported(reason) => return Err(err(reason)),
+                    // An empty value is a hook that is not set.
+                    Translated::Dropped(_) | Translated::Setting(_) => continue,
+                }
+            };
             let name = if values.len() == 1 {
                 format!("{stream}.{}", row.hook)
             } else {
                 format!("{stream}.{}#{}", row.hook, index + 1)
             };
             let raw = RawEndpoint {
-                url: Some(value.clone()),
                 events: Some(vec![row.kind.name().to_owned()]),
                 streams: Some(vec![stream.to_owned()]),
-                ..RawEndpoint::default()
+                ..raw
             };
             let mut endpoint = Endpoint::build(&name, raw)
                 .map_err(|e| ConfigError::new(at.clone(), format!("{}: {}", e.key, e.reason)))?;

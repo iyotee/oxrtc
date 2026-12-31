@@ -12,7 +12,8 @@ State of the work: the event catalogue and the envelope, the configuration
 wiring in the binary (HKA4) and the core's emission of the lifecycle events do
 not yet: nothing here is sent by a running oxrtc today.
 
-No hook ever runs a command. MediaMTX's `runOn*` keys are commands (one
+No hook ever runs a command (a MediaMTX `curl` or `wget` line is translated
+into the request it describes, "MediaMTX's command lines" below). MediaMTX's `runOn*` keys are commands (one
 process per event, no timeout, no retry, settable through its API by anyone
 who holds it); go2rtc has none. oxrtc's hooks are web requests, configured in
 the file only (D127 in `DECISIONS.md`).
@@ -117,6 +118,40 @@ hooks also have `MTX_PATH`, `RTSP_PORT` and `G1`...), and the type strings
 has. HLS, WebRTC and MoQ have no connection event in MediaMTX either.
 
 
+## MediaMTX's command lines
+
+A `hooks.streams.<name>.on_*` value may be the line MediaMTX's file holds,
+`curl http://host/hook?path=$MTX_PATH&type=$MTX_READER_TYPE`. It is read as
+MediaMTX 1.21.3 reads it (`shellquote.Split`, then `os.Expand` in every word:
+`&`, `|` and `;` inside a word are ordinary characters) and sent as the
+request that line describes, by the delivery engine: no program is started.
+
+| Carried over | |
+|---|---|
+| program | `curl` or `wget`, with or without a path and `.exe` |
+| method | `-X`, `--request`, `--method`: `POST`, `PUT`, `PATCH`, `GET`; `POST` with data, else `GET` |
+| address | one, `http` or `https` (`http://` added when none is written), the `#fragment` cut |
+| headers | `-H`, `--header`; a value that is exactly `$NAME` becomes `headers_env` |
+| data | `-d`, `--data`, `--data-ascii`, `--data-binary`, `--data-raw`, `--json`, `--post-data`, `--body-data` |
+| time and retries | `-m`, `--max-time`, `--connect-timeout`, `-T`, `--timeout`, `--retry`, `-t`, `--tries`, held to the ranges of `timeout_ms` and `retries` |
+| ignored | what only changes the output: `-s`, `-S`, `-f`, `-v`, `-q`, `-4`, `-o /dev/null`, `-O -`, the user agent |
+
+Everything else is refused when the file is loaded, with the reason and never
+an argument: a pipe, a redirect, `&&`, a substitution; `-k`, `-u`, `-L`, a
+proxy, a file read or written; `$NAME` of the process environment outside a
+whole header value (`${NAME}` is filled by the configuration loader); any
+other program. The variables `$MTX_*`, `$RTSP_PORT` and `$G1`... stay as the
+template spellings above.
+
+Where the request differs from the program's: `oxrtc` adds the `webhook-*`
+headers and its own `User-Agent`; a value put in an address is percent-encoded
+(`a/b` is `a%2Fb`, the same query value once decoded); `curl -g`'s literal `{`
+in a path is encoded `%7B`; a failed delivery is retried (`curl` alone does
+not). The library function is `oxrtc_hooks::translate::translate_command`,
+which also answers for the `*Restart`, `runOnDemandStartTimeout` and
+`runOnDemandCloseAfter` keys. The `paths:` section's own `runOn*` keys are read
+and not acted on yet.
+
 ## Delivery
 
 Each endpoint has its own queue and task (D231). What a receiver can rely on:
@@ -134,6 +169,11 @@ Each endpoint has its own queue and task (D231). What a receiver can rely on:
   retried while the events behind it wait. Different streams go in parallel, up
   to `concurrency` per endpoint and `hooks.max_in_flight` in all. `ordered:
   false` lifts the order.
+- **No receiver takes another's slots.** When the endpoints' `concurrency` adds
+  up to more than `max_in_flight`, each gets a share at start (one that asks for
+  less than an equal share keeps what it asks, the rest is split): receivers
+  that hang hold their own requests only. With more endpoints than
+  `max_in_flight` that cannot be given (a start warning says so).
 - **Bounds.** The queue holds `queue` events (256); when it is full the oldest
   waiting event is dropped (`on_full: drop_oldest`) or the new one
   (`drop_new`). An event older than `retry_window_seconds` when its turn comes
@@ -142,7 +182,9 @@ Each endpoint has its own queue and task (D231). What a receiver can rely on:
   `full`, `expired`, `shutdown`, `rate`, `flushed`.
 - **A failing receiver.** Five failures in a row make the endpoint *suspect*:
   one request at a time, spaced 1 s doubling to 60 s, until one succeeds. Events
-  keep queueing (and expiring). A transition is logged once.
+  keep queueing (and expiring). Every transition is counted; the log says
+  "failing" at most once a minute per endpoint (a receiver that flaps opens the
+  breaker every few seconds) and "answers again" for an outage it reported.
 - **A batch** (`batch:`) is one request holding a JSON array of envelopes, sent
   when `max` events are ready or the oldest has waited `wait_ms`. It is signed
   under a fresh `webhook-id` (`batch_<hex>`); the ids inside are the events'.
@@ -182,8 +224,9 @@ page to the parser. In short:
   secret (`secret_env`, the next one during a rotation) and the bounds of the
   delivery (timeouts, retries, concurrency, queue, rate, batch, TLS).
 - `hooks.streams.<stream>.on_read` and the others are MediaMTX's hooks as web
-  addresses; its camelCase names (`runOnRead`) are the same keys. A value that
-  is a command is refused naming the key and the first word, and the two gate
+  addresses or MediaMTX's `curl` and `wget` lines; its camelCase names
+  (`runOnRead`) are the same keys. Another command is refused naming the key
+  and the first word, and the two gate
   hooks (`on_demand`, `on_undemand`) are not notifications.
 - Streams are selected by an exact name, a `*` glob or a `~expression` (the
   paths programme's linear-time engine, 256 bytes at most), and events by their

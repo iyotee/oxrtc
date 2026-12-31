@@ -1173,7 +1173,7 @@ go2rtc has no such section. MediaMTX runs a command per event (`runOnRead` and t
 | `hooks.source_failed_after` | count | `3` | 1 to 100 | consecutive failed connection attempts of a source before it sends `source.failed` |
 | `hooks.reader_kinds` | list | absent | a list of the kinds | which kinds of consumer are readers (`reader.started` and `reader.stopped`); by default every kind |
 | `hooks.shutdown_flush_ms` | milliseconds | `2000` | 0 to 10000 | how long a stop waits for the queued events to be sent; what is left is dropped and counted |
-| `hooks.max_in_flight` | count | `32` | 1 to 1024 | requests in flight at once, every endpoint together |
+| `hooks.max_in_flight` | count | `32` | 1 to 1024 | requests in flight at once, every endpoint together, shared between them so that a hung receiver holds only its own |
 | `hooks.allow_self` | boolean | `false` | `true` or `false` | lets an endpoint call one of this server's own listeners; refused by default because its events would cause themselves |
 | `hooks.endpoints` | map | absent | at most 32 endpoints | the places events are sent to, by name (letters, digits, `-` and `_`, at most 64 bytes); the name is what the API and the log show |
 | `hooks.endpoints.<name>.url` | address | absent | an `http` or `https` address | where the request goes: an `http://` or `https://` address, a secret whatever it holds (the log and the API show its scheme, host and port only); `{name}` variables are allowed after the host, never in the scheme, host or port |
@@ -1238,7 +1238,7 @@ hooks:
       on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
 ```
 
-Every error names the key and never the value: the address, a header and a secret are credentials. A command (`runOnRead: curl ...`) is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
+Every error names the key and never the value: the address, a header and a secret are credentials. A `curl` or `wget` line that only calls an address (`runOnRead: curl http://...`, MediaMTX's own) is sent as the request it describes (`docs/HOOKS.md`, "MediaMTX's command lines"); any other command is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
 
 ## `sources:` - sockets of the sources that listen
 

@@ -248,3 +248,15 @@ fn no_refusal_quotes_a_value() {
         }
     }
 }
+
+#[test]
+fn httpx_is_https_with_no_certificate_check_and_a_pin_still_holds() {
+    let registry = DialectRegistry::standard();
+    let read = |text: &str| parse(&SourceSpec::parse(text).unwrap(), &registry).unwrap();
+    let milestone = "webrtc:httpx://xp.lan/api#format=milestone#username=u#password=p#cameraId=c";
+    let parsed = read(milestone);
+    assert_eq!(parsed.url, "https://xp.lan/api");
+    assert!(parsed.options.insecure);
+    let pinned = read(&format!("webrtc:httpx://h/p#fingerprint={}", "ab".repeat(32)));
+    assert!(pinned.options.tls_pin.is_some() && !pinned.options.insecure);
+}

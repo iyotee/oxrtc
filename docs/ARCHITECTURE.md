@@ -388,7 +388,10 @@ receiver; one task per endpoint). The core's emission waits for F21O1's bus (no 
 built); `Engine::emit` is what the binary's adapters call (HKA4). `crates/http-client` gains
 `oneshot.rs`: `HttpCaller`, one request with a body and the start of its answer, with no
 redirect, no credential, a deadline over the whole call, an answer read up to 64 KiB, a pool
-of 4 kept connections per origin and errors that never quote the address.
+of 4 kept connections per origin and errors that never quote the address. F23 HKB3
+adds `translate.rs` (MediaMTX's `curl`/`wget` command lines as endpoints, D263) over
+`split.rs` (`shellquote.Split` and `os.Expand`, no process), `curl_line.rs` (the options
+carried over or refused) and `curl_args.rs` (one argument with its variables).
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
@@ -2779,6 +2782,21 @@ checked the path against `ffmpeg.allow_files`; a run's launch carries them
 and nothing else of the file system opens. Proven on a Linux kernel with
 Landlock by `oxrtc-exec`'s `a_named_device_...` tests and by a real FFmpeg
 refused a file its plan does not name (`confine_tests.rs`).
+
+A hardware engine needs the GPU (`crates/ffmpeg/src/hardware/access.rs`): a
+probe of an engine, and a run of a source on it, also get its device nodes
+(`/dev/dri` for vaapi, qsv and amf; `/dev/nvidia*` for cuda; `/dev/dxg` of a
+Windows Subsystem for Linux; `/dev/video*` and `/dev/media*` for v4l2m2m;
+`/dev/mpp_service`, `/dev/rga`, `/dev/dri`, `/dev/dma_heap` for rkmpp), `/sys`
+and the driver's own files to read, and, for v4l2m2m and rkmpp, `/dev` to list
+and not to read (`--list`: FFmpeg looks for `video*` there). Every other
+FFmpeg keeps the sandbox above. FFmpeg's environment also keeps
+`CUDA_VISIBLE_DEVICES`, `LIBVA_DRIVER_NAME` and `LIBVA_DRIVERS_PATH` (the
+last one's directories readable). Without this every engine failed on Linux
+under `oxrtc-exec` (measured on WSL's NVENC: "No device available for
+decoder: device type cuda"). Proven with that GPU; VA-API, V4L2 M2M and RKMPP
+are not proven on a board, and the user must still be in the `video` or
+`render` group (a container: `--gpus` or `--device /dev/dri`), as for go2rtc.
 
 `PR_SET_PDEATHSIG` fires when the *thread* that started the process ends,
 not the process (prctl(2)). Every FFmpeg is therefore started from one

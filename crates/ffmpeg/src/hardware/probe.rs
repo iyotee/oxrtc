@@ -13,7 +13,7 @@
 //! first source that asks for hardware, and never by a viewer.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, Semaphore};
@@ -109,9 +109,15 @@ struct Inner {
     runner: Box<dyn Runner>,
     platform: Platform,
     permits: Semaphore,
+    /// The pick's own place beside [`PARALLEL`]: the semaphore is fair, so a
+    /// viewer's probe would otherwise queue behind a whole table's.
+    pick_permit: Semaphore,
     limit: Duration,
     ttl: Duration,
-    cache: Mutex<Option<Cached>>,
+    /// Held while a table is being probed.
+    probing: Mutex<()>,
+    /// The last finished table, read without waiting for the next one.
+    table: std::sync::Mutex<Option<Cached>>,
     picks: Mutex<Vec<Pick>>,
 }
 
@@ -138,9 +144,11 @@ impl HardwareProbe {
             runner,
             platform,
             permits: Semaphore::new(PARALLEL),
+            pick_permit: Semaphore::new(1),
             limit,
             ttl,
-            cache: Mutex::new(None),
+            probing: Mutex::new(()),
+            table: std::sync::Mutex::new(None),
             picks: Mutex::new(Vec::new()),
         }))
     }
@@ -156,18 +164,22 @@ impl HardwareProbe {
     /// probe is running wait for it instead of starting another.
     pub async fn rows(&self, refresh: bool) -> Arc<[ProbeRow]> {
         let asked = Instant::now();
-        let mut cache = self.0.cache.lock().await;
-        if let Some(cached) = cache.as_ref() {
-            let fresh = cached.fresh(self.0.ttl);
-            // Made while this call waited for the lock: the answer it wanted.
-            let joined = cached.at >= asked;
-            if (fresh && !refresh) || joined {
-                return Arc::clone(&cached.rows);
-            }
+        let _probing = self.0.probing.lock().await;
+        // Made while this call waited for the lock: the answer it wanted.
+        let kept = self.kept(|cached| (cached.fresh(self.0.ttl) && !refresh) || cached.at >= asked);
+        if let Some(rows) = kept {
+            return rows;
         }
         let rows = self.run_all().await;
-        *cache = Some(Cached { at: Instant::now(), rows: Arc::clone(&rows) });
+        let cached = Cached { at: Instant::now(), rows: Arc::clone(&rows) };
+        *self.0.table.lock().unwrap_or_else(PoisonError::into_inner) = Some(cached);
         rows
+    }
+
+    /// The last finished table, when `usable` says so.
+    fn kept(&self, usable: impl Fn(&Cached) -> bool) -> Option<Arc<[ProbeRow]>> {
+        let table = self.0.table.lock().unwrap_or_else(PoisonError::into_inner);
+        table.as_ref().filter(|cached| usable(cached)).map(|cached| Arc::clone(&cached.rows))
     }
 
     /// The row of an engine and a codec, `None` when the platform has none.
@@ -180,9 +192,18 @@ impl HardwareProbe {
     /// none did. H.265 is included (go2rtc's "temporary disable probe for
     /// H265" is not): it is probed like the others.
     pub async fn auto_engine(&self, codec: Codec) -> Engine {
-        if let Some(engine) = self.engine_of_the_table(codec).await {
+        if let Some(engine) = self.engine_of_the_table(codec) {
             return engine;
         }
+        // On its own task: a run ended while it waits (its start timeout, its
+        // last viewer gone) leaves the answer to the next one, instead of a
+        // slow machine probing again from the start at every attempt.
+        let probe = self.clone();
+        tokio::spawn(async move { probe.picked(codec).await }).await.unwrap_or(Engine::Software)
+    }
+
+    /// [`auto_engine`](Self::auto_engine) without a whole table to read.
+    async fn picked(&self, codec: Codec) -> Engine {
         // No whole-table answer to read: try only what this codec needs, in
         // the platform's order, and stop at the first engine that works. The
         // viewer who triggers this run waits for it, so it must not wait for
@@ -199,9 +220,8 @@ impl HardwareProbe {
     }
 
     /// The pick of a whole-table answer that is still fresh, `None` without one.
-    async fn engine_of_the_table(&self, codec: Codec) -> Option<Engine> {
-        let cache = self.0.cache.lock().await;
-        let rows = cache.as_ref().filter(|cached| cached.fresh(self.0.ttl))?.rows.clone();
+    fn engine_of_the_table(&self, codec: Codec) -> Option<Engine> {
+        let rows = self.kept(|cached| cached.fresh(self.0.ttl))?;
         let order = self.0.platform.auto_order();
         Some(
             order
@@ -217,13 +237,13 @@ impl HardwareProbe {
             return (Engine::Software, false);
         }
         let encoders = {
-            let _permit = self.0.permits.acquire().await.ok();
+            let _permit = self.0.pick_permit.acquire().await.ok();
             self.0.runner.encoders(self.0.limit).await.map(Arc::new)
         };
         let mut timed_out = false;
         for engine in self.0.platform.auto_order().iter().copied() {
             for probe in self.0.platform.probes().iter().copied().filter(|p| p.engine == engine && p.codec == codec) {
-                let row = self.0.one(probe, encoders.as_deref()).await;
+                let row = self.0.one(probe, encoders.as_deref(), &self.0.pick_permit).await;
                 timed_out |= row.timed_out;
                 if row.ok {
                     return (engine, timed_out);
@@ -246,7 +266,7 @@ impl HardwareProbe {
         for (index, probe) in probes.iter().copied().enumerate() {
             let inner = Arc::clone(&self.0);
             let encoders = encoders.clone();
-            set.spawn(async move { (index, inner.one(probe, encoders.as_deref()).await) });
+            set.spawn(async move { (index, inner.one(probe, encoders.as_deref(), &inner.permits).await) });
         }
         let mut rows: Vec<Option<ProbeRow>> = vec![None; probes.len()];
         while let Some(done) = set.join_next().await {
@@ -269,16 +289,16 @@ impl HardwareProbe {
 }
 
 impl Inner {
-    async fn one(&self, probe: Probe, encoders: Option<&BTreeSet<String>>) -> ProbeRow {
+    async fn one(&self, probe: Probe, encoders: Option<&BTreeSet<String>>, permits: &Semaphore) -> ProbeRow {
         if encoders.is_some_and(|names| !names.contains(probe.encoder)) {
             let why = format!("encoder {} is not in this FFmpeg", probe.encoder);
             return row_of(probe, Outcome::failed(why), 0);
         }
-        let Ok(_permit) = self.permits.acquire().await else {
+        let Ok(_permit) = permits.acquire().await else {
             return row_of(probe, Outcome::failed("the probe pool is closed"), 0);
         };
         let started = Instant::now();
-        let outcome = self.runner.run(probe.args(), self.limit).await;
+        let outcome = self.runner.run(probe.engine, probe.args(), self.limit).await;
         let ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
         row_of(probe, outcome, ms)
     }

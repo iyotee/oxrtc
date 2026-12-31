@@ -146,7 +146,9 @@ impl Confinement {
                 read.push(dir.to_owned());
             }
         }
-        read.extend(var("LD_LIBRARY_PATH").into_iter().flat_map(std::env::split_paths).filter(|p| p.is_absolute()));
+        for paths in ["LD_LIBRARY_PATH", "LIBVA_DRIVERS_PATH"] {
+            read.extend(var(paths).into_iter().flat_map(std::env::split_paths).filter(|p| p.is_absolute()));
+        }
         read.extend(more.iter().filter(|p| p.is_absolute()).cloned());
         read.dedup();
         Plan {
@@ -157,6 +159,7 @@ impl Confinement {
             write: WRITE.iter().map(PathBuf::from).collect(),
             connect: CONNECT.iter().map(PathBuf::from).collect(),
             devices: devices.iter().filter(|p| p.is_absolute()).cloned().collect(),
+            list: Vec::new(),
             program: Some(program),
             args: Vec::new(),
         }
@@ -177,10 +180,11 @@ impl Confinement {
         env: &[(String, String)],
         more: &[PathBuf],
     ) -> (PathBuf, Vec<OsString>) {
-        self.wrap_access(bin, args, env, more, &[])
+        self.wrap_access(bin, args, env, more, &[], &[])
     }
 
-    /// [`wrap_reading`](Self::wrap_reading) with `devices` FFmpeg may open.
+    /// [`wrap_reading`](Self::wrap_reading) with `devices` FFmpeg may open and
+    /// directories it may `list`.
     pub(crate) fn wrap_access(
         &self,
         bin: &Path,
@@ -188,8 +192,11 @@ impl Confinement {
         env: &[(String, String)],
         more: &[PathBuf],
         devices: &[PathBuf],
+        list: &[PathBuf],
     ) -> (PathBuf, Vec<OsString>) {
-        let mut argv = self.plan_access(bin, env, more, devices).to_args();
+        let mut plan = self.plan_access(bin, env, more, devices);
+        plan.list.extend(list.iter().filter(|p| p.is_absolute()).cloned());
+        let mut argv = plan.to_args();
         argv.extend(args.iter().map(OsString::from));
         (self.wrapper.clone(), argv)
     }
