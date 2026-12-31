@@ -15,8 +15,13 @@ use oxrtc_net::Interface;
 use thiserror::Error;
 use tokio::sync::mpsc;
 
-use crate::collector::{Collector, DiscoveredDevice, MAX_DEVICES};
-use crate::message::{self, MAX_ENVELOPE};
+use oxrtc_onvif::match_rules::MatchRule;
+use oxrtc_onvif::wsd::{Datagram, Dialect, MAX_DATAGRAM, Message, Probe as ProbeBody, Target};
+use oxrtc_onvif::wsd_device::DiscoveredDevice;
+use oxrtc_onvif::xml::QName;
+
+use crate::collector::{Collector, Found, MAX_DEVICES};
+
 use crate::socket::{DiscoveryListener, DiscoverySocketError, MulticastSender, sending_addresses_v4};
 use crate::{DEFAULT_TTL, WSD_GROUP_V4, WSD_PORT};
 
@@ -39,7 +44,7 @@ pub struct ProbeSpec {
     /// `dn:NetworkVideoTransmitter tds:Device` was answered with an empty
     /// `ProbeMatches` by a device that advertises the first type only).
     /// Which answers are kept is [`ProbeSpec::onvif_only`], not this.
-    pub types: Vec<String>,
+    pub types: Vec<QName>,
     /// Keep only what is an ONVIF device: it advertises the
     /// `NetworkVideoTransmitter` type or an `onvif://www.onvif.org/...`
     /// scope. go2rtc's own client accepts any datagram whose text contains
@@ -50,6 +55,8 @@ pub struct ProbeSpec {
     pub onvif_only: bool,
     /// The `d:Scopes` filter.
     pub scopes: Vec<String>,
+    /// How the answering device compares [`ProbeSpec::scopes`] with its own.
+    pub match_by: MatchRule,
     /// Which interface(s) to send from and, when [`ProbeSpec::listen_for_hello`]
     /// is set, to listen for a `Hello` on.
     pub interface: Interface,
@@ -75,6 +82,7 @@ impl Default for ProbeSpec {
         Self {
             types: Vec::new(),
             scopes: Vec::new(),
+            match_by: MatchRule::default(),
             onvif_only: true,
             interface: Interface::All,
             window: Duration::from_secs(5),
@@ -100,7 +108,7 @@ impl Probe {
     /// Runs one probe and returns the devices found, merged and bounded.
     /// Never fails on finding nothing: [`ProbeError`] is only for not being
     /// able to send at all.
-    pub async fn run(spec: &ProbeSpec) -> Result<Vec<DiscoveredDevice>, ProbeError> {
+    pub async fn run(spec: &ProbeSpec) -> Result<Vec<Found>, ProbeError> {
         let addresses = sending_addresses_v4(&spec.interface).map_err(ProbeError::NoInterface)?;
         if addresses.is_empty() {
             return Err(ProbeError::NoInterface(DiscoverySocketError::Sender(std::io::Error::other(
@@ -108,10 +116,10 @@ impl Probe {
             ))));
         }
 
-        let message_id = message::random_message_id();
-        let type_refs: Vec<&str> = spec.types.iter().map(String::as_str).collect();
-        let scope_refs: Vec<&str> = spec.scopes.iter().map(String::as_str).collect();
-        let wire = message::build_probe(&message_id, &type_refs, &scope_refs);
+        let message_id = crate::random_message_id();
+        let body =
+            ProbeBody { types: spec.types.clone(), scopes: spec.scopes.clone(), match_by: spec.match_by.clone() };
+        let wire = Datagram::probe(Dialect::V10, message_id.clone(), body).build().into_bytes();
 
         let mut senders = Vec::with_capacity(addresses.len());
         for ip in &addresses {
@@ -180,7 +188,7 @@ impl Probe {
 }
 
 async fn read_sender_loop(sender: Arc<MulticastSender>, tx: mpsc::Sender<crate::socket::Received>) {
-    let mut buf = vec![0u8; MAX_ENVELOPE];
+    let mut buf = vec![0u8; MAX_DATAGRAM];
     while let Ok((n, from)) = sender.recv(&mut buf).await {
         let data = buf.get(..n).unwrap_or_default().to_vec();
         if tx.send(crate::socket::Received { data, from }).await.is_err() {
@@ -190,33 +198,29 @@ async fn read_sender_loop(sender: Arc<MulticastSender>, tx: mpsc::Sender<crate::
 }
 
 /// Whether a match is an ONVIF device by what it says about itself.
-pub(crate) fn is_onvif(raw: &message::RawMatch) -> bool {
-    const ONVIF_SCOPE: &str = "onvif://www.onvif.org/";
-    raw.scopes.iter().any(|s| s.starts_with(ONVIF_SCOPE))
-        || raw.types.iter().any(|t| t.rsplit(':').next() == Some("NetworkVideoTransmitter"))
-}
-
 pub(crate) fn fold_in(
     collector: &mut Collector,
     received: &crate::socket::Received,
     message_id: &str,
     spec: &ProbeSpec,
 ) {
-    let listen_for_hello = spec.listen_for_hello;
-    let parsed = message::parse_envelope(&received.data);
-    match &parsed.relates_to {
+    let Ok(datagram) = Datagram::parse(&received.data) else { return };
+    let targets: &[Target] = match (&datagram.header.relates_to, &datagram.message) {
         // Not our probe's answer: a stale repeat of an earlier run, or a
         // spoofed one. Ignored, never merged in.
-        Some(relates_to) if relates_to != message_id => return,
-        None if !listen_for_hello || parsed.bye => return,
-        _ => {}
-    }
+        (Some(id), _) if id != message_id => return,
+        (Some(_), Message::ProbeMatches(all)) => all,
+        (None, Message::Hello(target)) if spec.listen_for_hello => std::slice::from_ref(target),
+        _ => return,
+    };
     let scope = link_local_scope(received.from.ip());
-    for raw in &parsed.matches {
-        if spec.onvif_only && !is_onvif(raw) {
+    for target in targets {
+        // go2rtc keeps any datagram whose text contains `onvif`; an ONVIF
+        // type or scope is asked for instead (D236).
+        if spec.onvif_only && !DiscoveredDevice::from_target(target).is_onvif() {
             continue;
         }
-        collector.add(raw, received.from, scope);
+        collector.add(target, received.from, scope);
     }
 }
 
@@ -225,7 +229,7 @@ pub(crate) fn fold_in(
 /// it arrived on, when the system reports it (`SocketAddr::V6`'s own
 /// `scope_id` on the receiving socket is the usual source; this is a
 /// best-effort fallback and it is fine for this to say `None` since
-/// `collector::fix_xaddr` then just leaves the address as it was sent).
+/// the collector then leaves the address out).
 fn link_local_scope(_from: IpAddr) -> Option<u32> {
     None
 }

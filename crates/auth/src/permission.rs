@@ -114,6 +114,15 @@ impl Permission {
             && !self.except.iter().any(|pattern| pattern.matches(path))
     }
 
+    /// Whether the permission lets `action` through `protocol` pass on every
+    /// stream: a `path` that takes any name and no `except`.
+    pub fn everywhere(&self, action: Action, protocol: Protocol) -> bool {
+        self.action.covers(action)
+            && self.covers_protocol(protocol)
+            && self.except.is_empty()
+            && self.paths.iter().any(Pattern::is_any)
+    }
+
     /// Whether the permission applies to `protocol` at all.
     pub fn covers_protocol(&self, protocol: Protocol) -> bool {
         self.protocols.is_empty() || self.protocols.contains(&protocol)
@@ -152,6 +161,10 @@ impl Rules {
 }
 
 impl Scope for Rules {
+    fn everywhere(&self, action: Action, protocol: Protocol) -> bool {
+        self.0.iter().any(|permission| permission.everywhere(action, protocol))
+    }
+
     fn allows(&self, action: Action, path: &str, protocol: Protocol) -> bool {
         self.find(action, path, protocol).is_some()
     }

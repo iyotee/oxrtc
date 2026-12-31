@@ -62,6 +62,20 @@ fn report(ntp_ms: u64, rtp: u32) -> Report {
 }
 
 #[test]
+fn a_report_of_a_sender_that_has_sent_nothing_yet_is_not_read() {
+    let info = |sender_packet_count| SenderInfo {
+        ssrc: 7.into(),
+        ntp_time: UNIX_EPOCH + Duration::from_secs(1_000_000),
+        rtp_time: str0m::media::MediaTime::from_90khz(5),
+        sender_packet_count,
+        sender_octet_count: 0,
+    };
+    assert_eq!(Report::read(&info(0)), None);
+    let ntp = UNIX_EPOCH + Duration::from_secs(1_000_000);
+    assert_eq!(Report::read(&info(1)), Some(Report { ntp, rtp: 5 }));
+}
+
+#[test]
 fn the_reports_of_two_lines_bring_sound_and_picture_to_the_gap_the_sender_had() {
     // By arrival the sound starts 100 ms before the picture; the sender's own
     // clock says they were captured together (the camera's capture time of

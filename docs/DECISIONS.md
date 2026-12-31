@@ -10401,8 +10401,8 @@ contract over forty files, strict on a run, the report, sixteen mistakes through
 `config_print`.
 ## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
 
-F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
-`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `limiter.rs`,
+`subnets.rs`, `device.rs`; its messages and match rules are `oxrtc-onvif`'s since D266).
 
 Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
 (its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
@@ -12761,6 +12761,18 @@ has no login page and no session: a browser's Basic prompt, one credential per
 request, every route the `api` action (measured in F20's plan, section 2). Both
 let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
 
+**Amended by the review (2026-12-30).** The row's checks were not enough:
+with `read` on every stream a principal made the server open any source named
+in `src` (go2rtc's `GetOrPatch`); `except: [cam2]` was passed by a link to the
+server's own RTSP and by the listings that are not filtered (`""` is in no
+`except` list); a permission limited to `hls` got a WebRTC session over
+`/api/ws`; a viewer's microphone and `POST /api/streams?dst=` asked no `talk`.
+Each was shown by a test that failed (`crates/api/tests/authz_sources.rs`).
+Now `GetOrPatch` needs `streams` on the name it sets and `read` on the stream
+a link names; a request naming no stream needs a permission on every stream
+(`Scope::everywhere`); the socket asks each message by its protocol; two-way
+audio needs `talk`.
+
 **Not done here.** The failed-login limiter of D58 is not yet the contract's
 failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
 table is shared across protocols when A4 does); the `Authorization` header of
@@ -13087,6 +13099,11 @@ picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with t
 for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
+
+**Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
+than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
+it add that engine's device nodes and the driver's read paths (`hardware/access.rs`), and nothing else changes for any
+other FFmpeg.
 
 ## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers read (N-HASS HASAPI3, 2026-12-28)
 
@@ -14342,3 +14359,16 @@ the real `curl` on nine lines and with MediaMTX itself, `crates/hooks/tests/tran
 and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a line that starts
 a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
 is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
+
+## D266 - `crates/wsd` reads and writes WS-Discovery through `oxrtc-onvif` only (F18 OVD3 review, 2026-12-31)
+
+`crates/wsd` carried a second reader, writer and matcher of its own (1,060 lines, a text scanner that
+answered a `Probe` written inside an XML comment), written before the typed messages of D236. They are
+removed. What the move decides:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| Answer to a WS-Discovery 1.1 `Probe` | never answers (no 3702 socket, measured in D164) | no WS-Discovery | written in 1.0 (2005/04), which a 1.1 client does not read | in the dialect and SOAP version asked |
+| A match that relates to no `Probe` of ours | kept when its text contains `onvif` | - | merged when `Hello`s were listened for | never merged: only a `Hello` comes unasked |
+| Addresses of a found camera | the `XAddrs` string as one URL, `http://0.0.0.0` repaired | - | as written, `0.0.0.0` repaired | ranked, unusable hosts replaced by the sender's or dropped (`xaddrs_from`) |
+| A `Device` type whose prefix is never declared | any text with `onvif` passes | - | refused | refused: only `tds:Device` (declared or not) counts, a bare name in no namespace does not |

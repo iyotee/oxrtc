@@ -164,7 +164,7 @@ class Tests(unittest.TestCase):
             'crates/rtsp-client/tests/web_video.rs: eprintln!("SKIP: FFmpeg before 8.0 has no AV1 packetizer");',
         ]
         self.assertEqual(printed, allowed)
-        self.assertEqual(checked, 21, "one `skip` per test harness")
+        self.assertEqual(checked, 22, "one `skip` per test harness")
         # The same for the one check a kernel without Landlock leaves out.
         confinement = (ROOT / "apps/oxrtc-exec/tests/linux.rs").read_text(encoding="utf-8")
         branch = confinement.split("Landlock::None => {", 1)[1].split("_ =>", 1)[0]
