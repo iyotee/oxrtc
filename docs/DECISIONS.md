@@ -12574,6 +12574,16 @@ and go2rtc's own client dials each of them first as the oracle. A real XProtect 
 `videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
 anticipate. Listed in the ROADMAP's WH3 line.
 
+**Review of the stream (2026-12-30).** Four things changed. A `#redirect=any` POST answered by another host leaves
+that host's session resource without the source's credentials: the offer already crossed without them (the client
+drops them), but the `PATCH` and the `DELETE` were addressed to the resource with them. A `milestone` source takes
+no `#redirect=any`: every body it sends holds the password, the token or a TURN credential, and go2rtc 1.9.15's
+client (Go's) repeats a body across hosts. `webrtc:httpx://` is `https` without the certificate check, as go2rtc's
+milestone client takes it. The Creality repair skips the first payload type only when a codec remains after it
+(go2rtc drops it whatever follows, which leaves a printer that answers one codec and its `rtx` with no picture).
+A `201` answer that is refused is still `DELETE`d, and a token the gateway could not take is offered again after a
+quarter of its life. MediaMTX 1.21.3 has neither dialect.
+
 ## D218 - HTTP ingest: `POST /api/stream.ts?dst=` and `POST /api/stream?dst=` feed an existing stream through the core's ingest registry, opt-in, one publisher a stream, bounded (F14 TSOUT3, 2026-12-27)
 
 **What the references do, measured on 2026-12-27 on the reference binaries.** go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `inputMpegTS`, `internal/http/http.go`
