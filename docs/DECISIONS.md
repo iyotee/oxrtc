@@ -14483,3 +14483,40 @@ answered in kind; a form media type is read raw, as go2rtc does (`curl --data-bi
 is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
 (go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
 would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.
+
+## D265 - B-frames: a frame carries its decode time, and the timeline runs on it (F14 TSDMX4, 2026-12-31)
+
+**Question.** A stream with B-frames is decoded in one order and shown in another. The core carried `pts` only (D38), so the
+MP4, HLS, `stream.ts` and recording writers wrote a picture's presentation time as its decode time.
+
+**Decision.** `Frame::dts: Option<i64>` (`None`: decoded when shown, `Frame::new` unchanged). The timeline places the
+**decode** time and keeps the presentation time as far ahead of it as the source wrote (`Timelines::place`); a decode time
+after the presentation time, or more than 10 s before it, is dropped. Every writer, the raw pump, the recorder's merge and the
+WebRTC replay order by `decode_time()`; the RTP outputs keep `pts`. MPEG-TS (PES DTS), FLV and RTMP (composition time) and
+HLS segments set it. RTP sources say no decode time: their frames are left as before (an SPS and picture-order-count
+extractor, MediaMTX's way, is the RTSP lane's, F13).
+
+**Why the decode time anchors.** Anchored on `pts`, a picture stream with a reorder delay of two frames is put 80 ms earlier
+against its sound than the source made it, because the frames arrive in decode order and the first one is shown 80 ms after
+its place in that order. On decode times the offset between the two tracks is the source's own.
+
+**A jump of the sender's clock** (`clock.rs`) now lands one frame after the **latest** time given, not after the last time
+read: FFmpeg writes sound behind its picture, so a splice closed from the last sound frame put the new pictures before ones
+already sent (`two_encodes_spliced_read_as_one_clock_with_the_sound_beside_its_picture` failed before the fix).
+
+**Measured** (FFmpeg 8.0.1, x264 `-bf 3` with a B pyramid and AAC, pushed as MPEG-TS over UDP in real time; each output
+read by FFmpeg and its decoded pictures compared by hash with the source's, in order; Windows, one run each):
+
+| Output | oxrtc | go2rtc 1.9.15 (pushed by `POST /api/stream.ts`) | MediaMTX 1.21.3 (`udp+mpegts`) |
+|---|---|---|---|
+| `stream.ts` | 150 pictures, none out of order, DTS written | 49, `non-existing PPS` (293 lines), DTS lost | no such output |
+| HLS fMP4 | 150, none out of order | 151, none | 150, none (its only HLS) |
+| HLS MPEG-TS | 134, 34 of them broken at the start, 1 step | 108, PPS errors, DTS lost | no such output |
+| RTSP | 149, none (FFmpeg warns of a non-monotonic DTS: RTP has none) | 97, 34 broken at the start | 150, none |
+
+In all oxrtc outputs `dts <= pts` and decode times increase. Over RTMP from MediaMTX (composition times) oxrtc kept the
+reorder in `stream.mp4`, `stream.ts`, HLS and RTSP (`pts != dts` in three quarters of the packets).
+
+**Why this is the same or better.** MediaMTX derives decode times at each output from the H.264 and H.265 bitstream; oxrtc
+keeps the ones the source wrote, which are exact and cost nothing. go2rtc's MPEG-TS outputs drop them. MediaMTX refuses a
+WebRTC reader of a stream with B-frames; oxrtc sends the presentation times as before.
