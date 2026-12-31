@@ -218,18 +218,20 @@ impl SourceDriver for FfmpegDriver {
 impl FfmpegDriver {
     /// The command line of a run: the flags this FFmpeg's release asks for
     /// ([`Caps`](crate::Caps)), and a run refused, naming it, when the plan
-    /// names an encoder this FFmpeg lacks.
+    /// names an encoder this FFmpeg lacks. With it, how this run is started:
+    /// the sandbox opened for the source's files and devices and, on an
+    /// engine, for the GPU.
     pub(crate) async fn arguments(
         &self,
         output: &str,
         credential: Option<&(String, String)>,
-    ) -> Result<Vec<String>, SourceError> {
+    ) -> Result<(Vec<String>, Launch), SourceError> {
         let caps = self.caps.caps(&self.launch).await.unwrap_or_default();
         let engine = self.engine().await;
         let args = self.plan.args_for(engine, output, credential.map(|(u, p)| (u.as_str(), p.as_str())), &caps);
         match caps.missing_encoder(&args) {
             Some(missing) => Err(SourceError::Unsupported(missing_encoder_text(&missing, &caps, engine))),
-            None => Ok(args),
+            None => Ok((args, self.launch.allowing(&self.plan.reads(), self.plan.devices()).for_engine(engine))),
         }
     }
 
@@ -259,10 +261,9 @@ impl FfmpegDriver {
         // The lease lives as long as the run: dropping it ends the publication.
         let lease = self.target.lease(sink.clone());
         let credential = lease.read_credential();
-        let args = self.arguments(&lease.url(), credential.as_ref()).await?;
+        let (args, launch) = self.arguments(&lease.url(), credential.as_ref()).await?;
         // A file swapped for a link since the source was built is caught here.
         self.plan.recheck().map_err(|e| SourceError::Unsupported(format!("ffmpeg: {e}")))?;
-        let launch = self.launch.allowing(&self.plan.reads(), self.plan.devices());
         tracing::debug!(source = %self.label, "ffmpeg: starting");
         // Dropping `process` (the run cancelled or dropped by the core) kills
         // FFmpeg and whatever it started.

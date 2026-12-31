@@ -13073,6 +13073,11 @@ for the same stream in software and for the `cuda` stream that brings pictures b
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
 
+**Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
+than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
+it add that engine's device nodes and the driver's read paths (`hardware/access.rs`), and nothing else changes for any
+other FFmpeg.
+
 ## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers read (N-HASS HASAPI3, 2026-12-28)
 
 **Decision.** Mode `webrtc` of a `hass:` source (and `auto` for a camera whose `camera/capabilities` lists `web_rtc`) speaks the
