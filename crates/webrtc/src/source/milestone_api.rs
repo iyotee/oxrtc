@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use super::http::Http;
+use super::milestone_session::RENEW_RETRY;
 use super::milestone_wire::{SESSION_PATH, TOKEN_PATH, Token, parse_token, token_form};
 use super::whep_wire::{refusal, transport};
 
@@ -91,6 +92,14 @@ impl Api {
             let life = h.token.life;
             h.issued + life - life.min(Duration::from_secs(60)).min(life / 2)
         })
+    }
+
+    /// How long after a renewal that did not get through the next try is made:
+    /// a quarter of the token's life, at most [`RENEW_RETRY`], so that one fits
+    /// before the token the session holds ends.
+    pub fn retry_after(&self) -> Duration {
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref().map_or(RENEW_RETRY, |h| (h.token.life / 4).min(RENEW_RETRY))
     }
 
     fn build(

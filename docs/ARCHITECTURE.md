@@ -388,7 +388,10 @@ receiver; one task per endpoint). The core's emission waits for F21O1's bus (no 
 built); `Engine::emit` is what the binary's adapters call (HKA4). `crates/http-client` gains
 `oneshot.rs`: `HttpCaller`, one request with a body and the start of its answer, with no
 redirect, no credential, a deadline over the whole call, an answer read up to 64 KiB, a pool
-of 4 kept connections per origin and errors that never quote the address.
+of 4 kept connections per origin and errors that never quote the address. F23 HKB3
+adds `translate.rs` (MediaMTX's `curl`/`wget` command lines as endpoints, D263) over
+`split.rs` (`shellquote.Split` and `os.Expand`, no process), `curl_line.rs` (the options
+carried over or refused) and `curl_args.rs` (one argument with its variables).
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`

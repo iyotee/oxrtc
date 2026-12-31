@@ -133,7 +133,21 @@ pub fn repair(sdp: &str) -> Result<Repaired, PeerError> {
     let fields: Vec<&str> = bare.split(' ').collect();
     // `m=video 9 UDP/TLS/RTP/SAVPF 96 97`: three fields, then the formats.
     let (lead, formats) = fields.split_at(fields.len().min(3));
-    let skipped = (formats.len() > 1).then(|| formats.first().copied().unwrap_or_default().to_owned());
+    // Not when everything after the first is only there to repair it: a
+    // firmware that answers one codec and its `rtx` has nothing to skip, and
+    // go2rtc's rule would leave it no picture.
+    let section = lines.get(first + 1..end).unwrap_or_default();
+    let is_codec = |pt: &&str| {
+        let repair_only = |name: &str| {
+            let name = name.split('/').next().unwrap_or_default();
+            ["rtx", "red", "ulpfec", "flexfec-03"].iter().any(|r| name.eq_ignore_ascii_case(r))
+        };
+        !section.iter().any(|line| {
+            let named = line.trim_end().strip_prefix("a=rtpmap:").and_then(|v| v.split_once(' '));
+            named.is_some_and(|(of, name)| of == *pt && repair_only(name))
+        })
+    };
+    let skipped = formats.iter().skip(1).any(is_codec).then(|| formats.first().copied().unwrap_or_default().to_owned());
     let mut out = String::with_capacity(sdp.len());
     lines.iter().take(first).for_each(|l| out.push_str(l));
     out.push_str(&lead.join(" "));

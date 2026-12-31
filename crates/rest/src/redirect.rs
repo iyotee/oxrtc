@@ -45,8 +45,10 @@ impl Default for RedirectPolicy {
     }
 }
 
-/// `a` and `b` name the same host (the port and the scheme may differ).
-pub(crate) fn same_host(a: &Url, b: &Url) -> bool {
+/// `a` and `b` name the same host (the port and the scheme may differ): what
+/// [`RedirectScope::SameHost`] keeps a chain to, for a caller that addresses
+/// what such a chain named.
+pub fn same_host(a: &Url, b: &Url) -> bool {
     a.host_str().is_some() && a.host_str() == b.host_str()
 }
 
