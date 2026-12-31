@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::*;
-use crate::message::{build_probe, parse_envelope};
+use crate::test_support::{build_probe, parse_envelope};
 
 fn local(ip: &str, prefix: u8, name: &str) -> LocalAddr {
     LocalAddr { ip: ip.parse().unwrap(), prefix, interface: name.into(), index: Some(1) }
@@ -57,9 +57,9 @@ fn an_empty_probe_is_answered_to_its_source_with_the_device() {
     let parsed = parse_envelope(&reply.data);
     assert_eq!(parsed.relates_to.as_deref(), Some("urn:uuid:p1"));
     let m = &parsed.matches[0];
-    assert_eq!(m.endpoint.as_deref(), Some("urn:uuid:cam1"));
+    assert_eq!(m.endpoint, "urn:uuid:cam1");
     assert_eq!(m.xaddrs, ["http://192.168.1.10:8080/onvif/device_service"]);
-    assert!(m.types.contains(&"dn:NetworkVideoTransmitter".to_owned()));
+    assert!(m.types.contains(&QName::new(oxrtc_onvif::wsd::NS_DN, "NetworkVideoTransmitter")));
     assert!(m.scopes.contains(&"onvif://www.onvif.org/name/Front%20door".to_owned()));
     assert_eq!(r.counters().probes_answered.load(Relaxed), 1);
 }
@@ -200,11 +200,11 @@ fn a_new_device_is_greeted_a_changed_one_bumps_its_version_and_a_gone_one_says_b
     renamed.scopes.push("onvif://www.onvif.org/location/porch".into());
     let out = r.set_devices(vec![renamed]);
     assert_eq!(out.len(), 1);
-    assert_eq!(parse_envelope(&out[0].data).matches[0].metadata_version, Some(2));
+    assert_eq!(parse_envelope(&out[0].data).matches[0].metadata_version, 2);
     assert_eq!(r.metadata_version("urn:uuid:cam1"), Some(2));
 
     let reply = r.handle(&go2rtc_probe("urn:uuid:p"), from("192.168.1.77"), now()).unwrap();
-    assert_eq!(parse_envelope(&reply.data).matches[0].metadata_version, Some(2));
+    assert_eq!(parse_envelope(&reply.data).matches[0].metadata_version, 2);
 
     let out = r.set_devices(vec![entry("urn:uuid:cam2")]);
     assert_eq!(out.len(), 2, "a Bye for cam1 and a Hello for cam2");
@@ -236,7 +236,7 @@ fn an_address_change_bumps_every_version_and_greets_again() {
 fn the_configured_extra_types_and_scopes_are_advertised() {
     let mut r = Responder::new(
         1,
-        vec![DeviceType::parse("tds:Camera").unwrap()],
+        vec![QName::new(oxrtc_onvif::writer::ns::TDS, "Camera")],
         vec!["onvif://www.onvif.org/location/porch".into()],
         Limits::default(),
     );
@@ -250,7 +250,7 @@ fn the_configured_extra_types_and_scopes_are_advertised() {
         )
         .unwrap();
     let m = &parse_envelope(&reply.data).matches[0];
-    assert!(m.types.contains(&"tds:Camera".to_owned()));
+    assert!(m.types.contains(&QName::new(oxrtc_onvif::writer::ns::TDS, "Camera")));
     assert!(m.scopes.contains(&"onvif://www.onvif.org/location/porch".to_owned()));
 }
 
@@ -264,8 +264,9 @@ fn a_resolve_for_a_known_endpoint_is_answered_and_an_unknown_one_is_not() {
         .into_bytes()
     };
     let reply = r.handle(&resolve("urn:uuid:cam1", "urn:uuid:q1"), from("192.168.1.77"), now()).unwrap();
-    let text = String::from_utf8(reply.data).unwrap();
-    assert!(text.contains("<d:ResolveMatch>") && text.contains("<w:RelatesTo>urn:uuid:q1</w:RelatesTo>"));
+    let answer = parse_envelope(&reply.data);
+    assert_eq!(answer.relates_to.as_deref(), Some("urn:uuid:q1"));
+    assert_eq!(answer.matches[0].endpoint, "urn:uuid:cam1");
     assert!(r.handle(&resolve("urn:uuid:nobody", "urn:uuid:q2"), from("192.168.1.77"), now()).is_none());
     assert_eq!(r.counters().resolves_answered.load(Relaxed), 1);
 }
@@ -314,4 +315,22 @@ fn garbage_and_other_peers_messages_are_counted_not_answered() {
     assert!(r.handle(b"\x00\x01garbage", from("192.168.1.77"), now()).is_none());
     assert!(r.handle(b"<e:Envelope><e:Body><d:Hello/></e:Body></e:Envelope>", from("192.168.1.77"), now()).is_none());
     assert_eq!(r.counters().ignored_other.load(Relaxed), 2);
+}
+
+#[test]
+fn a_probe_of_ws_discovery_1_1_is_answered_in_1_1() {
+    use oxrtc_onvif::wsd::{Datagram, Dialect, Probe};
+    let mut r = responder();
+    let wire = Datagram::probe(Dialect::V11, "urn:uuid:v11".into(), Probe::default()).build().into_bytes();
+    let reply = r.handle(&wire, from("192.168.1.50"), now()).expect("answered");
+    let answer = Datagram::parse(&reply.data).unwrap();
+    assert_eq!(answer.dialect, Dialect::V11);
+    assert_eq!(answer.header.relates_to.as_deref(), Some("urn:uuid:v11"));
+}
+
+#[test]
+fn a_probe_that_is_only_inside_a_comment_is_not_answered() {
+    let mut r = responder();
+    let wire = br#"<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"><e:Body><!-- <Probe></Probe> --></e:Body></e:Envelope>"#;
+    assert!(r.handle(wire, from("192.168.1.50"), now()).is_none());
 }

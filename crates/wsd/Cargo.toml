@@ -1,6 +1,6 @@
 [package]
 name = "oxrtc-wsd"
-description = "WS-Discovery over UDP multicast: the Probe client an onvif:// source can drive, and (OVD2) the responder oxrtc answers with. No XML parser: oxrtc-onvif's typed messages land in OVA4 and this crate moves onto them then; until it does, a small bounded reader and writer of its own carry the handful of elements WS-Discovery needs."
+description = "WS-Discovery over UDP multicast: the Probe client an onvif:// source can drive, and the responder oxrtc answers with. The messages are oxrtc-onvif's."
 version = "0.3.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -17,6 +17,8 @@ fuzzing = []
 # not rewritten here: oxrtc-net's UdpListener already does it
 # (host_interfaces, select_v4, select_v6, Interface are all its public API).
 oxrtc-net.workspace = true
+# The WS-Discovery messages, the match rules and what a device is (D236).
+oxrtc-onvif.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["time", "net", "rt", "sync", "macros"] }
 # The send side only: picking the interface a multicast datagram leaves from
 # (IP_MULTICAST_IF) is a socket option tokio does not reach, and oxrtc-net has

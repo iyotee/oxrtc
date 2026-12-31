@@ -127,6 +127,7 @@ async fn offer(kind: Kind, state: ApiState, stream: std::sync::Arc<oxrtc_core::S
     let remote = crate::mp4::remote(request.extensions());
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let prefix = crate::resource::public_prefix(&state, request.headers());
+    let grant = request.extensions().get::<oxrtc_core::auth::Grant>().cloned();
     let body = match offer_body(&state, request).await {
         Ok(body) => body,
         Err((status, why)) => return error(status, why),
@@ -135,7 +136,10 @@ async fn offer(kind: Kind, state: ApiState, stream: std::sync::Arc<oxrtc_core::S
     let name = stream.name().to_owned();
     let answered = match kind {
         Kind::Whip => publish(&state, stream, sdp, remote, user_agent).await,
-        Kind::Whep => view(&state, stream, sdp, remote, user_agent).await,
+        Kind::Whep => {
+            let talk_off = state.talk_off(grant.as_ref(), &name);
+            view(&state, stream, sdp, remote, user_agent, talk_off).await
+        }
     };
     match answered {
         Ok(answered) => created(kind, &prefix, &name, answered),
@@ -167,12 +171,13 @@ async fn view(
     sdp: String,
     remote: Option<std::net::SocketAddr>,
     user_agent: Option<String>,
+    talk_off: Option<String>,
 ) -> Result<Answered, Box<Response>> {
     let Some(answerer) = state.answerer.clone() else {
         return Err(Box::new(error(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled")));
     };
     let name = stream.name().to_owned();
-    answerer.answer(stream, sdp, remote, user_agent, state.talk_off()).await.map_err(|refused| {
+    answerer.answer(stream, sdp, remote, user_agent, talk_off).await.map_err(|refused| {
         let fail = crate::routes::refused_offer(state, &name, &refused);
         let mut reply = error(fail.status(), fail.message());
         if refused == AnswerError::Busy {

@@ -21,13 +21,13 @@ use tokio::task::JoinHandle;
 use crate::counters::Counters;
 use crate::device::DeviceEntry;
 use crate::limiter::Limits;
-use crate::matching::DeviceType;
 use crate::responder::{Announcement, Reply, Responder};
 use crate::socket::{
     DiscoveryListener, DiscoverySocketError, MulticastSender, sending_addresses_v4, sending_interfaces_v6,
 };
 use crate::subnets::{LocalAddr, read_local_addresses};
 use crate::{DEFAULT_TTL, WSD_GROUP_V4, WSD_GROUP_V6, WSD_PORT};
+use oxrtc_onvif::xml::QName;
 
 /// How the responder is set up (`onvif.discovery.*`).
 #[derive(Debug, Clone)]
@@ -40,7 +40,7 @@ pub struct ResponderConfig {
     /// The TTL (hop limit) of what it sends.
     pub ttl: u32,
     /// Types added to every device's.
-    pub extra_types: Vec<DeviceType>,
+    pub extra_types: Vec<QName>,
     /// Scopes added to every device's.
     pub extra_scopes: Vec<String>,
     /// The amplification bounds.
