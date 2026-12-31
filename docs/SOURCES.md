@@ -456,9 +456,11 @@ streams:
 README advises for what its reader cannot (fMP4 segments, AES-128, a master playlist, an AAC that FFmpeg must
 re-wrap): it is the fallback for what the native HLS reader refuses. A URL whose path ends in `.m3u8` is given
 the `hls` input template ([CONFIGURATION.md](CONFIGURATION.md)); any other URL that is a playlist (a token path, a
-`/playlist` route) says `#input=hls`. Proven on the real path with FFmpeg 8.0.1 packaging a live window: MPEG-TS and
+`/playlist` route) says `#input=hls`. The template reads at the media's own pace (`-re`, D270), so a viewer is shown
+every picture, about three segments behind the newest one; `#input=http` reads as fast as the origin serves, nearer the
+live edge and in bursts that a browser drops most of. Proven on the real path with FFmpeg 8.0.1 packaging a live window: MPEG-TS and
 fMP4 segments, a master playlist, AES-128 (FFmpeg fetches the key and decrypts), a playlist that has ended
-(`#EXT-X-ENDLIST`, read with `-re` as a template of the file), the picture copied or transcoded to H.264, a WebRTC viewer
+(`#EXT-X-ENDLIST`, played at its own pace), the picture copied or transcoded to H.264, a WebRTC viewer
 decoding it from a keyframe (`apps/oxrtc/tests/hls_source_ffmpeg.rs`).
 
 What FFmpeg does not do, and the native reader does: it exits when the origin's playlist answers an error for ten

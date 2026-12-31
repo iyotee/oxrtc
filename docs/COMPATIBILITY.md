@@ -2401,7 +2401,7 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
 -i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
 MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
-playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags; the first is left out for
+playlist its own, `hls` (`-re -extension_picky 0 -rw_timeout {timeout}` before the same two flags; `-extension_picky` is left out for
 an FFmpeg whose HLS demuxer does not list it, such as Ubuntu 24.04's 6.1.1, which refuses the option). Measured
 2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
 bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
@@ -2423,6 +2423,24 @@ error is not a dropped connection), `-seg_max_retry 3` (a segment that answers `
 no hole in the timestamps with FFmpeg's default of 0, three runs of 3 each), `-live_start_index -3` (the default). The `hls` template applies to a URL whose path
 ends in `.m3u8` (and `#input=hls`), unless the file has its own `http` template, which wins for every http input
 (go2rtc's rule); the playlist read in full on the real path is `apps/oxrtc/tests/hls_source_ffmpeg.rs`.
+
+**Pacing (`-re`, D270, 2026-12-31).** Unpaced, FFmpeg takes each segment of a live playlist as fast as the origin
+serves it and the server hands a viewer 2 s of pictures in a few milliseconds. Measured with bench HS01's own harness (a
+1080p 25 fps camera packaged into 2 s MPEG-TS segments, a headless Edge WebRTC viewer, one run of 20 to 40 s each, on a
+shared PC: a smoke, not a published session):
+
+| Server and path | Pictures shown a second (of 25) | Dropped by the browser | First picture | Glass-to-glass latency |
+|---|---|---|---|---|
+| go2rtc 1.9.15 `ffmpeg:...#video=copy` (unpaced) | 4.8 | 217 | 472 ms | 1.2 s |
+| oxrtc `ffmpeg:...#video=copy`, unpaced (`hls` before D270) | 9.2 | 204 | 2179 ms | 2.2 s |
+| oxrtc `ffmpeg:...#video=copy`, `-re` | 24.4 | 0 | 747 ms | 6.2 s |
+| oxrtc, `-re -live_start_index -2` | 25.0 | 0 | 628 ms | 5.3 s |
+| MediaMTX 1.21.3 (its own reader, on demand) | 24.9 | 0 | 1039 ms | 6.9 s |
+
+`-re` is kept with FFmpeg's default start (three segments from the end, as RFC 8216 asks of a client): the reader
+measured at its own output (`ffmpeg_path.py`, rows `re`, `re-1`, `re-2`) then has no gap between pictures over 0.1 s,
+where starting two segments back leaves gaps of 0.7 s and one segment back 1.2 s. The latency of the unpaced path is
+had with `#input=http`.
 
 **Hardening, measured.** FFmpeg 8.0.1's HLS demuxer refuses by itself, for a playlist read over HTTP, a segment, a key or a
 map that names `tcp:`, `udp:`, `rtp:`, `file:`, `concat:`, `subfile` or `data:` (it opens only `http`, `https`, `crypto`

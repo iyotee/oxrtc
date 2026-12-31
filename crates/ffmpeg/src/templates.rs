@@ -23,7 +23,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     // the reader for as long as the origin holds it unless `-rw_timeout` ends it (60 s held: no picture
     // for the rest of a 32 s run, against 7 s of silence). Local files and other protocols stay out of
     // reach: `protocols::HTTP` is the whitelist of every http input, this one included.
-    ("hls", "-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}"),
+    // `-re` (D270): a live playlist hands FFmpeg a whole segment at once, which a viewer's browser
+    // then drops most of (9 of 25 pictures a second shown, bench HS01), and an ended one all of it.
+    ("hls", "-re -extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}"),
     // Without go2rtc's -fflags nobuffer (D11): FFmpeg then discards the
     // packets it read while probing its input, so the keyframe a new
     // subscriber is sent first (the GOP cache) was lost and the transcode

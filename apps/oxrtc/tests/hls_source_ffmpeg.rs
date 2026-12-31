@@ -138,20 +138,29 @@ async fn an_aes_128_playlist_is_decrypted_by_ffmpeg() {
     remove_dir(&dir).await;
 }
 
-/// A playlist that has ended (`#EXT-X-ENDLIST`) is a recording: read at its own
-/// pace (`-re`, a template of the file), it plays out as a live stream does.
+/// A playlist that has ended (`#EXT-X-ENDLIST`) is a recording, and a live one
+/// hands over a whole segment at once: the `hls` template reads both at the
+/// media's own pace (`-re`), so a viewer is shown a picture every 40 ms. Read
+/// as fast as the network gives it, the recording was gone before the viewer
+/// had connected, and a browser watching a live playlist dropped most pictures
+/// (bench HS01: 9 of 25 a second).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_playlist_that_ends_is_played_out_at_its_own_pace() {
+async fn a_playlist_is_played_at_its_own_pace() {
     let Some(tools) = Tools::find() else { return };
-    let (origin, dir) = origin(&tools, "hls-end", Packaging::Ts, 6).await;
+    let (origin, dir) = origin(&tools, "hls-end", Packaging::Ts, 8).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !std::fs::read_to_string(dir.join("index.m3u8")).unwrap_or_default().contains("#EXT-X-ENDLIST") {
         assert!(std::time::Instant::now() < deadline, "the packager did not end");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let source = format!("ffmpeg:{}#video=copy#input=paced", origin.url("index.m3u8"));
-    let (played, codecs) = viewed(&tools, "hls-end-run", &source, "  paced: -re -i {input}\n", 25).await;
+    let source = format!("ffmpeg:{}#video=copy", origin.url("index.m3u8"));
+    let started = std::time::Instant::now();
+    let (played, codecs) = viewed(&tools, "hls-end-run", &source, "", 100).await;
     assert_played(&played, &codecs);
+    assert!(played.video_frames >= 100, "{played:?}");
+    // 100 pictures are 4 s of the recording, of which the viewer's join replays
+    // one second at most (the GOP cache).
+    assert!(started.elapsed() >= Duration::from_millis(3500), "{:?}: {played:?}", started.elapsed());
     drop(origin);
     remove_dir(&dir).await;
 }

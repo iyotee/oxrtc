@@ -24,7 +24,8 @@ fn input(args: &[String]) -> String {
     line(&args[from..to])
 }
 
-const HLS: &str = "-extension_picky 0 -rw_timeout 5000000 -fflags nobuffer -flags low_delay";
+const HLS: &str =
+    "-readrate_initial_burst 0.001 -re -extension_picky 0 -rw_timeout 5000000 -fflags nobuffer -flags low_delay";
 
 #[test]
 fn a_playlist_url_is_read_with_the_hls_template_behind_the_http_whitelist() {

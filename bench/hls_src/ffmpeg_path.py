@@ -56,6 +56,11 @@ ROWS: dict[str, str] = {
     "hls": f"-extension_picky 0 -rw_timeout 5000000 {LOW}",  # oxrtc's `hls` template (crates/ffmpeg/src/templates.rs)
     "hls-1": f"-live_start_index -1 -extension_picky 0 -rw_timeout 5000000 {LOW}",
     "hls-2": f"-live_start_index -2 -extension_picky 0 -rw_timeout 5000000 {LOW}",
+    # Paced (HSPR3): the bursts of a live HLS input (a whole segment at once, then nothing) lose most pictures at a
+    # WebRTC viewer (HS01's smoke: 9 to 14 of 25 a second), which `-re` reads at the media's own rate instead.
+    "re": f"-re -extension_picky 0 -rw_timeout 5000000 {LOW}",
+    "re-1": f"-re -live_start_index -1 -extension_picky 0 -rw_timeout 5000000 {LOW}",
+    "re-2": f"-re -live_start_index -2 -extension_picky 0 -rw_timeout 5000000 {LOW}",
 }
 
 

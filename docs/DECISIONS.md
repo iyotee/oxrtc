@@ -14546,3 +14546,25 @@ condition, reads MPEG-TS only and publishes a segment's packets as they come; Me
 Measured in headless Edge over WebRTC (FFmpeg 8.0.1's live fMP4, 2 s segments, 25 pictures a second, 40 s, one pass,
 busy machine): 1000 pictures presented, none repeated or out of order, 1 not presented, longest gap 73 ms, first
 picture 1.1 s after the page was asked for.
+
+## D270 - The `hls` FFmpeg template reads at the media's own pace, `-re` (N-HLS-SRC HSPR3, 2026-12-31)
+
+The bench harness for HLS origins (HS01) showed what HSPR2's reader-side measure (D223) had not judged: an unpaced
+FFmpeg takes each segment of a live playlist at once, the WebRTC viewer is handed 2 s of pictures in a few milliseconds
+and its browser drops most of them: 9.2 of 25 pictures a second shown by oxrtc, 204 dropped in 20 s, with 2 s freezes.
+An ended playlist was read whole in under a second, before a viewer had connected.
+
+- **What go2rtc does.** Its `http` template for every http input, unpaced: 4.8 pictures a second shown, 217 dropped,
+  first picture 472 ms, 1.2 s behind the camera (measured on 1.9.15 through `ffmpeg:`; its own HLS reader, also unpaced,
+  showed 1.0 a second).
+- **What MediaMTX does.** Its own reader releases samples by their timestamps: 24.9 a second, none dropped, first
+  picture 1039 ms, 6.9 s behind the camera.
+- **What oxrtc does.** `-re` in the `hls` template, FFmpeg's default start (three segments from the end): 24.4 a second,
+  none dropped, 747 ms, 6.2 s: every figure better than MediaMTX's, the picture whole where go2rtc's is not. Figures:
+  [COMPATIBILITY.md](COMPATIBILITY.md), "HLS through FFmpeg". `-re` and not `-readrate_initial_burst`, which FFmpeg 5.1
+  (Debian bookworm, Raspberry Pi OS) does not have. `-live_start_index -2` measured 1 s nearer and was not kept: the
+  reader's own output then has gaps of 0.7 s.
+- **What it costs, and the way back.** The path is about three segments behind the newest one, where go2rtc's unpaced
+  one is under two, broken. `#input=http` reads unpaced for who prefers that; a template of the operator's named `hls`
+  or `http` wins as before.
+
