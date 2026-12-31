@@ -39,7 +39,7 @@ impl Sender {
                 self.replays.frames = self.replays.frames.saturating_add(1);
                 next = Some(self.poll(rtc, transmits)?);
             }
-            let end = group.last().map_or(0, |f| f.pts);
+            let end = group.last().map_or(0, |f| f.decode_time());
             if let Some(out) = self.tracks.get_mut(track) {
                 // A write refused mid-way breaks the chain again: video
                 // then waits for a keyframe, as after any loss.
@@ -64,7 +64,7 @@ impl Sender {
         let Some((last, wall)) = out.last_sent() else {
             return Some(group.iter().map(|f| (out.rtp_time(f.pts), f.received.into_std())).collect());
         };
-        let end = group.last().map_or(0, |f| u64::try_from(f.pts).unwrap_or(0));
+        let end = group.last().map_or(0, |f| u64::try_from(f.decode_time()).unwrap_or(0));
         let Some(times) = stamps(last, end, out.interval(), group.len()) else {
             debug!(track, frames = group.len(), "keyframe request not answered: the cached group does not fit");
             return None;

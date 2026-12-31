@@ -298,7 +298,7 @@ impl FragmentReader {
             }
         }
         out.stats.frames += 1;
-        let frame = Frame::new(index, pts, key, bytes);
+        let frame = Frame::new(index, pts, key, bytes).decoded_at(dts);
         out.events.push(FragmentEvent::Frame(ReadFrame { frame, dts, ticks: s.dts, track_id }));
     }
 

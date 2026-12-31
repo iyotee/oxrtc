@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
+use oxrtc_core::tts::SpeechRequest;
 use oxrtc_core::{BoxFuture, CancellationToken};
 use thiserror::Error;
 
@@ -27,6 +28,8 @@ pub struct PlaybackRequest {
     /// A URL or a file of the media directories: checked by the player, never
     /// by the route, and never logged raw.
     pub input: String,
+    /// A phrase to speak instead of `input`, which is then empty.
+    pub speech: Option<SpeechRequest>,
     /// How it is paced.
     pub pacing: PlaybackPacing,
     /// Samples a second of the PCM wanted (the speaker's rate).

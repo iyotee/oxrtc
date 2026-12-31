@@ -85,6 +85,10 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
                 keys.insert(format!("{section}.{literal}"));
             }
         }
+        // `talk.tts:` is a map of its own (F12C3).
+        if warnings(&format!("talk:\n  tts:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("talk.tts.{literal}"));
+        }
         // `rtsp.client:` is a map of its own.
         if warnings(&format!("rtsp:\n  client:\n    {literal}:\n")).is_empty() {
             keys.insert(format!("rtsp.client.{literal}"));
