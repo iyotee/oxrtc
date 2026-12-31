@@ -4,7 +4,7 @@
 //! of options of the table with values of their kinds, none of them a path or
 //! a second input, and reading the vector again gives the same vector.
 
-use super::{Checker, INPUT, MAX_TOKENS, join, table};
+use super::{Checker, INPUT, MAX_TOKENS, join, params, table};
 use crate::filters::drawtext::FontSet;
 
 /// The checker of the harness: fonts under the temporary directory (they need
@@ -55,6 +55,11 @@ fn check_vector(out: &[String], input: bool) -> Result<(), String> {
         }
         if value.starts_with('-') && !value.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
             return Err(format!("a value that is an option for {option}: {value:?}"));
+        }
+        if let table::Kind::Pairs(encoder) = def.kind
+            && !value.split(':').all(|p| p.split_once('=').is_some_and(|(k, _)| params::known(encoder, k)))
+        {
+            return Err(format!("an encoder setting that is not offered for {option}: {value:?}"));
         }
         if value.len() > super::MAX_TOKEN * 2 {
             return Err(format!("a value of {} bytes", value.len()));

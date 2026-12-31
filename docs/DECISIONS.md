@@ -10474,6 +10474,10 @@ so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by th
    lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
    `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
    as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+   The keys of `-x264-params`, `-x264opts` and `-x265-params` are a list too (`rawargs/params.rs`, review of FFRAW3): the
+   encoders read them as their own configuration and `dump-yuv=oxrtc.yaml`, `stats=`, `csv=` or `analysis-save=` wrote or
+   replaced a file in the server's working directory, `cqmfile=` read one (each measured on FFmpeg 8.0.1); go2rtc runs
+   them, and its own templates' `level=5.1:high-tier=0` passes.
 3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
    two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
 4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
