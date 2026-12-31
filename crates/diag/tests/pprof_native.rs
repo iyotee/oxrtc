@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 /// A plain function with no span in it: only a sampler can see it. Its loop
 /// calls nothing, not even in a build without optimisation (a `for` over a
-/// range calls `next` there, `black_box` is a call too): the time is its own,
-/// whichever instruction the processor stops on when the timer fires.
+/// range calls `next` there, `black_box` is a call too), and holds an inlined
+/// function (`wrapping_mul`): the time is its own, whichever of the two the
+/// first sample falls in.
 #[inline(never)]
 fn busy_loop_with_no_span(until: Instant) -> u64 {
     let mut acc = 0_u64;

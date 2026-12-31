@@ -96,9 +96,13 @@ fn run(
 
 /// The function names of a stack, outermost first. `pprof` keeps the
 /// innermost frame first, and inside one frame the innermost inlined
-/// function first.
+/// function first: only the last one, the function the code was compiled
+/// into, is kept. `pprof` counts together every sample whose frames start at
+/// the same functions, and keeps the address of the first of them: which
+/// inlined function that address falls in says nothing of the others, and
+/// naming it gave it the time of the whole function.
 fn root_first(frames: &Frames) -> Vec<String> {
-    frames.frames.iter().rev().flat_map(|frame| frame.iter().rev().map(pprof::Symbol::name)).collect()
+    frames.frames.iter().rev().filter_map(|frame| frame.last().map(pprof::Symbol::name)).collect()
 }
 
 impl Running for Sampler {

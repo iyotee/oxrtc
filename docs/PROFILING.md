@@ -89,7 +89,10 @@ library.
 * **Symbols.** The sampler names a function from the binary's symbol table. A
   release build strips debug information (`strip = "debuginfo"`) and keeps the
   names, which is enough to name a function; for lines, build with the
-  `profiling` profile.
+  `profiling` profile. A function the compiler inlined is counted under the one
+  it was compiled into, in every build: the `pprof` crate counts the samples of a
+  compiled function together and keeps one address of them, so it cannot say how
+  they fall between the functions inlined there. `perf` can (below).
 
 ## The `profiling` build profile
 
