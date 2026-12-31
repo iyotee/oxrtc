@@ -6,6 +6,10 @@
 //     "Use" puts the source into the form (the `...` of a hardware row selected);
 //   * a name that is markup is shown as text (the devices route is answered
 //     by a stub for that one check: names come from hardware);
+//   * the Test pattern builder and the Files button are offered only for the
+//     inputs `GET /api/ffmpeg` says this build reads (the rest of the proof
+//     answers that route with every input on, so the builder is exercised on a
+//     build that does not read them yet);
 //   * a test pattern is built, submitted through the form and played;
 //   * the form and /api/v1/config/streams work on the same streams (F21G3):
 //     what one writes the other reads, redacted, and a tag read before the
@@ -101,9 +105,24 @@ const closed = await start(false)
 try {
   const page = await open(server)
   const shot = name => page.screenshot({ path: `${out}/${name}.png`, fullPage: true })
-  check('the add page has the three finder buttons and the builder', (await page.locator('section.finders .row button').allInnerTexts()).includes('Devices') && (await page.locator('details.virtual').count()) === 1)
+  // What the page offers is what the server says it reads, unstubbed.
+  // After the page's own request: the server runs one at a time and says 503 to a second.
+  await page.waitForFunction(() => /^FFmpeg /.test(document.querySelector('.ffmpeg-facts').textContent))
+  const facts = await page.evaluate(() => fetch('api/ffmpeg').then(r => r.json()))
+  console.log('inputs this build reads: ' + JSON.stringify(facts.inputs))
+  check('the builder shows exactly where the server reads a test pattern', (await page.locator('details.virtual').isVisible()) === facts.inputs.virtual)
+  check('Files shows exactly where the server reads a file', (await page.locator('button:has-text("Files")').count() === 1) === facts.inputs.files)
+
+  // The rest of the proof drives the builder and the files list: say this build reads them.
+  await page.route('**/api/ffmpeg', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.inputs = { files: true, virtual: true, drawtext: true }
+    await route.fulfill({ response, json: body })
+  })
+  await page.reload()
   await page.waitForSelector('section.finders .row button:has-text("Files")')
-  check('Files is offered where the route answers 200', true)
+  check('the add page has the three finder buttons and the builder', (await page.locator('section.finders .row button').allInnerTexts()).includes('Devices') && await page.locator('details.virtual').isVisible())
 
   // Devices: the real route first (what this build lists), then a stub for the markup check.
   await page.click('button:has-text("Devices")')
@@ -249,6 +268,7 @@ try {
   const text = await off.locator('.finder-out').innerText()
   check('a server with allow_devices off names the key (403)', text.includes('ffmpeg.allow_devices'), text.replace(/\s+/g, ' '))
   await sleep(500)
+  await off.waitForFunction(() => /^FFmpeg /.test(document.querySelector('.ffmpeg-facts').textContent))
   check('no Files button where the files are not allowed', (await off.locator('button:has-text("Files")').count()) === 0)
   await off.screenshot({ path: `${out}/7-forbidden.png`, fullPage: true })
   await csp(off)

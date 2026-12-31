@@ -1932,11 +1932,14 @@ oxrtc only. What this FFmpeg is, from the capability probe (F16 FFIN2), so that
 a page or a support request shows why `#video=h264` is refused or `drawtext`
 fails: `{"version", "libavformat", "encoders", "filters": {"drawtext", "flite",
 "lavfi"}, "indevs", "allow": {"files", "devices", "screen", "listen"},
-"processes": {"running", "max"}, "hardware"}`. `encoders` are the transcode and
-hardware ones that are present; `allow.files` is the number of roots;
-`screen`, `listen` and `hardware` (`off`) are constants until F16 FFIN3 and FFHW3
-give them keys. FFmpeg that did not answer is `version: null` with empty lists.
-Deadline 30 s.
+"processes": {"running", "max"}, "hardware", "inputs": {"files", "virtual",
+"drawtext"}}`. `encoders` are the transcode and hardware ones that are present;
+`allow.files` is the number of roots; `hardware` is `off`, there being no key yet
+that puts a hardware engine on every transcode (`#hardware` on a source works
+without it). `inputs` says which of `ffmpeg:<file>`, `ffmpeg:virtual?...` and
+`#drawtext` this build reads, by planning one of each without running it (`files`
+is false with no root): the add page offers only those. FFmpeg that did not
+answer is `version: null` with empty lists. Deadline 30 s.
 
 ### `POST /api/ffmpeg`
 

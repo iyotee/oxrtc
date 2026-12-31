@@ -10963,12 +10963,18 @@ recordings).
    release, libavformat, the encoders and filters that matter, what the file allows, the process cap).
 5. `ffmpeg.allow_files` and `ffmpeg.allow_devices` are FFIN3's keys, written first by this lane because two routes need
    their gate; their enforcement on the sources (canonical paths, Landlock) stays FFIN3's.
+6. (Review of FFAPI3, 2026-12-31.) `GET /api/ffmpeg` also says which `ffmpeg:` forms this build reads, `inputs
+   {files, virtual, drawtext}`, by planning one probe source of each with the sources' own planner (nothing is opened
+   or started), and the add page offers its Files button, Test pattern section and clock only for those. The page first
+   offered all three while the server refused each with `400` (FFIN4, FFIN5 and FFHW5 not landed). go2rtc reads all
+   three and offers two buttons (devices, hardware): offering nothing that fails is as good on what the page shows, and
+   the three appear by themselves when the inputs land.
 
 **Why this is the same or better.** The shape is go2rtc's, so a go2rtc client works; the cost of a caller is bounded
 (go2rtc's hardware route can be asked for in a loop to start FFmpeg encodes for ever); and a credential no longer
 discloses the machine's hardware by default. **Not done:** the device enumeration itself (FFIN6, FFIN7: with the key on,
-the list is empty and the route answers `404 no sources`), `screen`, `listen` and `hardware` of `GET /api/ffmpeg` are
-constants (`false`, `false`, `off`) until FFIN3 and FFHW3 give them keys.
+the list is empty and the route answers `404 no sources`), `hardware` of `GET /api/ffmpeg` is the constant `off`
+(no key yet puts a hardware engine on every transcode; `screen` and `listen` are the file's since FFIN3).
 
 ## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
 

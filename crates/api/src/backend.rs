@@ -305,6 +305,21 @@ pub struct FfmpegSummary {
     pub processes: FfmpegProcesses,
     /// `off`, `auto` or the engine the hardware key names.
     pub hardware: String,
+    /// The `ffmpeg:` source forms this build reads: what a page may offer.
+    pub inputs: FfmpegInputs,
+}
+
+/// The `ffmpeg:` inputs, beyond a stream and a network address, that this
+/// build plans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegInputs {
+    /// `ffmpeg:/path/to/clip.mp4`, a file under `ffmpeg.allow_files`.
+    pub files: bool,
+    /// `ffmpeg:virtual?video=...`, a test pattern.
+    #[serde(rename = "virtual")]
+    pub test_pattern: bool,
+    /// `#drawtext=` on a transcode, with the filter in FFmpeg.
+    pub drawtext: bool,
 }
 
 /// Whether the filters and device a transcode needs exist.

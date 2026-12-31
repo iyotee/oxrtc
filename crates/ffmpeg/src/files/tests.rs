@@ -157,3 +157,19 @@ fn a_windows_verbatim_path_is_shown_plainly() {
     assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\clip.mp4")), "//srv/share/clip.mp4");
     assert_eq!(plain(Path::new("/media/clip.mp4")), "/media/clip.mp4");
 }
+
+/// A junction needs no privilege, so it is what a Windows machine has where a
+/// Unix one has a symbolic link: one that leaves the root is not listed.
+#[cfg(windows)]
+#[test]
+fn a_junction_out_of_the_root_is_not_followed() {
+    let (tree, outside) = (Tree::new(), Tree::new());
+    tree.file("real.mp4", 1);
+    outside.file("secret.mp4", 1);
+    let link = tree.0.join("away");
+    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside.0).output();
+    assert!(made.unwrap().status.success(), "mklink /J");
+    assert!(link.join("secret.mp4").is_file(), "the junction works");
+    assert_eq!(names(&list(std::slice::from_ref(&tree.0))), ["real.mp4"]);
+    std::fs::remove_dir(&link).unwrap();
+}

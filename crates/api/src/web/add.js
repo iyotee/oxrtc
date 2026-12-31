@@ -42,7 +42,8 @@
     const input = empty || sourceRow(list, '');
     input.value = text;
     input.focus();
-    const dots = text.indexOf('...');
+    // Only a hardware row's dots, never three in a file's name.
+    const dots = text.startsWith('ffmpeg:...') ? text.indexOf('...') : -1;
     if (dots >= 0) input.setSelectionRange(dots, dots + 3);
   }
 

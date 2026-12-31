@@ -64,6 +64,25 @@ async fn the_finders_call_the_three_lists_and_say_why_one_is_refused() {
     assert!(script.contains("aria-live"));
 }
 
+/// A source form this build refuses is not offered: the builder and the
+/// Files button wait for `GET /api/ffmpeg`'s `inputs`, and no list is walked
+/// when the page opens.
+#[tokio::test]
+async fn the_page_offers_only_the_inputs_the_server_says_it_reads() {
+    let api = Api::new();
+    let finders = get(&api, "/ui/add_finders.js").await;
+    assert!(finders.contains("OX.json('api/ffmpeg')"), "the page does not ask what the server reads");
+    assert!(finders.contains("info.inputs.files") && !finders.contains("OX.api(KINDS.files.route)"), "{finders}");
+    // A 403 without the file's words is a login's, not a key to set.
+    assert!(finders.contains("/disabled by configuration/.test(error.message)"));
+    // A file named `a...b.mp4` is filled in as it is: only a hardware row's
+    // `ffmpeg:...` is left selected for the input to replace.
+    assert!(get(&api, "/ui/add.js").await.contains("text.startsWith('ffmpeg:...')"));
+    let builder = get(&api, "/ui/add_virtual.js").await;
+    assert!(builder.contains("class: 'virtual', hidden: true"));
+    assert!(builder.contains("!inputs.virtual") && builder.contains("!inputs.drawtext"));
+}
+
 #[tokio::test]
 async fn the_builder_writes_go2rtcs_source_and_refuses_what_would_split_it() {
     let api = Api::new();

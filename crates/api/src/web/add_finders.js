@@ -25,11 +25,33 @@
     },
   };
 
+  /**
+   * What this server's FFmpeg is and which inputs this build reads
+   * (`GET /api/ffmpeg`), asked once; `null` when it cannot be read.
+   */
+  let facts = null;
+  OX.ffmpegFacts = function () {
+    const ask = () => OX.json('api/ffmpeg');
+    // One probe runs at a time: another page's answer is a moment away.
+    const later = () => new Promise(done => setTimeout(done, 1000)).then(ask);
+    facts = facts || ask().catch(later).catch(() => null);
+    return facts;
+  };
+
+  /** The line that says why a transcode or a clock would be refused. */
+  function about(info) {
+    if (!info.version) return 'FFmpeg did not answer on this server: ffmpeg: sources cannot run here.';
+    const video = (info.encoders || []).filter(name => /264|265|hevc|jpeg/.test(name));
+    const text = info.filters && info.filters.drawtext ? '' : ' It has no drawtext filter: #drawtext fails.';
+    return 'FFmpeg ' + info.version + ' here, built with the video encoders ' + (video.join(', ') || 'none') + '.' + text;
+  }
+
   /** The words for an answer that is not a list. */
   function refusal(kind, error) {
     const spec = KINDS[kind];
     const status = error.status;
-    if (status === 403) {
+    // A 403 that is not the file's answer is a login without the right.
+    if (status === 403 && /disabled by configuration/.test(error.message)) {
       return el('p', { class: 'notice warn' }, 'This server does not list its ' + spec.what + ': it is allowed by ',
         el('code', { text: spec.key }), ' in the configuration file.');
     }
@@ -126,16 +148,18 @@
     button('devices');
     button('hardware');
 
-    // The files are offered only where the server lists some: a 403 here
-    // is the usual answer and a button that always says so would be noise.
-    OX.api(KINDS.files.route).then(async reply => {
-      const body = await reply.json();
-      if (Array.isArray(body && body.sources) && body.sources.length) button('files');
-    }).catch(() => { /* not allowed, none, or an older server: no button */ });
+    // The files are offered only where the file names a root and this build
+    // reads a file as a source: otherwise a Use would only be refused.
+    const server = el('p', { class: 'hint ffmpeg-facts' });
+    OX.ffmpegFacts().then(info => {
+      if (!info) return;
+      server.textContent = about(info);
+      if (info.inputs && info.inputs.files && info.allow && info.allow.files) button('files');
+    });
 
     return el('section', { class: 'finders', 'aria-labelledby': 'finders-title' },
       el('h2', { id: 'finders-title', text: 'Find a source' }),
       el('p', { class: 'hint' }, 'What this machine has. A click puts the source into the form; nothing is opened.'),
-      buttons, out);
+      server, buttons, out);
   };
 })();

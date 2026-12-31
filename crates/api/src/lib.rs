@@ -126,9 +126,9 @@ const TALK_NOT_ALLOWED: &str = "this user may not talk on this stream";
 pub use auth::{Auth, Users};
 pub use backend::IceRestart;
 pub use backend::{
-    AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, HooksBackend,
-    IceSummary, Listing, ProbeError, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo, RawVideoError,
-    ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+    AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegInputs, FfmpegProbes, FfmpegProcesses, FfmpegSummary,
+    HooksBackend, IceSummary, Listing, ProbeError, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo,
+    RawVideoError, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
 };
 pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};

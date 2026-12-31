@@ -44,8 +44,17 @@ async fn the_summary_is_this_machines_ffmpeg_and_the_files_are_the_trees() {
     std::fs::write(media.join("sub").join("song.FLAC"), b"x").unwrap();
     std::fs::write(media.join("notes.txt"), b"x").unwrap();
     let root = media.display().to_string().replace('\\', "/");
-    let app =
-        App::start(&parse(&config(&tools, &format!("  allow_files: [\"{root}\"]\n"))).unwrap().0, None).await.unwrap();
+    let app = App::start(
+        &parse(
+            &config(&tools, &format!("  allow_files: [\"{root}\"]\n"))
+                .replace("api:\n", "api:\n  allow_stream_changes: true\n"),
+        )
+        .unwrap()
+        .0,
+        None,
+    )
+    .await
+    .unwrap();
 
     let reply = get(&app, "/api/ffmpeg").await;
     assert_eq!(reply.status, 200, "{}", reply.text());
@@ -59,6 +68,7 @@ async fn the_summary_is_this_machines_ffmpeg_and_the_files_are_the_trees() {
     assert_eq!(summary["allow"], serde_json::json!({"files": 1, "devices": false, "screen": false, "listen": false}));
     assert_eq!(summary["processes"]["max"], 64);
     assert_eq!(summary["hardware"], "off");
+    let inputs = summary["inputs"].clone();
 
     let reply = get(&app, "/api/ffmpeg/files").await;
     assert_eq!(reply.status, 200, "{}", reply.text());
@@ -69,6 +79,23 @@ async fn the_summary_is_this_machines_ffmpeg_and_the_files_are_the_trees() {
     let url = sources[0]["url"].as_str().unwrap();
     assert!(url.starts_with("ffmpeg:") && url.ends_with("/media/clip.mp4") && !url.contains('\\'), "{url}");
     assert!(std::path::Path::new(url.trim_start_matches("ffmpeg:")).is_file(), "the url names the file: {url}");
+    // What the page offers is what a stream may be made of: each `inputs`
+    // flag is true exactly when the server takes such a source.
+    for (flag, source) in [("files", url), ("virtual", "ffmpeg:virtual?video=testsrc&size=640x360&rate=10#video=h264")]
+    {
+        let source =
+            source.replace('%', "%25").replace('&', "%26").replace('#', "%23").replace('?', "%3F").replace(' ', "%20");
+        let path = format!("/api/streams?name=probe_{flag}&src={source}");
+        let put = Request::new("PUT", &path);
+        let taken = put.auth(USER, PASS).send(app.addresses().api).await;
+        assert_eq!(
+            inputs[flag].as_bool(),
+            Some(taken.status == 200),
+            "{flag}: {inputs} {} {}",
+            taken.status,
+            taken.text()
+        );
+    }
 
     let reply = get(&app, "/api/ffmpeg/devices").await;
     assert_eq!(reply.status, 403);
