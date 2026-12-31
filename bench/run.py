@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import always_keys  # noqa: E402
 import always_run  # noqa: E402
 import hass_keys  # noqa: E402
+import hls_keys  # noqa: E402
 import hass_run  # noqa: E402
 import shim_keys  # noqa: E402
 import bitrate  # noqa: E402
@@ -56,6 +57,7 @@ import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
 import whip_run  # noqa: E402
 from cams import media  # noqa: E402
+from cams import hls_origin  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
 from cams.stall_proxy import StallProxy  # noqa: E402
 from clients.browser import BrowserProbe, Viewer, analyze_viewer  # noqa: E402
@@ -67,7 +69,9 @@ from quiet import KEEP_MARGIN_S, quiet_machine  # noqa: E402
 from sample import TreeSampler, background_load, summarize  # noqa: E402
 from servers.base import Camera  # noqa: E402
 
-CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl", "ffmpeg_seg")
+CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl", "ffmpeg_seg",
+              # the second rows of HLS-origin scenarios (hls_keys.py): a server's other way to read the same origin
+              "go2rtc_ffmpeg", "oxrtc_ffmpeg", "mediamtx_always")
 
 
 def adapter(name: str):
@@ -151,6 +155,8 @@ class Run:
         self._camera_url: str | None = None
         #: WR04: the relay between the contenders and the camera server (pull_run.Impaired), set once that server is up.
         self._impaired = None
+        #: The cameras read as HLS (hls_keys.py): their origin and what feeds it, or None.
+        self._hls: hls_origin.HlsOrigin | None = None
 
     def execute(self) -> dict:
         record: dict = {
@@ -187,9 +193,11 @@ class Run:
                                             stream_names(1)[0]).start()
                 record["hass"] = hass_run.facts(self.data, stand_in, cam_server.kind)
             away = always_keys.never_started(self.data)  # AA02, AA03: the camera is never started
+            if hls := hls_keys.spec(self.data):
+                self._hls = hls_origin.HlsOrigin(hls, self.dir / "hls", self.count).start()
             for i in range(1, self.count + 1):
                 if i not in fed and not away:  # a camera that publishes starts once the server under test is healthy
-                    self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
+                    self.publishers[i] = self._publisher(i, cam_server, media_path).start()
             for pub in self.publishers.values():
                 pub.wait_ready()
             if not fed and not away:
@@ -203,6 +211,8 @@ class Run:
                        if not pull_keys.pulled(self.data)
                        else pull_run.cameras(self.data, self.server_cls, cam_server, self.count,
                                              self._impaired.port if self._impaired else None))
+            if self._hls is not None:
+                cameras = [Camera(i, self._hls.url(i), None) for i in range(1, self.count + 1)]
             if stand_in is not None:
                 cameras = hass_run.cameras(self.data, self.server_cls, stand_in)
             if shim_keys.is_shim(self.data):
@@ -243,6 +253,7 @@ class Run:
                                             queries=list(group.get("queries", [""]))).start(server))
             sampler = TreeSampler(server.pid, extra_pids=server.record_pids).start()
             t0 = time.time()
+            hls_t0 = self._hls.now() if self._hls is not None else 0.0
             if server.record:
                 durability_sampler = durability.DurabilitySampler(
                     server.record_dir(), interval=0.1 if self.duration <= 3600 else 1.0).start()
@@ -278,6 +289,8 @@ class Run:
                 time.sleep(max(0.0, self.duration - (time.time() - t0)))
             self._halt.set()
             faults.join(timeout=30)
+            if self._hls is not None:
+                record["hls_origin"] = self._hls.facts(hls_t0, self._hls.now())
             record["readers"] = [r.result() for r in readers]
             for key, group in extra.items():
                 record[key] = [r.result() for r in group]
@@ -344,6 +357,8 @@ class Run:
                 self._stall.stop()
             if stand_in is not None:
                 stand_in.stop()
+            if self._hls is not None:
+                self._hls.stop()  # after the publishers: they write into its folder
             if self._impaired is not None:
                 pull_run.finish(record, self._impaired)
             if cam_server is not None:
@@ -381,6 +396,8 @@ class Run:
         """Camera `cam`'s publisher, again (after a fault)."""
         if cam in self._feeds:
             return ingest_run.publisher(self._feeds[cam], self._server, cam_server, self.dir / "cams")
+        if self._hls is not None:
+            return self._hls.publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
         return Publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
 
     def _calibration_s(self) -> float:
@@ -605,13 +622,13 @@ def main(argv: list[str] | None = None) -> int:
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
         probed = (ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
                   or hass_keys.features(data) or onvif_keys.features(data)
-                  or shim_keys.features(data))
+                  or shim_keys.features(data) or hls_keys.features(data))
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
                            or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n))
                            or hass_keys.unsupported(data, adapter(n)) or onvif_keys.unsupported(data, adapter(n))
-                           or shim_keys.unsupported(data, adapter(n)))
+                           or shim_keys.unsupported(data, adapter(n)) or hls_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

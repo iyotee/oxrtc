@@ -216,6 +216,16 @@ class Server:
         """The source line of the stand-in's camera `url` (`hass://host:port?entity_id=...&token=...`) for this contender."""
         return url
 
+    # -- cameras read as HLS (hls_keys.py) --------------------------------------
+    #: True for a contender that exists only as a second row of an HLS-origin scenario (another way to read it).
+    hls_only: ClassVar[bool] = False
+
+    @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        """Why this contender cannot read this HLS origin (hls_keys.spec), or None. 'Unsupported by the reference' is
+        said with its cause."""
+        return f"the {cls.name} adapter has no HLS source"
+
     def ingest_url(self, protocol: str, stream: str) -> str | None:
         if protocol == "whip":
             return self.publish_url(stream)

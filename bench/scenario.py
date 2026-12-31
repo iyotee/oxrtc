@@ -26,6 +26,8 @@ A scenario is data, never code. Its keys:
 A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
 500, as openIVR's hold_open() tries `audio=opus` then `video=`.
+    cameras.origin: {kind: hls, segment, segment_s, window, ...}   the cameras are read as HLS, from an origin the
+                                         bench makes of their media (hls_keys.py says each; HS01, HS02, PLAN-N-HLS-SRC.md)
     faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02); `target: upstream` also stops the camera server of a
                                          pulled scenario, `every_s` + `times` repeat a fault (fault_keys.py says each)
     stall:   {keyframe_ms}               each camera's keyframes come `keyframe_ms` late, the pictures behind them
@@ -73,6 +75,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import always_keys  # noqa: E402
 import fault_keys  # noqa: E402
 import hass_keys  # noqa: E402
+import hls_keys  # noqa: E402
 import ingest_keys  # noqa: E402
 import netem_keys  # noqa: E402
 import onvif_keys  # noqa: E402
@@ -230,6 +233,7 @@ def validate(data: dict) -> None:
         if layout(data) != "plain" or data.get("faults"):
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
+    hls_keys.validate(data, layout(data), ScenarioError)
     onvif_keys.validate(data, ScenarioError)
     talk_keys.validate(data, ScenarioError)
     pull_keys.validate(data, layout(data), ScenarioError)
