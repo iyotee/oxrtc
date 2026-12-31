@@ -76,7 +76,7 @@ fn documented(page: &str) -> BTreeMap<String, Vec<String>> {
 }
 
 /// The rows that stand for any name: a stream, a preload, a template, a module, a variable, a path.
-const ANY_NAME: [&str; 9] = [
+const ANY_NAME: [&str; 10] = [
     "streams.<name>",
     "preload.<name>",
     "publish.<name>",
@@ -86,6 +86,7 @@ const ANY_NAME: [&str; 9] = [
     "paths.<name>",
     "hooks.endpoints.<name>.headers.<header>",
     "hooks.endpoints.<name>.headers_env.<header>",
+    "talk.tts.headers.<name>",
 ];
 
 #[test]

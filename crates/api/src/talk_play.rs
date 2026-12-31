@@ -215,6 +215,7 @@ pub(crate) async fn start(
     };
     let hub = state.hub.clone();
     let limits = hub.limits().talk.clone();
+    let mut speech = None;
     let (address, own) = match &wanted.input {
         Input::Address(address) => (address.clone(), false),
         Input::Name(name) => {
@@ -223,8 +224,9 @@ pub(crate) async fn start(
             }
             (own_address(state, name)?, true)
         }
-        Input::Speech { .. } => {
-            return Err(text(StatusCode::NOT_IMPLEMENTED, "streams: text to speech is not available yet (talk.tts)"));
+        Input::Speech(request) => {
+            speech = Some(request.clone());
+            (String::new(), false)
         }
     };
     let cancel = CancellationToken::new();
@@ -233,6 +235,7 @@ pub(crate) async fn start(
     let max = wanted.duration.map_or(limits.max_duration_play, |d| d.min(limits.max_duration_play));
     let request = PlaybackRequest {
         input: address.clone(),
+        speech: speech.clone(),
         pacing: wanted.pacing,
         rate: choice.rate,
         volume: wanted.volume,
@@ -256,11 +259,16 @@ pub(crate) async fn start(
     };
     let rate = handle.input_format().clock_rate;
     let id = state.plays.next_id();
+    let what = match &speech {
+        Some(request) => request.text.clone(),
+        None if own => format!("stream:{}", address.rsplit('/').next().unwrap_or_default()),
+        None => address,
+    };
     let line = Arc::new(Line {
         id,
         dst: dst.clone(),
         origin: wanted.origin.as_str(),
-        input: label(&if own { format!("stream:{}", address.rsplit('/').next().unwrap_or_default()) } else { address }),
+        input: label(&what),
         remote: peer,
         started: Instant::now(),
         handle,

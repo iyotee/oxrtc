@@ -14293,6 +14293,42 @@ than 64 times in a session's life.
   whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
   that page. Every other refused line keeps port 0.
 
+## D262 - A phrase is spoken by FFmpeg's flite or by the operator's HTTP engine, and no character of it is syntax (F12C3, 2026-12-30)
+
+go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
+`flite=text='<phrase>'` (`internal/ffmpeg/virtual/virtual.go`), and therefore
+refuses a phrase with `'`, `"`, `&`, `%` or `$` (`400`); its `voice=` appends
+`:voice<name>`, which FFmpeg refuses (7.1.5: `No option name near 'voiceslt'`):
+its `voice=` answers `200` and nothing reaches the camera (measured in Debian
+against the speaker-camera fixture: the phrase with no voice 2.72 s on the
+camera, the same phrase with an apostrophe `400`, with `voice=slt` `200` and no
+sound; oxrtc spoke all three, 2.75 s, 2.31 s and 1.46 s). No other engine, no
+setting. MediaMTX 1.21.3 has no speech.
+
+oxrtc:
+
+- **`flite`** reads the phrase from a file of a private directory
+  (`flite=textfile=s<n>.txt`, run in that directory), so every character a
+  person writes is spoken; the voice is one of those FFmpeg lists, passed as
+  `voice=`; one process per phrase, counted and confined, 15 s, 8 MiB.
+- **An HTTP engine** (`talk.tts.*`) for every FFmpeg without `flite` (the
+  Windows builds) and every better voice: a URL template and a JSON body with
+  `{text}`, `{voice}`, `{lang}`, headers from the file, the answer an audio
+  file or, with `response_url`, a JSON naming one (Home Assistant). A request
+  chooses the three values only.
+- **Which one**: `talk.tts.engine`, else `flite` when the FFmpeg has it, else
+  the URL, else `500` naming `talk.tts.url`.
+- The last 16 phrases (2 MiB) are kept: a doorbell's announcement is said once.
+- The audio is played by the player that plays any file (pacing, gain, loop,
+  duration, the process cap), from a private file removed with the sound: one
+  path, not a second one for speech.
+
+A command of the operator's (`espeak-ng`, a `piper` binary) is not built: it is
+the owner's question, like `exec:`.
+
+Changes if: the owner wants a command engine, or an engine that streams is
+needed (the answer is then played as it comes, not whole).
+
 ## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
 
 - **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
