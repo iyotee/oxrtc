@@ -37,7 +37,9 @@ fn the_program_answers_while_its_input_is_open() {
             .expect("start fake_ha"),
     );
     let mut first = String::new();
-    BufReader::new(running.0.stdout.take().unwrap()).read_line(&mut first).unwrap();
+    // Held to the end: the program prints a second line, and a closed pipe would end it there.
+    let mut output = BufReader::new(running.0.stdout.take().unwrap());
+    output.read_line(&mut first).unwrap();
     let address = first.trim().strip_prefix("url=http://").expect("the url line").to_owned();
 
     let mut socket = TcpStream::connect(address).unwrap();

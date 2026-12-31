@@ -67,3 +67,22 @@ fn a_suspect_endpoint_is_probed_one_request_at_a_time_with_a_doubling_spacing() 
     let seconds: Vec<u64> = spacings.iter().map(Duration::as_secs).collect();
     assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
 }
+
+#[test]
+fn the_shares_never_add_up_to_more_than_the_bound_and_nobody_gets_none() {
+    assert_eq!(fair_shares(&[4], 32), [4]);
+    assert_eq!(fair_shares(&[4, 4, 4, 4], 32), [4, 4, 4, 4]);
+    assert_eq!(fair_shares(&[64, 1, 64], 32), [15, 1, 16]);
+    assert_eq!(fair_shares(&[4, 4, 4, 4], 4), [1, 1, 1, 1]);
+    assert_eq!(fair_shares(&[8; 32], 32), [1; 32]);
+    assert_eq!(fair_shares(&[4; 3], 2), [1, 1, 1]);
+    assert_eq!(fair_shares(&[], 32), [0_u32; 0]);
+    for max in [1, 7, 32, 1024] {
+        for n in 1..=32_u32 {
+            let wanted: Vec<u32> = (0..n).map(|i| 1 + (i * 37) % 64).collect();
+            let shares = fair_shares(&wanted, max);
+            assert!(shares.iter().zip(&wanted).all(|(s, w)| *s >= 1 && s <= w));
+            assert!(shares.iter().sum::<u32>() <= max.max(n), "{wanted:?} {max}: {shares:?}");
+        }
+    }
+}

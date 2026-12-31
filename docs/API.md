@@ -285,7 +285,25 @@ contract's 250 ms pause, counted as a failure of the address (the `429` rule
 above); an authorizer that cannot decide (its hashing gate is busy) is `503`
 with `Retry-After` and no failure. The session ends at the grant's end (a
 token's `exp`, a backend's `expireAt`) and as soon as the user is removed or
-changed (`Authorizer::is_current`, read at the session's next use).
+changed (`Authorizer::is_current`, read at the session's next use). A stream
+or a socket already open is not ended by either.
+
+Beyond the stream a request names, the grant is asked for what the request
+does:
+
+- a `src` that is a source (`/api/ws`, `/api/frame.jpeg`, `/api/stream.mp4`,
+  go2rtc's `GetOrPatch`) needs `streams` on the name it is set under: `read`
+  alone does not make the server open a URL;
+- a `src` that links to this server's own RTSP listener needs `read` on the
+  stream it links to;
+- a permission limited to some `protocols` holds for each message of
+  `/api/ws` (`webrtc`, `mse`, `hls`, `mjpeg`, `mp4`), answered
+  `{"type": "error", "value": "<type>: not allowed"}` otherwise;
+- a viewer's microphone line is taken only with `talk` on the stream, and
+  `POST /api/streams?dst=<stream>` (play on its speaker) needs `talk`;
+- a request that names no stream (a listing other than `GET /api/streams`,
+  `DELETE /api/publish`, the RTSPtoWeb routes whose body names it) needs a
+  permission on every stream: no `path`, or `*`, and no `except`.
 
 ### `GET /api/login`
 
@@ -1931,7 +1949,7 @@ request:
 
 - `POST /api/ffmpeg?dst=<stream>&file=<path or URL>` (a file or any input played at
   its own rate), `&live=<URL>` (or oxrtc's `&url=`; played as it comes),
-  `&text=<phrase>[&voice=<voice>]`, with oxrtc's `&volume=0..4`, `&loop=1`
+  `&text=<phrase>[&voice=<voice>][&lang=<tag>]`, with oxrtc's `&volume=0..4`, `&loop=1`
   (a file again and again, until the longest duration) and `&duration=<s>`.
   go2rtc's statuses: `404` for a `dst` that is no stream, `400` for none of
   `file`, `live` and `text` (read in that order, an empty value is absent) or an
@@ -1942,7 +1960,7 @@ request:
   `#input=file` plays at the sound's own rate, `#input=live` as it comes), a URL, a
   file, the name of another stream of this server (the sound of one camera on
   another's speaker: it is read through this server's own RTSP address, `500` when
-  there is no RTSP server) or `ffmpeg:tts?text=..&voice=..`. Any other `#` option,
+  there is no RTSP server) or `ffmpeg:tts?text=..&voice=..&lang=..`. Any other `#` option,
   or `#input=` word, is `400`: nothing a request says reaches FFmpeg as an option.
 - `DELETE /api/talk?dst=<stream>` stops it (see below); so does an empty `src`.
 
@@ -1957,8 +1975,20 @@ holds (`403` naming the key), and a local file only inside `talk.media_dirs`
 (canonicalised: no link or `..` leaves it; **none by default**, `403` naming the key,
 where go2rtc reads any file of the host; `talk.go2rtc_input_policy: true` restores
 that and says so in its name). No other protocol is played (`concat:`, `pipe:`, `lavfi`,
-`data:` and the others are `400`). `text=` is `501` until the text to speech engine
-(F12C3) is in; a phrase with a quote, `&`, `%` or `$` is `400`, as go2rtc's.
+`data:` and the others are `400`).
+
+**Speech** (F12C3, D262). `text=` is said by the engine of `talk.tts` (see
+CONFIGURATION.md): FFmpeg's `flite` filter where this FFmpeg has it, else the
+operator's HTTP engine, else `500` `streams: this FFmpeg has no flite filter; set
+talk.tts.url`. A phrase is 1 to 1000 characters and **any** character a person
+writes is spoken: an apostrophe, quotes, `&`, `%`, `$` (go2rtc refuses the last
+five); a control character other than a line break or a tab is `400`, as is a
+`voice=` that is not a token or (for `flite`) not one of its voices, and a `lang=`
+that is not a language tag or (for `flite`) not English. The request chooses the
+text, the voice and the language only: the engine, its address and its headers
+are the file's. The last 16 phrases (2 MiB) are kept, so the same announcement
+plays at once. `503` when every FFmpeg slot is taken, `500` when the engine
+fails, answers no audio or takes more than 15 s.
 
 **What the speaker is given.** The sound is made in the first codec the camera's
 speaker takes among G.711 A-law, mu-law and linear 16-bit, at its clock rate
@@ -2082,7 +2112,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 
 | go2rtc route | Here |
 |---|---|
-| `POST /api/streams?dst=<stream>` (a source played to a camera), `POST /api/ffmpeg` | served (F12C2, `POST /api/ffmpeg` above); with `text=` and a camera's own speaker waiting for F12C3 and F12A3 |
+| `POST /api/streams?dst=<stream>` (a source played to a camera), `POST /api/ffmpeg` | served (F12C2, `POST /api/ffmpeg` above), `text=` spoken by `talk.tts` (F12C3) |
 | `/api/stream.flv`, `.ascii` | `404` (M6; `stream.ts` is F14 TSOUT2's, `stream.y4m` P7's) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |

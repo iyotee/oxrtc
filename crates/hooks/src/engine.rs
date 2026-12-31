@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use crate::config::{ConfigError, Endpoint};
 use crate::deliver::{EndpointEnv, Item, prepare};
 use crate::event::{EventFactory, HookEvent, ServerInfo};
+use crate::guard::fair_shares;
 use crate::guard::{Breaker, TokenBucket};
 use crate::kind::EventKind;
 use crate::queue::{Pushed, Queue};
@@ -44,6 +45,12 @@ pub(crate) struct EndpointRuntime {
     pub(crate) wake: Notify,
     pub(crate) stats: EndpointStats,
     last_warn: Mutex<Option<Instant>>,
+    last_outage_warn: Mutex<Option<Instant>>,
+    /// The outage in the log has not been said to be over yet.
+    outage_logged: AtomicBool,
+    /// Requests this endpoint may have in flight: its `concurrency`, or its
+    /// share of `hooks.max_in_flight` when the endpoints ask for more.
+    pub(crate) slots: usize,
 }
 
 impl EndpointRuntime {
@@ -57,7 +64,27 @@ impl EndpointRuntime {
 
     /// Whether a warning may be logged now (one a minute per endpoint).
     pub(crate) fn warn_due(&self, now: Instant) -> bool {
-        let mut last = self.last_warn.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::due(&self.last_warn, now)
+    }
+
+    /// The breaker opened. A receiver that flaps opens it every few seconds:
+    /// the log says so once a minute and the counter holds every time.
+    pub(crate) fn log_outage(&self, now: Instant) {
+        if Self::due(&self.last_outage_warn, now) {
+            self.outage_logged.store(true, Ordering::Relaxed);
+            tracing::warn!(endpoint = %self.endpoint.name, "endpoint failing: one request at a time until one succeeds");
+        }
+    }
+
+    /// The breaker closed: said only for an outage the log holds.
+    pub(crate) fn log_recovery(&self) {
+        if self.outage_logged.swap(false, Ordering::Relaxed) {
+            tracing::info!(endpoint = %self.endpoint.name, "endpoint answers again");
+        }
+    }
+
+    fn due(limiter: &Mutex<Option<Instant>>, now: Instant) -> bool {
+        let mut last = limiter.lock().unwrap_or_else(PoisonError::into_inner);
         if last.is_some_and(|at| now.saturating_duration_since(at) < WARN_EVERY) {
             return false;
         }
@@ -112,7 +139,8 @@ impl EndpointRuntime {
         self.stats.dropped(reason, 1);
         self.stats.mark_dropped(id, reason);
         if self.warn_due(now) {
-            tracing::warn!(endpoint = %self.endpoint.name, reason = reason.name(), "an event was dropped");
+            let count = self.stats.snapshot().drops.get(reason as usize).copied().unwrap_or(0);
+            tracing::warn!(endpoint = %self.endpoint.name, reason = reason.name(), count, "an event was dropped");
         }
     }
 }
@@ -207,7 +235,13 @@ impl Engine {
     ) -> Result<Self, ConfigError> {
         let now = Instant::now();
         let mut eps = Vec::new();
-        for endpoint in &config.endpoints {
+        let wanted: Vec<u32> = config.endpoints.iter().map(|e| e.concurrency).collect();
+        if config.endpoints.len() > usize::try_from(config.max_in_flight).unwrap_or(usize::MAX) {
+            tracing::warn!(
+                "hooks.max_in_flight is below the number of endpoints: a hung receiver can delay the others"
+            );
+        }
+        for (endpoint, slots) in config.endpoints.iter().zip(fair_shares(&wanted, config.max_in_flight)) {
             let resolved = env.iter().find(|e| e.endpoint == endpoint.name);
             let (headers, secrets, values) = resolved.map_or((Vec::new(), Vec::new(), Vec::new()), |r| {
                 (r.headers.clone(), r.secrets.clone(), r.values.clone())
@@ -242,6 +276,9 @@ impl Engine {
                 wake: Notify::new(),
                 stats: EndpointStats::default(),
                 last_warn: Mutex::new(None),
+                last_outage_warn: Mutex::new(None),
+                outage_logged: AtomicBool::new(false),
+                slots: usize::try_from(slots).unwrap_or(1),
             }));
         }
         let (stop, stopped) = watch::channel(false);
@@ -419,8 +456,11 @@ impl Engine {
         let _ = self.shared.stop.send(true);
         let tasks: Vec<JoinHandle<()>> =
             std::mem::take(&mut *self.tasks.lock().unwrap_or_else(PoisonError::into_inner));
+        // One second for all of them together: the bound does not grow with
+        // the number of endpoints.
+        let stopped_by = Instant::now() + Duration::from_secs(1);
         for task in tasks {
-            let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
+            let _ = tokio::time::timeout_at(stopped_by, task).await;
         }
         let index = DropReason::Shutdown as usize;
         self.shared.eps.iter().map(|ep| ep.stats.snapshot().drops.get(index).copied().unwrap_or(0)).sum()

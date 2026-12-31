@@ -10401,8 +10401,8 @@ contract over forty files, strict on a run, the report, sixteen mistakes through
 `config_print`.
 ## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
 
-F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
-`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `limiter.rs`,
+`subnets.rs`, `device.rs`; its messages and match rules are `oxrtc-onvif`'s since D266).
 
 Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
 (its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
@@ -12761,6 +12761,18 @@ has no login page and no session: a browser's Basic prompt, one credential per
 request, every route the `api` action (measured in F20's plan, section 2). Both
 let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
 
+**Amended by the review (2026-12-30).** The row's checks were not enough:
+with `read` on every stream a principal made the server open any source named
+in `src` (go2rtc's `GetOrPatch`); `except: [cam2]` was passed by a link to the
+server's own RTSP and by the listings that are not filtered (`""` is in no
+`except` list); a permission limited to `hls` got a WebRTC session over
+`/api/ws`; a viewer's microphone and `POST /api/streams?dst=` asked no `talk`.
+Each was shown by a test that failed (`crates/api/tests/authz_sources.rs`).
+Now `GetOrPatch` needs `streams` on the name it sets and `read` on the stream
+a link names; a request naming no stream needs a permission on every stream
+(`Scope::everywhere`); the socket asks each message by its protocol; two-way
+audio needs `talk`.
+
 **Not done here.** The failed-login limiter of D58 is not yet the contract's
 failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
 table is shared across protocols when A4 does); the `Authorization` header of
@@ -14253,6 +14265,42 @@ the offer's first line is left accepted: the candidates are written under it.
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
 
+## D262 - A phrase is spoken by FFmpeg's flite or by the operator's HTTP engine, and no character of it is syntax (F12C3, 2026-12-30)
+
+go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
+`flite=text='<phrase>'` (`internal/ffmpeg/virtual/virtual.go`), and therefore
+refuses a phrase with `'`, `"`, `&`, `%` or `$` (`400`); its `voice=` appends
+`:voice<name>`, which FFmpeg refuses (7.1.5: `No option name near 'voiceslt'`):
+its `voice=` answers `200` and nothing reaches the camera (measured in Debian
+against the speaker-camera fixture: the phrase with no voice 2.72 s on the
+camera, the same phrase with an apostrophe `400`, with `voice=slt` `200` and no
+sound; oxrtc spoke all three, 2.75 s, 2.31 s and 1.46 s). No other engine, no
+setting. MediaMTX 1.21.3 has no speech.
+
+oxrtc:
+
+- **`flite`** reads the phrase from a file of a private directory
+  (`flite=textfile=s<n>.txt`, run in that directory), so every character a
+  person writes is spoken; the voice is one of those FFmpeg lists, passed as
+  `voice=`; one process per phrase, counted and confined, 15 s, 8 MiB.
+- **An HTTP engine** (`talk.tts.*`) for every FFmpeg without `flite` (the
+  Windows builds) and every better voice: a URL template and a JSON body with
+  `{text}`, `{voice}`, `{lang}`, headers from the file, the answer an audio
+  file or, with `response_url`, a JSON naming one (Home Assistant). A request
+  chooses the three values only.
+- **Which one**: `talk.tts.engine`, else `flite` when the FFmpeg has it, else
+  the URL, else `500` naming `talk.tts.url`.
+- The last 16 phrases (2 MiB) are kept: a doorbell's announcement is said once.
+- The audio is played by the player that plays any file (pacing, gain, loop,
+  duration, the process cap), from a private file removed with the sound: one
+  path, not a second one for speech.
+
+A command of the operator's (`espeak-ng`, a `piper` binary) is not built: it is
+the owner's question, like `exec:`.
+
+Changes if: the owner wants a command engine, or an engine that streams is
+needed (the answer is then played as it comes, not whole).
+
 ## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
 
 - **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
@@ -14320,3 +14368,35 @@ and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a
 a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
 is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
 
+## D266 - `crates/wsd` reads and writes WS-Discovery through `oxrtc-onvif` only (F18 OVD3 review, 2026-12-31)
+
+`crates/wsd` carried a second reader, writer and matcher of its own (1,060 lines, a text scanner that
+answered a `Probe` written inside an XML comment), written before the typed messages of D236. They are
+removed. What the move decides:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| Answer to a WS-Discovery 1.1 `Probe` | never answers (no 3702 socket, measured in D164) | no WS-Discovery | written in 1.0 (2005/04), which a 1.1 client does not read | in the dialect and SOAP version asked |
+| A match that relates to no `Probe` of ours | kept when its text contains `onvif` | - | merged when `Hello`s were listened for | never merged: only a `Hello` comes unasked |
+| Addresses of a found camera | the `XAddrs` string as one URL, `http://0.0.0.0` repaired | - | as written, `0.0.0.0` repaired | ranked, unusable hosts replaced by the sender's or dropped (`xaddrs_from`) |
+| A `Device` type whose prefix is never declared | any text with `onvif` passes | - | refused | refused: only `tds:Device` (declared or not) counts, a bare name in no namespace does not |
+
+## D264 - A pulled picture that is arriving is waited for before the track list is announced (2026-12-31)
+
+F29 WQ3 review, of the defect WQ2's pass found and left open: a viewer that attached to a camera
+pulled cold, about 2 s after the pull connected, never got a picture for its whole session when the
+camera's group of pictures was 4.8 s. A pulled H.264 or H.265 line is a track once its first
+keyframe has shown its parameter sets; after `webrtc.pull_tracks_timeout_ms` (2 s) the list went out
+with the sound alone, and a reader takes the kinds of the first list only (`crates/core/src/select.rs`:
+a source whose list has no video offers none). go2rtc 1.9.15 and MediaMTX 1.21.3 serve the same
+camera to the same viewer (WQ2's smoke runs): neither needs a keyframe to have a video track.
+
+A video line that has delivered units but no parameter sets is now waited for 8 s
+(`PICTURE_WAIT`, or `pull_tracks_timeout_ms` when that is longer), inside the 29 s a WHEP offer
+waits; a line that delivers nothing still costs the 2 s only. What waits is bounded as before, the
+oldest sound making room so that the keyframe the list waited for is not the unit refused. Sound
+alone therefore starts up to 6 s later on a camera whose picture never shows a keyframe.
+
+Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
+bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
+core's selection and is in the ROADMAP.

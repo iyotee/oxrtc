@@ -111,6 +111,13 @@ fn an_endpoint_that_calls_the_servers_own_listener_is_refused_unless_allowed() {
         "http://192.168.1.5:8554/x",
         "http://127.0.0.1:8555/x",
         "http://localhost:8555/x",
+        // Other spellings that reach this machine.
+        "http://0.0.0.0:8555/x",
+        "http://[::]:1984/x",
+        "http://[::ffff:127.0.0.1]:8555/x",
+        "http://[::ffff:192.168.1.5]:8554/x",
+        "http://localhost.:1984/x",
+        "http://LOCALHOST:1984/x",
     ] {
         let config = with(vec![endpoint("loop", url)]);
         let error = config.check_self(&listeners()).unwrap_err();

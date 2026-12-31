@@ -4,11 +4,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use super::*;
-use crate::test_support::{LIVE, live_interface, skip};
+use oxrtc_onvif::wsd::{Datagram, Message};
 
-/// A `ProbeMatches` envelope, built the same way `message_tests.rs` does
-/// (this crate has no XML writer of its own beyond [`message::build_probe`]:
-/// a fixture answering a probe is test-only code standing in for `OVD2`'s
+use crate::test_support::{LIVE, build_probe, live_interface, skip};
+
+/// A `ProbeMatches` envelope as a camera writes it by hand: a fixture answering a probe is test-only code standing in for `OVD2`'s
 /// not-yet-written responder).
 fn probe_matches_response(relates_to: &str, endpoint: &str, xaddr: &str) -> Vec<u8> {
     format!(
@@ -26,10 +26,8 @@ fn probe_matches_response(relates_to: &str, endpoint: &str, xaddr: &str) -> Vec<
 }
 
 fn extract_message_id(datagram: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(datagram).ok()?;
-    let start = text.find("<w:MessageID>")? + "<w:MessageID>".len();
-    let end = start + text.get(start..)?.find("</w:MessageID>")?;
-    text.get(start..end).map(str::to_string)
+    let datagram = Datagram::parse(datagram).ok()?;
+    matches!(datagram.message, Message::Probe(_)).then_some(datagram.header.message_id)?
 }
 
 /// Answers every `Probe` it hears with a fixed device, standing in for a
@@ -79,8 +77,8 @@ async fn a_probe_finds_a_fixture_device_on_the_hyperv_interface() {
     responder.abort();
 
     assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0].endpoint, Some("urn:uuid:fixture-cam".to_string()));
-    assert_eq!(devices[0].xaddrs, vec!["http://198.51.100.9/onvif/device_service".to_string()]);
+    assert_eq!(devices[0].device.endpoint, "urn:uuid:fixture-cam");
+    assert_eq!(devices[0].device.xaddrs, vec!["http://198.51.100.9/onvif/device_service".to_string()]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -134,7 +132,7 @@ async fn two_fixture_devices_are_both_found() {
     assert_eq!(devices.len(), 2);
 }
 
-fn answer_from(spec: &ProbeSpec, types: &str, scopes: &str) -> Vec<DiscoveredDevice> {
+fn answer_from(spec: &ProbeSpec, types: &str, scopes: &str) -> Vec<Found> {
     let body = format!(
         r#"<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">
         <e:Header><w:RelatesTo>urn:uuid:mine</w:RelatesTo></e:Header>
@@ -153,7 +151,7 @@ fn answer_from(spec: &ProbeSpec, types: &str, scopes: &str) -> Vec<DiscoveredDev
 #[test]
 fn the_default_probe_asks_for_no_type_because_types_are_a_conjunction() {
     assert!(ProbeSpec::default().types.is_empty());
-    let wire = message::build_probe("urn:uuid:m", &[], &[]);
+    let wire = build_probe("urn:uuid:m", &[], &[]);
     assert!(!String::from_utf8(wire).unwrap().contains("<d:Types>"));
 }
 
@@ -176,4 +174,19 @@ fn a_printer_answering_an_empty_probe_is_not_an_onvif_device() {
     assert!(answer_from(&spec, "wsdp:Device pri:PrinterServiceType", "").is_empty());
     let any = ProbeSpec { onvif_only: false, ..ProbeSpec::default() };
     assert_eq!(answer_from(&any, "wsdp:Device", "").len(), 1);
+}
+
+#[test]
+fn matches_that_relate_to_no_probe_are_not_merged_even_while_listening_for_hello() {
+    let body = r#"<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+        <e:Body><d:ProbeMatches><d:ProbeMatch>
+            <w:EndpointReference><w:Address>urn:uuid:unasked</w:Address></w:EndpointReference>
+            <d:Scopes>onvif://www.onvif.org/name/Unasked</d:Scopes>
+            <d:XAddrs>http://192.0.2.7/x</d:XAddrs>
+        </d:ProbeMatch></d:ProbeMatches></e:Body></e:Envelope>"#;
+    let received = crate::socket::Received { data: body.into(), from: "192.0.2.7:3702".parse().unwrap() };
+    let spec = ProbeSpec { listen_for_hello: true, ..ProbeSpec::default() };
+    let mut collector = Collector::new();
+    fold_in(&mut collector, &received, "urn:uuid:mine", &spec);
+    assert!(collector.is_empty());
 }
