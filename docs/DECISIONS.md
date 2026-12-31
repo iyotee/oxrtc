@@ -10474,6 +10474,10 @@ so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by th
    lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
    `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
    as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+   The keys of `-x264-params`, `-x264opts` and `-x265-params` are a list too (`rawargs/params.rs`, review of FFRAW3): the
+   encoders read them as their own configuration and `dump-yuv=oxrtc.yaml`, `stats=`, `csv=` or `analysis-save=` wrote or
+   replaced a file in the server's working directory, `cqmfile=` read one (each measured on FFmpeg 8.0.1); go2rtc runs
+   them, and its own templates' `level=5.1:high-tier=0` passes.
 3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
    two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
 4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
@@ -13234,9 +13238,13 @@ place for 78 MB/s), and a raw track on a stream would serve nobody who cannot al
 templates `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p`, `raw/yuv444p` and `output/raw` stay in the table: `raw` is what the
 route runs (`-c:v rawvideo`, read from the file's `ffmpeg:` section when the operator overrides it).
 
-**What is not as the plan wrote it.** The plan's slot bound was 64 in all and 16 an address (the MP4 response class); D69's 4 and
-2 stay, because each reader is an FFmpeg decoding a camera and `ffmpeg.max_processes` is the bound the operator turns for the
-machine. The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
+**The places (the review of this step).** D69's 4 at once and 2 an address left oxrtc behind go2rtc, whose one FFmpeg a raw
+source serves any number of readers: an analyser on one host reading three cameras got a `503` on the third. The plan's bounds
+now hold, 64 in all and 16 an address (`raw_video::MAX_READERS`, `MAX_READERS_PER_IP`), and `ffmpeg.max_processes`, the
+operator's bound for the machine, lowers the total where it is lower. The queue between FFmpeg and a response is 4 chunks
+(1 MiB), so 64 readers hold at most 64 MiB outside the output budget beyond FFmpeg's own pipes.
+
+**What is not as the plan wrote it.** The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
 or Motion JPEG pictures only, as before.
 
 **Measured.** `apps/oxrtc/tests/stream_y4m.rs` on the real binary's API with go2rtc and FFmpeg as the camera (1280x720 H.264

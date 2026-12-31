@@ -1469,7 +1469,7 @@ paths:
       responses:
         "200": { description: OK, content: { video/x-yuv4mpeg: {} } }
         "400": { description: a format, a rate or a size over api.y4m_max_pixels that is not allowed, the key named }
-        "503": { description: too many raw responses (4 at once, 2 an address) }
+        "503": { description: too many raw responses (64 at once, 16 an address) }
 
   /api/stream.m3u8:
     get:

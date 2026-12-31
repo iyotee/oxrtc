@@ -46,6 +46,14 @@ impl PixelFormat {
     }
 }
 
+/// `stream.y4m` readers at once, every address together: each is an FFmpeg
+/// that decodes a camera (`ffmpeg.max_processes` bounds them too, whichever is
+/// lower).
+pub const MAX_READERS: usize = 64;
+/// Readers one address keeps open at once: an analyser on one host reads every
+/// camera of the server, as go2rtc (one process a raw source, any number of
+/// readers) lets it.
+pub const MAX_READERS_PER_IP: usize = 16;
 /// The default rate of the file, pictures a second.
 pub const DEFAULT_FPS: u32 = 15;
 /// The default most pixels in a picture: 1920x1080.

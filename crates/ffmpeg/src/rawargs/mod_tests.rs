@@ -167,7 +167,31 @@ const RAW_HOSTILE: &[(&str, &str)] = &[
     ("-vf scale=iw/2:{input}", "scale"),
     ("", "empty"),
     ("-an \u{1}", "control"),
+    // Encoder settings that write or read a file in the server's directory
+    // (measured on FFmpeg 8.0.1: each made or replaced one).
+    ("-x264-params dump-yuv=oxrtc.yaml", "dump-yuv"),
+    ("-x264-params dump_yuv=oxrtc.yaml", "dump_yuv"),
+    ("-x264opts stats=s.log:pass=1", "stats"),
+    ("-x264-params cqmfile=oxrtc.yaml", "cqmfile"),
+    ("-x264-params opencl-clbin=a.bin", "opencl-clbin"),
+    ("-x264-params no-dump-yuv=a", "no-dump-yuv"),
+    ("-x265-params csv=oxrtc.yaml", "csv"),
+    ("-x265-params analysis-save=a.dat", "analysis-save"),
+    ("-x265-params stats=a:pass=1", "stats"),
+    ("-x265-params scaling-list=a", "scaling-list"),
 ];
+
+#[test]
+fn encoder_settings_that_name_no_file_pass_in_both_spellings() {
+    for line in [
+        "-x265-params level=5.1:high-tier=0",
+        "-x265-params keyint=50:min_keyint=50:no-sao=1:log-level=error",
+        "-x264-params keyint=50:min-keyint=50:scenecut=0:no-mbtree=1",
+        "-x264opts bframes=0:sliced_threads=1:vbv-maxrate=2000:vbv-bufsize=4000",
+    ] {
+        raw(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+    }
+}
 
 #[test]
 fn hostile_raw_lines_are_refused_and_name_their_token() {

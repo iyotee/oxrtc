@@ -1133,8 +1133,9 @@ The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
 for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
 it for each reader (go2rtc serves it only from a source that is raw already,
 `ffmpeg:camera#video=raw/gray8`, and answers an empty `200` for any other
-stream): four at once, two an address, `503` past them, so that decoded video
-cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
+stream): 64 at once (fewer where `ffmpeg.max_processes` is lower), 16 an
+address, `503` past them, so that one analyser reads every camera and decoded
+video still cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
 constant rate and small by default: 4:2:0, at most 1920x1080
 (`api.y4m_max_pixels`), 15 pictures a second (`api.y4m_max_fps`).
 
