@@ -14265,6 +14265,70 @@ the offer's first line is left accepted: the candidates are written under it.
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
 
+## D261 - The player's Talk button, two-way audio on webrtc.html, and a refused microphone that tags the bundle (F12B3, 2026-12-30)
+
+**Measured** (headless Edge 158, a file as its microphone, a speaker camera of `bench/cams/speaker.py`, `crates/api/tests/browser/talk_page.mjs`).
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A page that talks | `webrtc.html?media=video+audio+microphone`: the microphone asked for as the page loads, one connection | no two-way audio | the same page name, the same one connection; and a **Talk** button on the player |
+| 4 s of sound from the page | on the camera, 4.1 s | - | 4.1 s, A-law, 387 packets none lost (player), 412 (`webrtc.html`) |
+| Permission refused | the picture plays, nothing is said | - | the picture plays (`webrtc.html`), the page says it was refused and how to allow it |
+| A camera with no speaker | the picture plays, nothing is said | - | the reason is said and the microphone let go |
+| An insecure origin | the picture plays, nothing is said | - | said, with the addresses that work |
+
+**Chosen.**
+
+- The player's Talk opens its **own** connection (`/api/ws?src=`, one sending audio line) rather than
+  adding a line to the viewing one: the picture never restarts, it works with every mode the player
+  plays (MSE, HLS, MJPEG have no peer connection at all), and the server only asks the camera for its
+  speaker when somebody talks, not for every viewer. The one-connection shape go2rtc's clients use is
+  `webrtc.html`.
+- A click leaves the microphone open until the next one; a press held over 350 ms is push-to-talk.
+  **Space only holds**: a tap by accident must never leave a microphone open.
+- A browser's noise suppression, echo cancellation and gain control stay on (the camera's sound plays
+  on the same page). They fade a steady tone, which only matters to a test.
+- **A refused line that tags the bundle** (the offer's first, where go2rtc's page and the WebRTC Camera
+  card put the microphone) is answered `a=inactive` at its port instead of port 0: Edge refused the
+  whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
+  that page. Every other refused line keeps port 0.
+
+## D262 - A phrase is spoken by FFmpeg's flite or by the operator's HTTP engine, and no character of it is syntax (F12C3, 2026-12-30)
+
+go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
+`flite=text='<phrase>'` (`internal/ffmpeg/virtual/virtual.go`), and therefore
+refuses a phrase with `'`, `"`, `&`, `%` or `$` (`400`); its `voice=` appends
+`:voice<name>`, which FFmpeg refuses (7.1.5: `No option name near 'voiceslt'`):
+its `voice=` answers `200` and nothing reaches the camera (measured in Debian
+against the speaker-camera fixture: the phrase with no voice 2.72 s on the
+camera, the same phrase with an apostrophe `400`, with `voice=slt` `200` and no
+sound; oxrtc spoke all three, 2.75 s, 2.31 s and 1.46 s). No other engine, no
+setting. MediaMTX 1.21.3 has no speech.
+
+oxrtc:
+
+- **`flite`** reads the phrase from a file of a private directory
+  (`flite=textfile=s<n>.txt`, run in that directory), so every character a
+  person writes is spoken; the voice is one of those FFmpeg lists, passed as
+  `voice=`; one process per phrase, counted and confined, 15 s, 8 MiB.
+- **An HTTP engine** (`talk.tts.*`) for every FFmpeg without `flite` (the
+  Windows builds) and every better voice: a URL template and a JSON body with
+  `{text}`, `{voice}`, `{lang}`, headers from the file, the answer an audio
+  file or, with `response_url`, a JSON naming one (Home Assistant). A request
+  chooses the three values only.
+- **Which one**: `talk.tts.engine`, else `flite` when the FFmpeg has it, else
+  the URL, else `500` naming `talk.tts.url`.
+- The last 16 phrases (2 MiB) are kept: a doorbell's announcement is said once.
+- The audio is played by the player that plays any file (pacing, gain, loop,
+  duration, the process cap), from a private file removed with the sound: one
+  path, not a second one for speech.
+
+A command of the operator's (`espeak-ng`, a `piper` binary) is not built: it is
+the owner's question, like `exec:`.
+
+Changes if: the owner wants a command engine, or an engine that streams is
+needed (the answer is then played as it comes, not whole).
+
 ## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
 
 - **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no

@@ -18,9 +18,7 @@ use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{
-    Answerer, LateFactory, Playback, RawY4m, ServerTarget, Snapshots, WavBodies, ice_servers, pull_defaults,
-};
+use crate::backends::{Answerer, LateFactory, RawY4m, ServerTarget, Snapshots, WavBodies, ice_servers, pull_defaults};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -624,7 +622,12 @@ impl App {
             allow_private_urls: talk.allow_private_urls.unwrap_or(true),
             any_path: talk.go2rtc_input_policy.unwrap_or(false),
         };
-        let playback = Playback { player: Arc::new(factory.audio_player()), policy };
+        let speech = crate::speech::Speech::new(factory.clone(), &talk.tts).map_err(StartError::Config)?;
+        let playback = crate::playback_backend::Playback {
+            player: Arc::new(factory.audio_player()),
+            policy,
+            speech: Arc::new(speech),
+        };
         // `GET /api/ffmpeg*`: the probes, under the file's access policy (F16 FFAPI1, FFAPI2).
         // The probe is the factory's own: `#hardware` and the route read one answer (F16 FFHW3).
         let probes = crate::ffmpeg_probes::Probes::new(factory.clone(), factory.hardware(), access);

@@ -10,18 +10,44 @@
 
 use oxrtc_core::Codec;
 
+/// The position of the line of `lines` that cannot be refused by its port: the
+/// one whose media id is the offer's `BUNDLE` tag (the group's first, RFC 9143)
+/// while another line of the group is kept. Refusing it takes the transport
+/// from under the others: Edge 158 refuses such an answer ("Failed to setup
+/// RTCP mux"), and go2rtc's page offers its microphone first.
+pub(crate) fn held_tag(sdp: &str, lines: &[usize]) -> Option<usize> {
+    let session = sdp.split_inclusive('\n').take_while(|line| !line.starts_with("m="));
+    let group: Vec<&str> = session
+        .filter_map(|line| line.trim_end().strip_prefix("a=group:BUNDLE"))
+        .flat_map(str::split_whitespace)
+        .collect();
+    let (tag, others) = group.split_first()?;
+    let refused: Vec<&str> = sections(sdp)
+        .enumerate()
+        .filter(|(index, _)| lines.contains(index))
+        .filter_map(|(_, section)| mid_of(section))
+        .collect();
+    if others.iter().all(|mid| refused.contains(mid)) {
+        return None;
+    }
+    lines.iter().copied().find(|line| sections(sdp).nth(*line).and_then(mid_of) == Some(*tag))
+}
+
 /// `sdp` with the media lines at positions `lines` refused: their port is 0
 /// and their media id is out of the `BUNDLE` group (RFC 8843: a line with port
 /// 0 in a bundle is a bundled line, not a refused one), which is how str0m
-/// reads a rejected line and answers it with port 0 too. Every other byte,
+/// reads a rejected line and answers it with port 0 too. The line that tags
+/// the bundle ([`held_tag`]) keeps its port and its place and is made
+/// `a=inactive` instead: nothing is sent on it either way. Every other byte,
 /// every line ending, is kept; positions that name no line change nothing.
 pub(crate) fn refuse_lines(sdp: &str, lines: &[usize]) -> String {
     if lines.is_empty() {
         return sdp.to_owned();
     }
+    let held = held_tag(sdp, lines);
     let refused_mids: Vec<&str> = sections(sdp)
         .enumerate()
-        .filter(|(index, _)| lines.contains(index))
+        .filter(|(index, _)| lines.contains(index) && held != Some(*index))
         .filter_map(|(_, section)| mid_of(section))
         .collect();
     let mut out = String::with_capacity(sdp.len());
@@ -31,8 +57,26 @@ pub(crate) fn refuse_lines(sdp: &str, lines: &[usize]) -> String {
         let ending = line.get(text.len()..).unwrap_or_default();
         if text.starts_with("m=") {
             position = Some(position.map_or(0, |n| n + 1));
+            if held.is_some() && position == held {
+                out.push_str(line);
+                continue;
+            }
             if position.is_some_and(|n| lines.contains(&n)) {
                 out.push_str(&port_zero(text));
+                out.push_str(ending);
+                continue;
+            }
+        } else if held.is_some() && position == held {
+            // The direction goes where the section's mid is: an `a=` line
+            // before the `c=` is not read, and every held line has a mid.
+            if matches!(text, "a=sendonly" | "a=sendrecv" | "a=recvonly" | "a=inactive") {
+                continue;
+            }
+            if text.starts_with("a=mid:") {
+                let ending = if ending.is_empty() { "\r\n" } else { ending };
+                out.push_str(text);
+                out.push_str(ending);
+                out.push_str("a=inactive");
                 out.push_str(ending);
                 continue;
             }

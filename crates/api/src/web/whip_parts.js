@@ -162,12 +162,23 @@
     return out;
   }
 
-  /** The kinds of media an answer turns down (a media section with port 0): `['video']`. */
+  /**
+   * The kinds of media an answer turns down (a media section with port 0, or
+   * `a=inactive`: how the server refuses the section that tags the bundle):
+   * `['video']`.
+   */
   function rejectedKinds(answer) {
     const out = [];
+    let kind = null;
+    const refuse = () => { if (kind && !out.includes(kind)) out.push(kind); };
     for (const line of String(answer).split(/\r?\n/)) {
-      const media = /^m=(audio|video) (\d+) /.exec(line);
-      if (media && media[2] === '0' && !out.includes(media[1])) out.push(media[1]);
+      if (line.startsWith('m=')) {
+        const media = /^m=(audio|video) (\d+) /.exec(line);
+        kind = media ? media[1] : null;
+        if (media && media[2] === '0') refuse();
+      } else if (line === 'a=inactive') {
+        refuse();
+      }
     }
     return out;
   }
@@ -253,7 +264,7 @@
   function secureNotice(env, needs) {
     if (!env.isSecureContext) {
       return 'The browser allows a camera, a microphone or a screen only on a secure page: https, or localhost. This page is served over '
-        + String(env.protocol).replace(':', '') + ' from ' + env.host + '. Two ways out: open it on this machine as localhost:<port>, or serve it over '
+        + String(env.protocol).replace(':', '') + ' from ' + env.host + '. Two ways out: open it on this machine as localhost:<port> or 127.0.0.1:<port>, or serve it over '
         + 'https - api.tls_listen with api.tls_cert and api.tls_key (a self-signed certificate is accepted once in the browser), or a TLS reverse proxy in front of oxrtc (see SECURITY.md).';
     }
     if (needs.user && !env.userMedia) return 'This browser has no camera or microphone interface (getUserMedia).';

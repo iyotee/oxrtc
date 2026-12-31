@@ -438,8 +438,10 @@ fake devices against go2rtc 1.9.15 and MediaMTX 1.21.3 with the same script
 (`crates/api/tests/browser/whip_publisher.mjs`): connected, bytes growing, the
 codec named by `getStats()`, a cap that holds, the session deleted by Stop and by
 closing the page, and a session the server ended dialled again with the same
-stream. The only page whose `Permissions-Policy` grants `camera`, `microphone`
-and `display-capture` (to itself); on every other page they stay `()`. A page of
+stream. The pages whose `Permissions-Policy` grants `camera`, `microphone`
+and `display-capture` (to themselves) are this one and `webrtc.html`; the player
+(`stream.html`) is granted `microphone` alone, for its Talk button; on every
+other page they stay `()`. A page of
 another site that frames it needs `api.frame_ancestors` and an
 `allow="camera; microphone; display-capture"`. On a page the browser calls
 insecure (http on a name other than localhost) it says so and offers no Start.
@@ -2575,9 +2577,12 @@ MediaMTX 1.21.3 has no route of the kind. go2rtc's were measured on its binary
 | `GET /api/ffmpeg?dst=cam&file=a.wav` | `405` | the facts of the FFmpeg (`GET /api/ffmpeg`, F16); `PUT` etc. `405` |
 | `dst=nope&file=a.wav` | `404` | `404` |
 | `dst=cam` (no file, live or text) | `400`, empty body | `400` with the reason |
-| `dst=cam&text=it's` | `400` | `400`, the reason names the characters (`'`, `"`, `&`, `%`, `$`) |
+| `dst=cam&text=it's` | `400` (a quote, `&`, `%` or `$` cannot be spoken: go2rtc writes the phrase into FFmpeg's filter syntax) | spoken as written (F12C3: the phrase is a file the filter reads, or a percent-encoded value) |
 | `dst=cam&file=a.wav`, camera with no speaker | `500 can't find consumer` | `500 streams: cam: no speaker` (a codec in common missing: `streams: codecs not matched: ... => ...`) |
-| `dst=cam&text=hello` | `500 can't find consumer` | `501` until F12C3 (text to speech) |
+| `text=` with a speaker (go2rtc 1.9.15 and oxrtc, FFmpeg 7.1.5 flite in Debian, the speaker-camera fixture) | `200`, 2.72 s of speech on the camera | `200`, 2.75 s of speech on the camera |
+| `text=` with `'` and `&`, with a speaker | `400` | `200`, spoken |
+| `text=..&voice=slt`, with a speaker | `200` and **no sound** (FFmpeg refuses its `:voiceslt`) | `200`, spoken by `slt` |
+| `dst=cam&text=hello` | `500 can't find consumer` | `500 streams: cam: no speaker`; on a camera with a speaker, spoken (`flite`, or `talk.tts.url` where FFmpeg has no `flite`) |
 | a file outside any directory the operator named | played (any path of the host) | `403` naming `talk.media_dirs` (`talk.go2rtc_input_policy: true` plays it as go2rtc) |
 | `POST /api/streams?dst=cam&src=ffmpeg:a.wav#audio=pcma#input=file` | `500 can't find consumer` | the same request, `500` with the reason; with a speaker `200` and the destination's listing |
 | `POST /api/streams?dst=cam&src=` and `?dst=cam` | `200`, stops, the destination's listing | the same |
@@ -2588,8 +2593,8 @@ MediaMTX 1.21.3 has no route of the kind. go2rtc's were measured on its binary
 
 Left as go2rtc has them: the status codes, an empty or missing `src` stopping,
 the replacement of a sound by a newer one on the same camera, `file=` before
-`live=` before `text=`, a phrase refused for the same five characters. Different on
-purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
+`live=` before `text=`. Different on
+purpose: a phrase may hold any character, no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
 option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
 second of go2rtc's wait before closing replaced by the line's own queue age.
 
