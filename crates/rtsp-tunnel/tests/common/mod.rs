@@ -13,6 +13,11 @@ use std::time::{Duration, Instant};
 use oxrtc_rtsp_tunnel::head::Expect;
 use oxrtc_rtsp_tunnel::{Head, parse_head};
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
+
 /// The longest any peer is waited for.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -42,11 +47,6 @@ pub fn ffmpeg() -> Option<PathBuf> {
 
 pub fn go2rtc() -> Option<PathBuf> {
     binary("OXRTC_GO2RTC", "go2rtc")
-}
-
-/// A port free just now.
-pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 fn timed(stream: TcpStream) -> TcpStream {

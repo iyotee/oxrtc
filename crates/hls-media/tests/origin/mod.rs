@@ -4,12 +4,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::common::tools;
+
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+use ports::free_port;
 
 struct Killed(Child);
 
@@ -32,10 +36,6 @@ fn binary(variable: &str) -> Option<PathBuf> {
         tools::skip(&format!("{variable} is not set to a program on this machine"));
     }
     found
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
 }
 
 fn listens(port: u16) {

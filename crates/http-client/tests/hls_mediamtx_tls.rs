@@ -7,7 +7,7 @@
 //! where `OXRTC_NO_SKIP` is set, as in CI, their absence fails the test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,6 +17,10 @@ use oxrtc_core::{SourceError, SourceSpec};
 use oxrtc_http_client::{Client, ClientOptions, HttpClientConfig, HttpFactory, Kind, Request};
 use sha2::{Digest as _, Sha256};
 use url::Url;
+
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
+use ports::free_port;
 
 struct Process(Child);
 
@@ -51,10 +55,6 @@ fn ffmpeg() -> Option<PathBuf> {
     let path = std::env::var_os("OXRTC_FFMPEG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"));
     let found = Command::new(&path).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     found.is_ok_and(|status| status.success()).then_some(path)
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 fn pem(label: &str, der: &[u8]) -> String {

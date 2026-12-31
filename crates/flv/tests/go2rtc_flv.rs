@@ -19,6 +19,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tools::{ffmpeg, ffprobe, run, skip};
 
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
+
 fn go2rtc() -> Option<PathBuf> {
     let path = std::env::var("OXRTC_GO2RTC")
         .unwrap_or_else(|_| "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe".to_owned());
@@ -122,7 +125,7 @@ async fn the_stream_flv_of_go2rtc_reads_as_ffprobe_reads_it() {
     .await;
     assert!(ok, "ffmpeg failed: {err}");
 
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = ports::free_port();
     let ffmpeg_path = ffmpeg.to_string_lossy().replace('\\', "/");
     let config = format!(
         "api:\n  listen: \"127.0.0.1:{port}\"\nrtsp:\n  listen: \"\"\nwebrtc:\n  listen: \"\"\nsrtp:\n  listen: \"\"\nstreams:\n  cam: \"exec:{ffmpeg_path} -v error -re -stream_loop -1 -i {clip} -c copy -f flv -\"\n"

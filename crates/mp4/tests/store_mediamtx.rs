@@ -5,7 +5,7 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -14,6 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use oxrtc_mp4::read::Mp4Probe;
 use oxrtc_playback::{WallTime, answer};
 use oxrtc_recstore::{Container, Moment, PathTemplate, Store, StoreLimits, TimeZone};
+
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
 
 /// 2026-10-01 11:00:00 UTC.
 const BASE: u64 = 1_790_852_400;
@@ -113,7 +116,7 @@ impl Drop for Server {
 
 /// MediaMTX with its playback server alone, over `cam` in the tree of `dir`.
 fn serve(binary: &Path, dir: &Path) -> (Server, u16) {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = ports::free_port();
     let pattern = template(dir).root().display().to_string().replace('\\', "/");
     let config = format!(
         "rtsp: false\nrtmp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\n\

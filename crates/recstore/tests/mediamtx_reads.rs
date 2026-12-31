@@ -4,12 +4,16 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use oxrtc_recstore::{Container, PathTemplate, TimeZone};
+
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
+use ports::free_port;
 
 fn mediamtx() -> Option<PathBuf> {
     let path = std::env::var("OXRTC_MEDIAMTX")
@@ -22,10 +26,6 @@ fn mediamtx() -> Option<PathBuf> {
     assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
     eprintln!("SKIP: {why}");
     None
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 struct Server(Child);

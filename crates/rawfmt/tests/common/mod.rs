@@ -15,6 +15,11 @@ use oxrtc_core::{
 use oxrtc_rawfmt::{Dating, Format, Pump, PumpSpec, RawError, RawReader, Registry, Unit};
 use tokio::io::AsyncRead;
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
+
 pub type Input = Box<dyn AsyncRead + Send + Unpin>;
 
 /// What a run of the pump ended with.
@@ -196,26 +201,6 @@ pub fn registry_for(families: &[&'static str], make: impl Fn() -> Stub + Send + 
         registry.register(family, Arc::new(move |_: &Format, _| Ok(Box::new(make()) as Box<dyn RawReader>)));
     }
     Arc::new(registry)
-}
-
-/// A TCP port nothing holds on 127.0.0.1, for an FFmpeg to listen on. It is let
-/// go before it is used, so it comes from below the ports the system hands out
-/// by itself (Linux from 32768, Windows from 49152): one of those is taken by a
-/// neighbour in between, or by the very dial that waits for FFmpeg, which then
-/// is connected to itself and reads nothing for ever. Each process starts at
-/// its own place, and never gives the same one twice.
-pub fn free_port() -> u16 {
-    const PORTS: u32 = 12_000;
-    static DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let start = std::process::id().wrapping_mul(97);
-    for _ in 0..PORTS {
-        let draw = DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let port = 20_000 + u16::try_from(start.wrapping_add(draw) % PORTS).unwrap();
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-    panic!("no free TCP port between 20000 and 32000");
 }
 
 /// What a pump on a socket FFmpeg serves gave.

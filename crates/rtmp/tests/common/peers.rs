@@ -6,6 +6,11 @@ use std::time::Duration;
 
 use tokio::net::TcpStream;
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
+
 #[path = "../../../rtsp-server/tests/common/tools.rs"]
 pub mod tools;
 
@@ -24,11 +29,6 @@ pub fn go2rtc() -> Option<PathBuf> {
 
 pub fn mediamtx() -> Option<PathBuf> {
     binary("OXRTC_MEDIAMTX", "K:/LABS/CascadeProjects/bench-bin/mediamtx-v1.21.3/mediamtx.exe")
-}
-
-/// A port free just now.
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 /// A reference server running on a configuration of its own, killed when

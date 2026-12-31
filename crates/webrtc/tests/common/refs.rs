@@ -16,6 +16,11 @@ use tokio::process::{Child, Command};
 
 use super::{ffmpeg_path, skip};
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
+
 pub fn binary(variable: &str, default: &str) -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var(variable).unwrap_or_else(|_| default.to_owned()));
     if path.is_file() {
@@ -23,17 +28,6 @@ pub fn binary(variable: &str, default: &str) -> Option<PathBuf> {
     }
     skip(&format!("{variable} is not a file: {}", path.display()));
     None
-}
-
-/// A port free for TCP and UDP just now.
-pub fn free_port() -> u16 {
-    loop {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = tcp.local_addr().unwrap().port();
-        if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
 }
 
 /// A child process with its own directory and log, killed when dropped.

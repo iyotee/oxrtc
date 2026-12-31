@@ -11,13 +11,13 @@ use tokio::process::{Child, Command};
 
 use super::tools::skip;
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
+
 pub const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
 pub const DEFAULT_MEDIAMTX: &str = "K:/LABS/CascadeProjects/bench-bin/mediamtx-v1.21.3/mediamtx.exe";
-
-/// A TCP port that was free a moment ago.
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-}
 
 pub fn binary(var: &str, default: &str) -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var(var).unwrap_or_else(|_| default.to_owned()));

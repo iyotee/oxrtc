@@ -13,6 +13,11 @@ use oxrtc_core::{ConsumerTag, Drivers, Event, Hub, Limits, Stream, Subscription,
 use oxrtc_net::ListenerRegistry;
 use oxrtc_rawnet::RawnetFactory;
 
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port as free_udp_port;
+
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 
 /// Says why a test skips itself (a program it needs is not on this machine),
@@ -33,24 +38,6 @@ pub fn ffmpeg() -> Option<PathBuf> {
         .map(|dir| dir.join(&exe))
         .find(|p| p.is_file())
         .or_else(|| Some(PathBuf::from(DEFAULT_FFMPEG)).filter(|p| p.is_file()))
-}
-
-/// A UDP port nothing holds on 127.0.0.1. It is let go before it is used, so it comes from below the ports
-/// the system hands out by itself (Linux from 32768, Windows from 49152), where a neighbour's `:0` would take
-/// it in between; each process starts at its own place, and never gives the same one twice. Always even: an RTP
-/// sender's RTCP goes to the port after the one it is given.
-pub fn free_udp_port() -> u16 {
-    const PAIRS: u32 = 6000;
-    static DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let start = std::process::id().wrapping_mul(97);
-    for _ in 0..PAIRS {
-        let draw = DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let port = 20_000 + u16::try_from(start.wrapping_add(draw) % PAIRS).unwrap() * 2;
-        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-    panic!("no free UDP port between 20000 and 32000");
 }
 
 /// A hub with the listening sources, quick retries and a short idle grace.

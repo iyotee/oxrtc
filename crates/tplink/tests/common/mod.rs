@@ -5,10 +5,14 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
+
+#[path = "../../../net/tests/ports/mod.rs"]
+mod ports;
+#[allow(unused_imports)]
+pub use ports::free_port;
 
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 const DEFAULT_FFPROBE: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe";
@@ -87,27 +91,6 @@ pub fn fresh_dir() -> PathBuf {
             Err(e) => panic!("cannot create {}: {e}", dir.display()),
         }
     }
-}
-
-/// Where the tests draw the ports they write into a configuration: below
-/// what a system gives a socket bound to port 0, clear of the ports the
-/// owner's NVR listens on.
-const DRAWN_PORTS: std::ops::Range<u16> = 22000..27000;
-static DRAWN: Mutex<std::collections::BTreeSet<u16>> = Mutex::new(std::collections::BTreeSet::new());
-
-/// A port free for TCP and UDP a moment ago that no test of this process was given.
-pub fn free_port() -> u16 {
-    use std::hash::{BuildHasher, Hasher};
-    for _ in 0..500 {
-        let draw = std::collections::hash_map::RandomState::new().build_hasher().finish();
-        let port = DRAWN_PORTS.start + u16::try_from(draw % u64::from(DRAWN_PORTS.end - DRAWN_PORTS.start)).unwrap();
-        let free = std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
-            && std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok();
-        if free && DRAWN.lock().unwrap().insert(port) {
-            return port;
-        }
-    }
-    panic!("no free port in 500 draws of {DRAWN_PORTS:?}");
 }
 
 /// go2rtc serving one stream, `cam`, from `source`.

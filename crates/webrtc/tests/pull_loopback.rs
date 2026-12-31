@@ -107,16 +107,11 @@ async fn the_seventeenth_session_is_refused_naming_the_key() {
     assert_eq!(client.live(), 15);
 }
 
-/// A UDP port free now (probed with a bind, then released).
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
 #[tokio::test]
 async fn a_closed_session_leaves_no_socket_and_no_slot() {
     let client = WebRtcClient::new(1);
     let pull = pulled("leak").await;
-    let port = free_udp_port();
+    let port = common::refs::free_port();
     let mut config = loopback_config();
     config.udp_ports = Some((port, port));
     let cancel = CancellationToken::new();
@@ -161,7 +156,7 @@ async fn a_peer_that_never_answers_ice_fails_the_handshake_in_its_time() {
     let offer = session.offer(&camera()).await.unwrap();
     let answer = server.answer_as(camera_stream, &offer, Some(CLIENT.parse().unwrap()), None).await.unwrap();
     // The same answer with the server's candidates moved to a port nobody holds.
-    let dead = free_udp_port();
+    let dead = common::refs::free_port();
     let answer: String = answer
         .lines()
         .map(|l| {

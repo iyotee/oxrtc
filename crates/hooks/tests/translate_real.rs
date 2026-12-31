@@ -20,6 +20,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
+use ports::free_port;
+
 /// A request as the sink read it.
 #[derive(Debug, Clone)]
 struct Seen {
@@ -151,10 +155,6 @@ async fn the_translated_lines_send_what_curl_sends() {
         let oxrtc = from_oxrtc(&sink, &line, EventKind::ReaderStarted, data).await;
         assert_eq!(decided(&oxrtc, headers), decided(&curl, headers), "{line}");
     }
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 /// The names and values of a request's query, in order.
