@@ -10,6 +10,7 @@
 //! outside it can be opened because there is none.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -48,7 +49,10 @@ pub struct DirEntry {
     pub is_dir: bool,
 }
 
-/// Size and modification time: what tells a file moved.
+/// What tells a path moved: the size and the modification time of a file; for a
+/// directory, a sum of the names in it and its modification time. The time alone
+/// is not enough: a file added within the same tick of the clock as the last
+/// reading (15 ms on Windows) leaves it as it was, and would never be found.
 pub type Stamp = (u64, Option<SystemTime>);
 
 /// A set of files below one directory.
@@ -112,7 +116,9 @@ impl DiskSet {
 
     /// The stamp of `path` now, or none when it is not there.
     pub fn stamp(&self, path: &str) -> Option<Stamp> {
-        stamp_of(&std::fs::metadata(self.disk_path(path)).ok()?)
+        let path = self.disk_path(path);
+        let meta = std::fs::metadata(&path).ok()?;
+        Some(if meta.is_dir() { stamp_of_dir(&path, &meta) } else { stamp_of(&meta) })
     }
 
     /// The real path of `path`, when it is below the real root.
@@ -125,8 +131,20 @@ impl DiskSet {
     }
 }
 
-fn stamp_of(meta: &std::fs::Metadata) -> Option<Stamp> {
-    Some((meta.len(), meta.modified().ok()))
+fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+    (meta.len(), meta.modified().ok())
+}
+
+/// The names are added up, so that the order the system lists them in does not count.
+fn stamp_of_dir(real: &Path, meta: &std::fs::Metadata) -> Stamp {
+    let names = std::fs::read_dir(real).map_or(0, |items| {
+        items.take(MAX_DIR_ENTRIES * 4).flatten().fold(0_u64, |sum, item| {
+            let mut hasher = DefaultHasher::new();
+            item.file_name().hash(&mut hasher);
+            sum.wrapping_add(hasher.finish())
+        })
+    });
+    (names, meta.modified().ok())
 }
 
 impl FileSet for DiskSet {
@@ -141,7 +159,7 @@ impl FileSet for DiskSet {
         if !meta.is_file() {
             return Err(SetError::NotRegular);
         }
-        let stamp = stamp_of(&meta).unwrap_or((meta.len(), None));
+        let stamp = stamp_of(&meta);
         let mut bytes = Vec::new();
         file.take(MAX_YAML_FILE_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|_| SetError::Io)?;
         if bytes.len() > MAX_YAML_FILE_BYTES {
@@ -156,7 +174,7 @@ impl FileSet for DiskSet {
         if !meta.is_dir() {
             return Err(SetError::NotRegular);
         }
-        let stamp = stamp_of(&meta).unwrap_or((0, None));
+        let stamp = stamp_of_dir(&real, &meta);
         let mut out = Vec::new();
         for item in std::fs::read_dir(&real).map_err(|_| SetError::Io)?.take(MAX_DIR_ENTRIES * 4) {
             let Ok(item) = item else { continue };
