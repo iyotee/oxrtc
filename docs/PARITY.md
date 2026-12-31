@@ -133,7 +133,7 @@ it; reopened on the first request).
 | Publish a stream to RTMP/RTMPS services (YouTube, Twitch, Telegram) | yes (`publish:`, `POST /api/streams`) | yes (`forward:`) | partial: `publish:`, go2rtc's route, `GET`/`DELETE /api/publish`, retries, limits and hidden keys (D87); the RTMP pusher itself is not in yet | M6 |
 | Forward a stream to another server (RTSP, RTMP, SRT, WebRTC) | RTMP | yes | no | M7 |
 | Play a file or a live stream on a camera's speaker (`POST /api/streams?dst=&src=`) | yes | no | no | M6 |
-| Two-way audio from the browser's microphone | yes (WebRTC) | no | no | M6 |
+| Two-way audio from the browser's microphone | yes (WebRTC) | no | done: WebRTC (`/api/ws`, WHEP), a Talk button on the player with push-to-talk, a device chooser and a level meter; the server says why a camera cannot be talked to (F12B1-B3) | - |
 
 ## Codecs
 

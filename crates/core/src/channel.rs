@@ -302,9 +302,11 @@ impl Channel {
         inner.last_frame = Some(now);
         inner.cadence.frame(now);
         if inner.gop_track == Some(frame.track) {
-            inner.picture_rate.picture(frame.pts, clock_rate);
+            // Decode times: they step evenly where B-frames make `pts` jump.
+            let at = frame.decode_time();
+            inner.picture_rate.picture(at, clock_rate);
             if let Some(lateness) = &mut inner.lateness {
-                lateness.saw(frame.pts, frame.received, frame.keyframe);
+                lateness.saw(at, frame.received, frame.keyframe);
             }
         }
         if let Some(count) = inner.track_frames.get_mut(usize::from(frame.track)) {
@@ -341,7 +343,7 @@ impl Channel {
             }
             frame.keyframe = true;
         }
-        frame.pts = inner.timelines.map(usize::from(frame.track), frame.pts, frame.received, self.epoch);
+        inner.timelines.place(&mut frame, self.epoch);
         let frame = Arc::new(frame);
         if data {
             // No group of pictures for a data track: every unit is

@@ -146,6 +146,14 @@ figure.player .head h2 { margin: 0; font-size: 1.05rem; flex: 1; overflow-wrap: 
 figure.player .status { font-size: 0.9rem; }
 figure.player .notes { font-size: 0.82rem; color: var(--muted); margin: 0; padding-left: 1.1rem; }
 figure.player .controls { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+figure.player .controls button.talk { touch-action: none; user-select: none; }
+figure.player .controls button.talk[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+figure.player .talk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; font-size: 0.88rem; }
+figure.player .talk-row select { max-width: 100%; }
+figure.player .talk-row meter { width: 8rem; }
+figure.player .talk-line[data-kind="ok"] { color: var(--ok); }
+figure.player .talk-line[data-kind="warn"] { color: var(--warn); }
+figure.player .talk-line[data-kind="bad"] { color: var(--bad); }
 .mode-tag { font-weight: 700; color: var(--accent); }
 
 /* Links */

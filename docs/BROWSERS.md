@@ -68,6 +68,15 @@ its first picture, and shows the mode it plays; `mode=` forces one. Measured in
 headless Edge on the release build: each mode forced and advancing, the
 fall-back as features are taken away, a phone's width in dark mode.
 
+**Talk** (the player's button, and `webrtc.html?media=video+audio+microphone`):
+a browser opens a microphone only on a secure page. `http://localhost:<port>`
+and `http://127.0.0.1:<port>` count; a LAN address over `http` does not, so
+from another machine the server is reached over `https` (`api.tls_listen`, or a
+TLS reverse proxy). The page says which of these it is. The microphone is asked
+for with echo cancellation, noise suppression and automatic gain on, one
+channel; noise suppression takes a steady tone for noise and fades it, which
+matters for a test with a tone and not for speech.
+
 ## A maintenance slate over WebRTC and MSE (F24P3, headless Edge, 2026-12-27)
 
 `scripts/slate_page_proof.mjs` against the real binary and a real camera (go2rtc 1.9.15

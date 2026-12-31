@@ -112,8 +112,9 @@ impl TsReader {
                         out.push(Unit::Tracks(self.tracks.clone()));
                     }
                 }
-                SourceEvent::Frame { track, pts, keyframe, data, .. } => {
-                    out.push(Unit::Frame(Frame::new(track, pts, keyframe, data)));
+                SourceEvent::Frame { track, pts, dts, keyframe, data, .. } => {
+                    let frame = Frame::new(track, pts, keyframe, data);
+                    out.push(Unit::Frame(frame.decoded_at(dts.unwrap_or(pts))));
                 }
                 // The loss is counted by the demuxer and shown from there.
                 SourceEvent::Discontinuity { .. } => {}

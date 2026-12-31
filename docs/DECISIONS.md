@@ -14265,6 +14265,34 @@ the offer's first line is left accepted: the candidates are written under it.
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
 
+## D261 - The player's Talk button, two-way audio on webrtc.html, and a refused microphone that tags the bundle (F12B3, 2026-12-30)
+
+**Measured** (headless Edge 158, a file as its microphone, a speaker camera of `bench/cams/speaker.py`, `crates/api/tests/browser/talk_page.mjs`).
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A page that talks | `webrtc.html?media=video+audio+microphone`: the microphone asked for as the page loads, one connection | no two-way audio | the same page name, the same one connection; and a **Talk** button on the player |
+| 4 s of sound from the page | on the camera, 4.1 s | - | 4.1 s, A-law, 387 packets none lost (player), 412 (`webrtc.html`) |
+| Permission refused | the picture plays, nothing is said | - | the picture plays (`webrtc.html`), the page says it was refused and how to allow it |
+| A camera with no speaker | the picture plays, nothing is said | - | the reason is said and the microphone let go |
+| An insecure origin | the picture plays, nothing is said | - | said, with the addresses that work |
+
+**Chosen.**
+
+- The player's Talk opens its **own** connection (`/api/ws?src=`, one sending audio line) rather than
+  adding a line to the viewing one: the picture never restarts, it works with every mode the player
+  plays (MSE, HLS, MJPEG have no peer connection at all), and the server only asks the camera for its
+  speaker when somebody talks, not for every viewer. The one-connection shape go2rtc's clients use is
+  `webrtc.html`.
+- A click leaves the microphone open until the next one; a press held over 350 ms is push-to-talk.
+  **Space only holds**: a tap by accident must never leave a microphone open.
+- A browser's noise suppression, echo cancellation and gain control stay on (the camera's sound plays
+  on the same page). They fade a steady tone, which only matters to a test.
+- **A refused line that tags the bundle** (the offer's first, where go2rtc's page and the WebRTC Camera
+  card put the microphone) is answered `a=inactive` at its port instead of port 0: Edge refused the
+  whole answer otherwise ("Failed to setup RTCP mux"), so a camera with no speaker showed no picture on
+  that page. Every other refused line keeps port 0.
+
 ## D262 - A phrase is spoken by FFmpeg's flite or by the operator's HTTP engine, and no character of it is syntax (F12C3, 2026-12-30)
 
 go2rtc 1.9.15 has one engine, `flite`, written into the filter's own syntax:
@@ -14400,3 +14428,20 @@ alone therefore starts up to 6 s later on a camera whose picture never shows a k
 Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
 bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
 core's selection and is in the ROADMAP.
+
+
+## D268 - `POST /api/webrtc?dst=` is go2rtc's WHIP, with `DELETE ?id=` and `OPTIONS` beside it (F11 WHIPR1, WHIPR3 review, 2026-12-31)
+
+WHIPR1's route was never built: the publisher backend had reached the binary (D252) through `/api/ws?dst=` and
+MediaMTX's `/<name>/whip` only, so go2rtc's own WHIP address answered `400 src is required`, and `publish.html` and
+`/<name>/publish`, which post to it, could not publish to this server. go2rtc 1.9.15 (measured) takes the offer on
+`POST /api/webrtc?dst=` whatever its media type (`201`, `Location: webrtc?id=`; unknown stream `404 stream not found`;
+no SDP `500`), `DELETE ?id=` (`200`, `404`, `400`) and `OPTIONS` (`204`); `src` wins over `dst`.
+
+oxrtc does the same with these choices. 1. **One call to the publisher backend over HTTP** (`whip::publish`), which
+this route words in plain text and `/<name>/whip` in MediaMTX's JSON: one mapping of a refusal to a status. 2. The
+statuses are D224's, not go2rtc's `500` for an offer that cannot be read. 3. A JSON description is also taken and
+answered in kind; a form media type is read raw, as go2rtc does (`curl --data-binary` names one). 4. The permission
+is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
+(go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
+would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.

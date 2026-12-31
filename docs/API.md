@@ -558,7 +558,8 @@ preload"). A second `PUT` of the same stream replaces the first once it holds.
 
 ### `POST /api/webrtc`
 
-A viewer's offer for `?src=<name>`, in go2rtc's three forms:
+A viewer's offer for `?src=<name>`, in go2rtc's three forms, or a publisher's for
+`?dst=<name>` (go2rtc's WHIP, below). `src` wins when both are given; an empty one is none.
 
 - `Content-Type: application/sdp` (or none): WHEP (RFC 9725). `201`, the
   answer in the body, **`Location: /api/webrtc/<id>`** (the session) and
@@ -582,6 +583,29 @@ source). `404 stream not found`; `400` for an offer that shares no codec with
 the stream (go2rtc's words: `streams: codecs not matched: video:H265 => video:H264`);
 `500 streams: <reason>` when no source opens; `503` past `webrtc.max_sessions`
 or `webrtc.max_sessions_per_ip`.
+
+#### `POST /api/webrtc?dst=<name>`: publish (WHIP)
+
+go2rtc's WHIP address, the one OBS is given for it, `publish.html` and
+`/<name>/publish` post to. The body is the publisher's SDP offer whatever its
+`Content-Type` says (go2rtc reads it raw): `201`, `Content-Type:
+application/sdp`, the answer, `Location: /api/webrtc/<id>` and `Accept-Patch`.
+`{"type":"offer","sdp":...}` with `Content-Type: application/json` is answered
+`200` in the same shape (**oxrtc only**). `<name>` is a declared stream.
+Refusals, in plain text: `404 stream not found`, `400` the offer cannot be read,
+`406` no usable track, `409` the stream has a publisher and overriding it is off,
+`413` over 64 KiB, `408` the body late, `501 publishing is not enabled`, `503`
+with `Retry-After` past `webrtc.max_publishers` or `max_publishers_per_ip`. The
+permission is `Publish` on `<name>`, with the API's credential.
+
+### `DELETE /api/webrtc`
+
+go2rtc's way to end a session, a viewer's or a publisher's: `?id=<id>`, as
+`DELETE /api/webrtc/{id}`; `400` without an `id`.
+
+### `OPTIONS /api/webrtc`
+
+`204` with `Allow: POST, DELETE, OPTIONS`, as go2rtc's `204`.
 
 ### `PATCH /api/webrtc/{id}`
 
@@ -2102,11 +2126,10 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/paths.html` | the paths page (N-PATHS-REGEX PA3, D219): the entries of `paths:` in the order a lookup tries them (`GET /api/paths/table`, redrawn only when it changed so the keyboard keeps its place) with the kind, the source templates (redacted), the settings and the families set and not applied yet; the live streams with their entry and captures; a box that asks the dry run (`GET /api/paths/resolve`) and explains a refusal; add, edit and delete of an entry through `/api/paths/config` when `allow.path_changes` shows it (a source shown redacted keeps its secret when left as it is; other keys as JSON). Text by `textContent` only; `404` when `api.web_ui` is false |
 | `/recordings.html` | the recordings (F19B3): `?src=<stream>&day=YYYY-MM-DD`; a picker of the streams that have recordings (from `GET /api/recordings`, with the live "recording" mark), a timeline of the local day built from `GET /api/recordings/list` (a bar a span, gaps left empty, a now marker, the wheel and the buttons zoom, the arrow keys move the cursor), a click plays from that time through `GET /api/recordings/get` (a click in a gap plays from the next span; at the end of a span it goes on to the next), a drag chooses a clip with two handles (keys move them) and Download asks `get` with `filename=`; the stream and day stay in the address. It reads only this server's `/api/recordings` routes, builds every element by `textContent`, and plays the fragmented MP4 in a `<video>` (the browser's own `canPlayType` says whether it can) |
 | `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session, a source switched while it publishes (no new offer), Mute picture and Mute sound, and a self-test of the browser to copy; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
-| `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
+| `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) both go over one connection, and a refused or unavailable microphone is said on the page while the watching goes on; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add_finders.js`, `/ui/add_virtual.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/publish_capture.js`, `/ui/selftest.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add_finders.js`, `/ui/add_virtual.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/publish_capture.js`, `/ui/selftest.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/talk_parts.js`, `/ui/talk.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add_finders.js`, `/ui/add_virtual.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/publish_capture.js`, `/ui/selftest.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
 
