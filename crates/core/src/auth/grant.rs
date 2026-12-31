@@ -23,6 +23,11 @@ pub trait Scope: Send + Sync {
     fn allows(&self, action: Action, path: &str, protocol: Protocol) -> bool;
     /// The actions with at least one rule, for `whoami` and the web interface.
     fn actions(&self) -> Vec<Action>;
+    /// Whether `action` through `protocol` is allowed on every stream there
+    /// is or will be, for a request that names none. `false` when unsure.
+    fn everywhere(&self, _action: Action, _protocol: Protocol) -> bool {
+        false
+    }
 }
 
 /// What an authorized client may do, and until when.
@@ -72,6 +77,13 @@ impl Grant {
     /// (HTTP) is asked about a stream read over HLS or WebRTC.
     pub fn allows_through(&self, action: Action, path: &str, protocol: Protocol) -> bool {
         self.scope.allows(action, path, protocol)
+    }
+
+    /// Whether `action` through `protocol` holds on every stream: what a
+    /// request that names no stream needs. `allows(action, "")` is not that:
+    /// an `except` list does not name `""`.
+    pub fn everywhere(&self, action: Action, protocol: Protocol) -> bool {
+        self.scope.everywhere(action, protocol)
     }
 
     /// The actions this grant has a rule for.
@@ -259,6 +271,10 @@ impl Scope for Everything {
 
     fn actions(&self) -> Vec<Action> {
         Action::ALL.to_vec()
+    }
+
+    fn everywhere(&self, _: Action, _: Protocol) -> bool {
+        true
     }
 }
 

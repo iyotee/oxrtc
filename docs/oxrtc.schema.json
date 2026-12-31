@@ -2415,7 +2415,7 @@
         },
         "max_in_flight": {
           "default": 32,
-          "description": "requests in flight at once, every endpoint together",
+          "description": "requests in flight at once, every endpoint together, shared between them so that a hung receiver holds only its own",
           "maximum": 1024,
           "minimum": 1,
           "type": "integer"

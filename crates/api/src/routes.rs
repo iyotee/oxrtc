@@ -497,6 +497,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let stream = query.stream_read(&state, &request)?;
     let answerer = state.answerer.clone().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled"))?;
     let remote = crate::mp4::remote(request.extensions());
+    let grant = request.extensions().get::<oxrtc_core::auth::Grant>().cloned();
     // A header that is not text is left out, as one that is absent.
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let form = OfferForm::of(request.headers());
@@ -504,7 +505,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let body = offer_body(&state, request).await.map_err(|(status, why)| text(status, why))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, remote, user_agent, state.talk_off()).await {
+    match answerer.answer(stream, offer, remote, user_agent, state.talk_off(grant.as_ref(), &name)).await {
         Ok(answer) => Ok(form.answer(answer, &prefix)),
         Err(error) => Err(refused_offer(&state, &name, &error)),
     }

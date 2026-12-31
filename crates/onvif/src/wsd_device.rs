@@ -153,7 +153,10 @@ fn kind_of(target: &Target, scopes: &OnvifScopes) -> DeviceKind {
             "NetworkVideoStorage" | "NetworkVideoServer" => recorder = true,
             "NetworkVideoDisplay" => display = true,
             "NetworkVideoAnalytics" => analytics = true,
-            "Device" if t.ns.as_deref() == Some(ns::TDS) || t.ns.is_none() => device = true,
+            // A bare `Device` whose prefix says nothing is a printer's as much
+            // as a camera's (`wsdp:Device` with `wsdp` undeclared): only
+            // ONVIF's own counts (an undeclared `tds:` already reads as it).
+            "Device" if t.ns.as_deref() == Some(ns::TDS) => device = true,
             _ => {}
         }
     }

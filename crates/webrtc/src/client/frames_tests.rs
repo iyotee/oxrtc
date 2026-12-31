@@ -184,6 +184,44 @@ async fn what_waits_for_the_list_is_bounded_in_frames() {
     assert_eq!(publisher.stats().dropped, 50);
 }
 
+/// A camera with a long group of pictures: its picture arrives at once, its
+/// first keyframe seconds later. A list of the sound alone, announced
+/// meanwhile, would be the whole stream for every reader that subscribes then:
+/// a reader never takes a track kind its first list did not have.
+#[tokio::test]
+async fn a_picture_that_is_arriving_is_waited_for_and_its_keyframe_is_kept() {
+    let cap = capture("late").await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(2);
+    let start = Instant::now();
+    publisher.push(&unit("v", start, 0, false, &video(false)), start);
+    // 5.8 s of sound, more units than may wait.
+    for n in 0..290u64 {
+        let at = start + Duration::from_millis(20 * n);
+        publisher.push(&unit("a", at, n * 960, false, &[1]), at);
+        publisher.tick(at);
+    }
+    assert!(cap.sink.tracks().is_none(), "announced without the picture that is arriving");
+    let at = start + Duration::from_millis(5800);
+    publisher.push(&unit("v", at, 522_000, true, &video(true)), at);
+    assert_eq!(cap.sink.tracks().unwrap().len(), 2);
+    assert_eq!(publisher.stats().keyframes, 1, "the keyframe that was waited for is published");
+}
+
+#[tokio::test]
+async fn a_picture_that_never_starts_costs_the_picture_wait_and_no_more() {
+    let cap = capture("never").await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(2);
+    let start = Instant::now();
+    publisher.push(&unit("v", start, 0, false, &video(false)), start);
+    publisher.push(&unit("a", start, 0, false, &[1]), start);
+    assert_eq!(publisher.deadline(), Some(start + PICTURE_WAIT));
+    publisher.tick(start + PICTURE_WAIT);
+    let tracks = cap.sink.tracks().unwrap();
+    assert_eq!((tracks.len(), tracks[0].codec), (1, Codec::Opus));
+}
+
 #[tokio::test]
 async fn a_codec_that_is_no_track_and_a_ninth_line_are_dropped() {
     let cap = capture("g").await;

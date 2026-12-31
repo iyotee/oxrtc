@@ -78,8 +78,9 @@ pub fn rtp_ingest(data: &[u8]) -> Result<(), String> {
             if let Some(previous) = last
                 && !restarted
             {
-                let step = seq.wrapping_sub(previous);
-                if step == 0 || step >= 0x8000 {
+                // Ahead of the one due, not of the last one: with half the counter's range each way, the
+                // packet 0x8000 after the last is still the furthest one ahead that the buffer lets out.
+                if seq.wrapping_sub(previous.wrapping_add(1)) >= 0x8000 {
                     return Err(format!("sequence {previous} then {seq} came out of the buffer"));
                 }
             }
