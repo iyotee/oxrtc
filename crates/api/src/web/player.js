@@ -43,6 +43,7 @@
       this.sound = el('button', { type: 'button', class: 'small', 'aria-pressed': 'false', onclick: () => this.toggleSound() }, 'Sound off');
       this.power = el('button', { type: 'button', class: 'small', onclick: () => (this.session || this.retry ? this.stop(true) : this.run()) }, 'Stop');
       const fullscreen = el('button', { type: 'button', class: 'small', onclick: () => this.figure.requestFullscreen && this.figure.requestFullscreen().catch(() => {}) }, 'Full screen');
+      this.talk = window.OXTalk.attach(src);
       this.figure = el('figure', { class: 'player', data: { src, state: 'starting' } },
         el('div', { class: 'screen' }, this.video, this.img, this.overlay),
         el('figcaption', {},
@@ -50,9 +51,10 @@
           this.status,
           this.notes,
           this.controls = el('div', { class: 'controls' },
-            this.power, this.sound, fullscreen,
+            this.power, this.sound, this.talk.button, fullscreen,
             el('a', { class: 'button small', href: 'api/frame.jpeg?src=' + q(src), target: '_blank', rel: 'noopener' }, 'Snapshot'),
-            el('a', { class: 'button small', href: 'links.html?src=' + q(src) }, 'Links'))));
+            el('a', { class: 'button small', href: 'links.html?src=' + q(src) }, 'Links')),
+          this.talk.row));
       this.video.addEventListener('resize', () => this.describe());
     }
 

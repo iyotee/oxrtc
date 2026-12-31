@@ -41,5 +41,28 @@ class PublishPage(unittest.TestCase):
         self.assertIn("20000 generated offers hold", said)
 
 
+class PagesPureParts(unittest.TestCase):
+    """The pure halves of webrtc.html and of the player's Talk control, with node."""
+
+    def test_the_magic_page_and_the_talk_control_read_their_cases(self):
+        node = shutil.which("node")
+        if node is None:
+            if os.environ.get("OXRTC_NO_SKIP"):
+                self.fail("node is not installed, and a skip is a failure where OXRTC_NO_SKIP is set")
+            self.skipTest("node is not installed")
+        for name in ("webrtc_parts", "talk_parts"):
+            run = subprocess.run(
+                [node, str(BROWSER_TESTS / f"{name}.mjs")],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=300,
+                check=False,
+            )
+            said = run.stdout + run.stderr
+            self.assertEqual(run.returncode, 0, said)
+            self.assertIn(f"{name}: all cases hold", said)
+
+
 if __name__ == "__main__":
     unittest.main()

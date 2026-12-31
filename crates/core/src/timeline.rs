@@ -30,6 +30,13 @@
 //!   timeline never goes back, even when the previous run ran ahead of the
 //!   wall clock.
 //!
+//! With B-frames the presentation times go back and forth while frames arrive
+//! in decode order, so it is the **decode time** that is placed on the
+//! timeline ([`Timelines::place`]) and the presentation time follows it at the
+//! distance the source wrote. The two tracks of a source then keep the offset
+//! they were made with: a reorder delay does not move the picture against the
+//! sound.
+//!
 //! A relay ([`crate::local`]) has no timeline of its own: its consumers read
 //! the frames of the stream it names, already on this clock.
 //!
@@ -41,6 +48,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::frame::Frame;
 use crate::media::{MediaKind, TrackInfo};
 
 /// A step back larger than this, in one run, is a restart of the source's
@@ -197,6 +205,20 @@ impl Timelines {
                 }
             })
             .collect();
+    }
+
+    /// Puts a frame's times on the timeline: its decode time is mapped, and
+    /// its presentation time stays as far ahead of it as the source wrote. A
+    /// decode time after the presentation time, or further before it than any
+    /// reorder buffer holds ([`MAX_LEAD_SECS`]), is not believed and dropped.
+    pub(crate) fn place(&mut self, frame: &mut Frame, epoch: Instant) {
+        let track = usize::from(frame.track);
+        let most = self.tracks.get(track).map_or(0, |clock| i64::from(clock.rate).saturating_mul(MAX_LEAD_SECS));
+        let lead = frame.dts.map_or(0, |dts| frame.pts.saturating_sub(dts));
+        let lead = if lead > 0 && lead <= most { lead } else { 0 };
+        let decoded = self.map(track, frame.pts.saturating_sub(lead), frame.received, epoch);
+        frame.pts = decoded.saturating_add(lead);
+        frame.dts = (lead > 0).then_some(decoded);
     }
 
     /// The time on the timeline of a frame of `track` with the source

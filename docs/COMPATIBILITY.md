@@ -438,8 +438,10 @@ fake devices against go2rtc 1.9.15 and MediaMTX 1.21.3 with the same script
 (`crates/api/tests/browser/whip_publisher.mjs`): connected, bytes growing, the
 codec named by `getStats()`, a cap that holds, the session deleted by Stop and by
 closing the page, and a session the server ended dialled again with the same
-stream. The only page whose `Permissions-Policy` grants `camera`, `microphone`
-and `display-capture` (to itself); on every other page they stay `()`. A page of
+stream. The pages whose `Permissions-Policy` grants `camera`, `microphone`
+and `display-capture` (to themselves) are this one and `webrtc.html`; the player
+(`stream.html`) is granted `microphone` alone, for its Talk button; on every
+other page they stay `()`. A page of
 another site that frames it needs `api.frame_ancestors` and an
 `allow="camera; microphone; display-capture"`. On a page the browser calls
 insecure (http on a name other than localhost) it says so and offers no Start.

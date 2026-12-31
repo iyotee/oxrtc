@@ -162,7 +162,9 @@ impl Segmenter {
             return;
         }
         let Some(info) = self.chosen.get(at) else { return };
-        let time = time_of(frame.pts, info.clock_rate);
+        // Merged by decode time: sorting B-frames by presentation time would
+        // take them out of decode order.
+        let time = time_of(frame.decode_time(), info.clock_rate);
         self.order.push(at, time, frame.data.len(), frame);
         while let Some(ready) = self.order.pop() {
             self.write(ready, out);
@@ -230,13 +232,13 @@ impl Segmenter {
             if !key {
                 return;
             }
-            self.start(frame.pts, clock, at, carried, out);
+            self.start(frame.decode_time(), clock, at, carried, out);
         }
         let Some(open) = self.open.as_mut() else { return };
         // The sound that left the source a hair before the first keyframe of
         // a run is not part of it.
-        let Some(pts) = from_zero(frame.pts, clock, open.zero) else { return };
-        let moved = Frame { pts, ..(*frame).clone() };
+        let Some(decode) = from_zero(frame.decode_time(), clock, open.zero) else { return };
+        let moved = frame.moved_to(decode.saturating_add(frame.pts.saturating_sub(frame.decode_time())));
         match open.muxer.push(track, &moved, at.saturating_sub(open.began)) {
             Ok(Some(closed)) => out.push(part(open, closed)),
             Ok(None) => {}

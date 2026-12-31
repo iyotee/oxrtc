@@ -241,8 +241,10 @@ impl TsSource {
             self.counters.ignored_pes += 1;
             return;
         };
-        let pts = pes.pts.map(|t| self.clock.map(t));
+        // The decode time first: a jump of the clock is closed on the time
+        // that orders the stream, and the presentation time keeps its lead.
         let dts = pes.dts.map(|t| self.clock.map(t));
+        let pts = pes.pts.map(|t| self.clock.map(t));
         self.counters.clock_jumps = self.clock.jumps();
         if let Some(t) = dts.or(pts) {
             self.probe_from.get_or_insert(t);
@@ -303,7 +305,9 @@ impl TsSource {
             pts = 0;
             self.counters.early_times += 1;
         }
-        let dts = unit.dts.map(|d| to_rate(d - origin, rate).max(0));
+        // Further frames of a PES follow the first by their own length, their
+        // decode times too.
+        let dts = unit.dts.map(|d| to_rate(d - origin, rate).saturating_add(unit.offset).clamp(0, pts));
         self.counters.frames += 1;
         events.push(SourceEvent::Frame {
             track: u8::try_from(track).unwrap_or(u8::MAX),

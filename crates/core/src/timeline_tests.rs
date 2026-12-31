@@ -281,3 +281,66 @@ fn a_source_that_starts_after_the_slates_end_is_not_moved() {
     assert_eq!(t.map(1, 0, ms(epoch, 1000), epoch), 1100 * 8);
     assert_eq!(t.map(0, 0, ms(epoch, 1020), epoch), 1120 * 90);
 }
+
+/// A frame of `track` shown at `pts`, decoded at `dts`, received at `at`.
+fn decoded(track: u8, pts: i64, dts: i64, at: Instant) -> Frame {
+    let mut frame = Frame::new(track, pts, false, bytes::Bytes::from_static(&[1])).decoded_at(dts);
+    frame.received = at;
+    frame
+}
+
+#[test]
+fn a_stream_with_b_frames_keeps_its_reorder_and_its_decode_times_go_forward() {
+    let mut t = timelines(&[video()]);
+    let epoch = Instant::now();
+    // I0 P3 B1 B2 P6 B4 B5 at 25 frames a second, decoded one frame apart and
+    // shown two frames later (times in frames).
+    let order = [0, 3, 1, 2, 6, 4, 5];
+    let step = 3600;
+    let mut got = Vec::new();
+    for (n, shown) in order.iter().enumerate() {
+        let n = n as i64;
+        let (pts, dts) = ((shown + 2) * step, n * step);
+        let mut frame = decoded(0, pts, dts, ms(epoch, 500 + 40 * n as u64));
+        t.place(&mut frame, epoch);
+        got.push((frame.pts, frame.decode_time()));
+    }
+    let first = 500 * 90;
+    for (n, (pts, dts)) in got.iter().enumerate() {
+        assert_eq!(*dts, first + n as i64 * step, "decode times are evenly spaced");
+        assert_eq!(*pts, first + (order[n] + 2) * step, "presentation keeps the source's order");
+        assert!(pts >= dts);
+    }
+}
+
+#[test]
+fn a_reorder_delay_does_not_move_the_picture_against_the_sound() {
+    // The sound is 300 ms after the picture in the stream's own clock, and
+    // every frame is received when the stream's clock says, by decode time.
+    let mut t = timelines(&[video(), sound(48_000)]);
+    let epoch = Instant::now();
+    let (lead, offset_ms) = (7200, 300_i64);
+    let mut picture = decoded(0, 90_000 + lead, 90_000, ms(epoch, 1000));
+    let mut sound = decoded(1, 48_000 + offset_ms * 48, 48_000 + offset_ms * 48, ms(epoch, 1300));
+    t.place(&mut picture, epoch);
+    t.place(&mut sound, epoch);
+    let shown_ms = picture.pts / 90;
+    let heard_ms = sound.pts / 48;
+    // In the source the sound is 300 ms after the decode of a picture shown
+    // 80 ms later: 220 ms after the picture.
+    assert_eq!(heard_ms - shown_ms, offset_ms - lead / 90);
+    assert_eq!(picture.dts, Some(90_000));
+    assert_eq!(sound.dts, None);
+}
+
+#[test]
+fn a_decode_time_that_cannot_be_a_reorder_is_dropped() {
+    let mut t = timelines(&[video()]);
+    let epoch = Instant::now();
+    for (pts, dts) in [(90_000, 93_600), (20 * 90_000, 90_000)] {
+        let mut frame = decoded(0, pts, dts, ms(epoch, 1000));
+        t.restart();
+        t.place(&mut frame, epoch);
+        assert_eq!(frame.dts, None, "pts {pts} dts {dts}");
+    }
+}

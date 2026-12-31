@@ -32,7 +32,8 @@ fn connected_with(outputs: Vec<Output>, since: Duration, age: Duration, playout:
     let mut sender = Sender::new(outputs, &tracks, playout);
     let now = tokio::time::Instant::now();
     sender.connected = Some(now - since);
-    let frame = |track| Frame { track, pts: 0, keyframe: true, received: now - age, data: Bytes::from_static(b"x") };
+    let frame =
+        |track| Frame { track, pts: 0, dts: None, keyframe: true, received: now - age, data: Bytes::from_static(b"x") };
     (sender, frame(0), frame(1))
 }
 
@@ -84,6 +85,7 @@ fn the_mean_hold_is_the_holds_of_the_sound_placed_over_their_count() {
         let frame = Arc::new(Frame {
             track: 1,
             pts: i64::from(n) * 960,
+            dts: None,
             keyframe: false,
             received: start + Duration::from_millis(u64::from(n / 2) * 40),
             data: Bytes::from_static(b"x"),
@@ -104,6 +106,7 @@ fn unpaced_the_bound_still_judges_the_sound() {
         Arc::new(Frame {
             track: 1,
             pts: n * 960,
+            dts: None,
             keyframe: false,
             received: start + Duration::from_millis(at_ms),
             data: Bytes::from_static(b"x"),
