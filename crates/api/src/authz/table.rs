@@ -202,6 +202,8 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/exit", Need::Checks(API), "also behind api.allow_exit, a cap over any grant"),
     row(PUT, "/api/webrtc/ice", Need::Checks(API), ""),
     row(PATCH_DELETE, "/api/webrtc/{id}", Need::Capability, "the id and the creating user, or Api"),
+    row(&["DELETE"], "/api/webrtc", Need::Capability, "go2rtc's `?id=`: the id"),
+    row(&["OPTIONS"], "/api/webrtc", Need::Grant, "what the endpoint takes"),
     // MediaMTX's WebRTC URL layout, unless `api.mediamtx_routes` is off. A first
     // segment that another route uses never reaches these rows
     // (`routes::row_of`).

@@ -9,6 +9,8 @@
 mod common;
 #[path = "mediamtx_paths/deep.rs"]
 mod deep;
+#[path = "mediamtx_paths/go2rtc_whip.rs"]
+mod go2rtc_whip;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

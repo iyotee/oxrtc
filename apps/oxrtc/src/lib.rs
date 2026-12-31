@@ -33,12 +33,14 @@ pub mod onvif;
 mod onvif_device;
 pub mod paths;
 mod paths_live;
+pub mod playback_backend;
 pub mod record;
 mod recordings;
 pub mod reload;
 mod rtmp;
 #[cfg(windows)]
 pub mod service;
+pub mod speech;
 pub mod supervisor;
 
 pub use app::{Addresses, App, Launch, SHUTDOWN_DEADLINE, StartError, VERSION};

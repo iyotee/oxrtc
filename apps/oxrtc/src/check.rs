@@ -53,6 +53,8 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     // template that cannot build, a group a pattern lacks (N-PATHS-REGEX PF2).
     crate::paths::plan(config)?;
     crate::app::client_transport(config)?;
+    // The speech engine's URL, method and headers (F12C3).
+    crate::speech::check(&config.talk.tts)?;
     // An empty `api.listen` is no plain port when HTTPS or a Unix socket serves the API (D62).
     let served_otherwise = config.api.tls.listen.is_some() || config.api.unix_listen.is_some();
     if !(config.api.listen.trim().is_empty() && served_otherwise) {

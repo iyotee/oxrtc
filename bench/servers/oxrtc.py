@@ -106,6 +106,13 @@ class Oxrtc(Go2rtc):
         return None  # both protocols: what the binary lacks is asked of it (`lacks`: rtsptoweb-shim, rtsptowebrtc-shim)
 
     @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        """Asked of the binary itself: the native HLS source lands in steps (N-HLS-SRC)."""
+        if not cls.available():
+            return None
+        return oxrtc_probe.hls_missing(cls, spec["segment"], spec["encrypted"])
+
+    @classmethod
     def hass_source(cls, url: str, mode: str) -> str:
         return f"{url}#mode={mode}"
 

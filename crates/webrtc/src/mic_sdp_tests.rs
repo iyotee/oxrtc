@@ -16,12 +16,30 @@ fn three() -> String {
 
 #[test]
 fn a_refused_line_has_port_zero_and_leaves_the_bundle() {
-    let out = refuse_lines(&three(), &[0]);
+    let out = refuse_lines(&three(), &[2]);
     assert!(out.contains("m=audio 0 UDP/TLS/RTP/SAVPF"), "{out}");
-    assert!(out.contains("a=group:BUNDLE 1 2\r\n"), "{out}");
+    assert!(out.contains("a=group:BUNDLE 0 1\r\n"), "{out}");
     // The others keep their port; only one line changed its port.
     assert_eq!(out.matches("m=audio 9").count(), 1);
     assert_eq!(out.matches("m=video 9").count(), 1);
+}
+
+/// go2rtc's page offers the microphone first, so it tags the bundle: refused by
+/// its port, Edge 158 refused the whole answer ("Failed to setup RTCP mux").
+#[test]
+fn the_line_that_tags_the_bundle_is_made_inactive_and_keeps_its_port() {
+    let out = refuse_lines(&three(), &[0]);
+    assert!(out.contains("a=group:BUNDLE 0 1 2\r\n"), "{out}");
+    assert_eq!(out.matches(" 0 UDP/TLS/RTP/SAVPF").count(), 0, "{out}");
+    let first = out.split("m=").nth(1).unwrap();
+    assert!(first.contains("a=inactive\r\n") && !first.contains("a=sendonly"), "{first}");
+    assert_eq!(out.matches("a=inactive").count(), 1);
+    let offer = str0m::change::SdpOffer::from_sdp_string(&out).unwrap();
+    assert!(offer.media_lines.iter().all(|line| !line.disabled));
+    // The second line tags nothing, so it is refused by its port beside it.
+    let both = refuse_lines(&three(), &[0, 1]);
+    assert!(both.contains("a=group:BUNDLE 0 2\r\n"), "{both}");
+    assert!(both.contains("m=video 0 UDP/TLS/RTP/SAVPF"), "{both}");
 }
 
 #[test]
@@ -43,16 +61,17 @@ fn line_endings_and_other_lines_are_kept() {
     let sdp = three().replace("\r\n", "\n");
     let out = refuse_lines(&sdp, &[2]);
     assert!(!out.contains('\r'));
+    assert!(!refuse_lines(&sdp, &[0]).contains('\r'));
     assert_eq!(out.lines().count(), sdp.lines().count());
 }
 
 /// A refused line is read by str0m as refused: its answer has port 0.
 #[test]
 fn str0m_reads_a_refused_line_as_rejected() {
-    let sdp = refuse_lines(&three(), &[0]);
+    let sdp = refuse_lines(&three(), &[2]);
     let offer = str0m::change::SdpOffer::from_sdp_string(&sdp).unwrap();
-    assert!(offer.media_lines[0].disabled);
-    assert!(!offer.media_lines[1].disabled && !offer.media_lines[2].disabled);
+    assert!(offer.media_lines[2].disabled);
+    assert!(!offer.media_lines[0].disabled && !offer.media_lines[1].disabled);
 }
 
 fn answer() -> String {

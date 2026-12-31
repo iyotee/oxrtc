@@ -60,8 +60,11 @@ try {
   check('the log and the configuration are refused (403)', (await status(viewer, 'GET', 'api/log')) === 403 && (await status(viewer, 'GET', 'api/config')) === 403)
   const whoami = await viewer.evaluate(async () => (await fetch('api/auth/whoami', { credentials: 'same-origin' })).json())
   check('whoami says viewer, read, session', whoami.user === 'viewer' && whoami.actions.join() === 'read' && whoami.session === true, JSON.stringify(whoami))
+  expecting = true // its file finder asks an api-only route and is refused
   await viewer.goto(base + '/add.html')
   check('the add page opens for it (any grant reads a page)', (await viewer.locator('h1').innerText()).length > 0)
+  await viewer.waitForLoadState('networkidle')
+  expecting = false
   await viewer.screenshot({ path: `${out}/2-viewer-add.png` })
   // Log out: the session is gone.
   await viewer.evaluate(() => fetch('api/logout', { method: 'POST', credentials: 'same-origin' }))

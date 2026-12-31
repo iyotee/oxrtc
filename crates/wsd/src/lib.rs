@@ -8,13 +8,10 @@
 //! its sockets are its API, RTSP and WebRTC ports only, never 3702) and
 //! MediaMTX has no ONVIF.
 //!
-//! No XML parser is in the dependency graph (`PLAN-F18-ONVIF.md` section
-//! 1.1): [`message`] is a small, bounded reader and writer of the handful of
-//! elements WS-Discovery needs, written here because this step (`OVD1`) runs
-//! before `oxrtc-onvif`'s typed messages (`OVA4`) land. Once they do, this
-//! module is replaced by them (its functions are deliberately the same
-//! shape: a message in, a message out) and this crate stops carrying its own
-//! XML.
+//! The messages are [`oxrtc_onvif::wsd`]'s, the one WS-Discovery codec of
+//! this project (D236): this crate holds the sockets, what is merged, matched
+//! and answered, and no XML of its own. The match rules are
+//! [`oxrtc_onvif::match_rules`]'s.
 //!
 //! The socket layer ([`socket`]) does not write its own multicast-membership
 //! code: `oxrtc-net`'s [`oxrtc_net::UdpListener`] already joins a group on
@@ -31,7 +28,6 @@
 //! that (already in the graph through `oxrtc-net` and `oxrtc-webrtc`).
 #![forbid(unsafe_code)]
 
-pub mod announce;
 pub mod collector;
 pub mod counters;
 pub mod device;
@@ -42,10 +38,7 @@ pub mod fuzzing;
 #[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_responder;
 pub mod limiter;
-pub mod matching;
-pub mod message;
 pub mod probe;
-pub mod request;
 pub mod responder;
 pub mod service;
 pub mod socket;
@@ -53,11 +46,21 @@ pub mod subnets;
 #[cfg(test)]
 mod test_support;
 
-pub use collector::{DiscoveredDevice, MAX_DEVICES};
+pub use collector::{Found, MAX_DEVICES};
+pub use oxrtc_onvif::match_rules::MatchRule;
+pub use oxrtc_onvif::wsd_device::DiscoveredDevice;
+pub use oxrtc_onvif::xml::QName;
 pub use probe::{Probe, ProbeError, ProbeSpec};
 pub use responder::Responder;
 pub use service::{ResponderConfig, ResponderError, ResponderService};
 pub use socket::{DiscoverySocketError, MulticastSender};
+
+/// A fresh `urn:uuid:` message id.
+pub(crate) fn random_message_id() -> String {
+    let mut bytes = [0u8; 16];
+    bytes.iter_mut().for_each(|b| *b = fastrand::u8(..));
+    oxrtc_onvif::wsd::uuid_urn(bytes)
+}
 
 /// The WS-Discovery multicast group and port every ONVIF device and client
 /// uses (OASIS WS-Discovery 1.1): `239.255.255.250:3702` over IPv4.

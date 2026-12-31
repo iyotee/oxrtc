@@ -22,6 +22,11 @@ pub struct Frame {
     /// from the hub's epoch, anchored to the wall clock at each run of the
     /// source, never back from one run to the next, never negative.
     pub pts: i64,
+    /// Decode timestamp, on the same clock and axis as `pts`, of a frame that
+    /// is decoded before it is shown (a stream with B-frames): frames come in
+    /// decode order, so these never go back where `pts` does. `None`: decoded
+    /// when it is shown, or the source does not say.
+    pub dts: Option<i64>,
     /// Whether a decoder can start at this frame.
     pub keyframe: bool,
     /// When the frame entered oxrtc. Kept through relays, for latency.
@@ -33,7 +38,27 @@ pub struct Frame {
 impl Frame {
     /// A frame received now.
     pub fn new(track: u8, pts: i64, keyframe: bool, data: Bytes) -> Self {
-        Self { track, pts, keyframe, received: Instant::now(), data }
+        Self { track, pts, dts: None, keyframe, received: Instant::now(), data }
+    }
+
+    /// The same frame, decoded at `dts`. A decode time equal to the
+    /// presentation time says nothing and is not kept.
+    #[must_use]
+    pub fn decoded_at(mut self, dts: i64) -> Self {
+        self.dts = (dts != self.pts).then_some(dts);
+        self
+    }
+
+    /// When the frame is decoded: `dts`, or `pts` when the frame has none.
+    pub fn decode_time(&self) -> i64 {
+        self.dts.unwrap_or(self.pts)
+    }
+
+    /// The same frame shown at `pts`, its decode time moved by as much.
+    #[must_use]
+    pub fn moved_to(&self, pts: i64) -> Self {
+        let dts = self.dts.map(|dts| dts.saturating_add(pts.saturating_sub(self.pts)));
+        Self { pts, dts, ..self.clone() }
     }
 
     /// The NAL units of an H.264/H.265 frame. Stops at the first malformed

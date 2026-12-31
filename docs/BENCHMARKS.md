@@ -203,6 +203,29 @@ difference is reported, not hidden.
   (`bench/servers/ffmpeg_seg.py`) - an FFmpeg segment muxer on go2rtc's RTSP output, how a
   go2rtc user records in practice, go2rtc itself having none.
 
+## HLS as a source (HS01, HS02)
+
+The camera of these scenarios is an HLS origin (`cameras.origin: {kind: hls, ...}`, `bench/hls_keys.py`). One
+FFmpeg per camera reads the camera's media at real time and has both outputs: the RTSP publication the emitter's
+clock is read from, as in every scenario, and the HLS packaging (2 s segments, a window of 6, served by
+`bench/hls_src/origin.py`, which logs every request). The latency is therefore against the instant the camera
+emitted the picture, segment wait included. A server is read once a full window is listed.
+
+| ID | Camera | Viewers | Measures |
+|---|---|---|---|
+| HS01 | 1 H.264 1080p 25 fps and AAC, MPEG-TS segments of 2 s | 1 WebRTC, 120 s | cold first frame (the source starts for the viewer), glass-to-glass latency, CPU, RSS, requests a second at the origin |
+| HS02 | the same, fMP4 (CMAF) segments | 1 WebRTC | the same |
+
+Contenders: `go2rtc` (its own reader), `go2rtc_ffmpeg` (`ffmpeg:<url>#video=copy`, its README's advice for HLS),
+`mediamtx` (`sourceOnDemand: yes`), `mediamtx_always` (the source connected all along), `oxrtc` (its own reader) and
+`oxrtc_ffmpeg`. A server that cannot read an origin is skipped with the cause, never counted as beaten: go2rtc's
+own reader hands every segment to its MPEG-TS probe (no HS02 row of its own), and oxrtc's own reader is tried on
+the binary under test (`servers/oxrtc_probe.py`, `hls_missing`) until it lands. In `bench/tables.py`
+(`bench/hls_rows.py`) the native rows compare oxrtc with MediaMTX and with go2rtc at its best, row by row, of its
+two paths; the `through ffmpeg:` rows compare oxrtc's and go2rtc's FFmpeg paths with each other.
+
+No session of these scenarios is published yet.
+
 ## Harness (`bench/`)
 
 ```

@@ -24,6 +24,7 @@ use oxrtc_core::auth::{
 };
 
 use super::routes::{self, Required, Resolved, Subject};
+use super::table::Need;
 use crate::ApiState;
 use crate::live::Settings;
 
@@ -106,23 +107,59 @@ fn permits(grant: &Grant, resolved: &Resolved, filtered: bool, query: &str) -> b
 fn permits_one(grant: &Grant, check: &Required, filtered: bool) -> bool {
     match &check.subject {
         Subject::Named(name) => grant.allows_through(check.action, name, check.protocol),
-        Subject::None | Subject::ById(_) => grant.allows_through(check.action, "", check.protocol),
         // The handler shows what the grant may read; it needs at least some rule.
         Subject::Listing if filtered => grant.actions().contains(&check.action),
-        Subject::Listing => grant.allows_through(check.action, "", check.protocol),
+        // Nothing here names the streams the request touches (the handler
+        // reads them from a body or lists them all): only a permission that
+        // holds everywhere will do, not one whose `except` a `""` slips by.
+        Subject::None | Subject::ById(_) | Subject::Listing => grant.everywhere(check.action, check.protocol),
     }
+}
+
+/// Whether `grant` may read `name` by one of the protocols a page plays it
+/// with: what the socket and the stream list ask.
+pub(crate) fn reads(grant: &Grant, name: &str) -> bool {
+    [Protocol::Http, Protocol::Webrtc, Protocol::Hls].iter().any(|p| grant.allows_through(Action::Read, name, *p))
+}
+
+/// go2rtc's `POST /api/streams?dst=<stream>` plays `src` on that stream's
+/// speaker (F12C2): the stream it needs `talk` on, instead of the row's checks
+/// of a push. `None` for every other request.
+fn speaker_of(state: &ApiState, method: &str, path: &str, query: &str) -> Option<String> {
+    if method != "POST" || path != "/api/streams" {
+        return None;
+    }
+    let dst = form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "dst").map(|(_, v)| v.into_owned())?;
+    state.hub.get(&dst).map(|_| dst)
+}
+
+/// What go2rtc's `GetOrPatch` of the request would do beyond reading `src`:
+/// set a stream (`streams` on its name) or read this server's own stream
+/// through a link to it (`read` on that stream).
+fn permits_patch(state: &ApiState, grant: &Grant, method: &str, path: &str, query: &str) -> bool {
+    let patching = |need: Need| {
+        matches!(need, Need::Socket)
+            || matches!(need, Need::Checks(checks) if checks.iter().any(|c| c.when_query == Some("name")))
+    };
+    let method = if method == "HEAD" { "GET" } else { method };
+    if !routes::row_of(method, path).is_some_and(|row| patching(row.need)) {
+        return true;
+    }
+    let value =
+        |key: &str| form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
+    let Some(src) = value("src") else { return true };
+    let Some(patch) = crate::streams::patch_of(state, &src, value("name").as_deref()) else { return true };
+    patch.reads.is_none_or(|linked| reads(grant, &linked))
+        && patch.sets.is_none_or(|(name, _)| grant.allows_through(Action::Streams, &name, Protocol::Http))
 }
 
 fn socket_permitted(grant: &Grant, query: &str) -> bool {
     let value =
         |key: &str| form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
-    let reads = |name: &str| {
-        [Protocol::Http, Protocol::Webrtc, Protocol::Hls].iter().any(|p| grant.allows_through(Action::Read, name, *p))
-    };
     // An empty `src=` names no source: the socket is then the publisher's of
     // `dst` (`ws::publish::target`), and is asked as one.
     match (value("src").filter(|src| !src.is_empty()), value("dst").filter(|dst| !dst.is_empty())) {
-        (Some(src), _) => reads(&src),
+        (Some(src), _) => reads(grant, &src),
         (None, Some(dst)) => grant.allows_through(Action::Publish, &dst, Protocol::Webrtc),
         (None, None) => true,
     }
@@ -196,7 +233,13 @@ pub(crate) async fn require(
         }
     };
     let filtered = filters_its_listing(request.method(), request.uri().path());
-    if !permits(&grant, &resolved, filtered, request.uri().query().unwrap_or_default()) {
+    let query = request.uri().query().unwrap_or_default();
+    let (method, path) = (request.method().as_str(), request.uri().path());
+    let allowed = match speaker_of(state, method, path, query) {
+        Some(dst) => grant.allows_through(Action::Talk, &dst, Protocol::Http),
+        None => permits(&grant, &resolved, filtered, query) && permits_patch(state, &grant, method, path, query),
+    };
+    if !allowed {
         tracing::debug!(
             user = &*grant.user,
             path = crate::resource::loggable(request.uri().path()),

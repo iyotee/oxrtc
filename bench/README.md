@@ -114,6 +114,7 @@ python -m unittest discover -s bench/tests
 | `hls_src/replay.py` | a VOD playlist shown as a live one (window, base sequence, restarts at sequence 0, a frozen playlist, an ending, wall-clock `EXT-X-PROGRAM-DATE-TIME`) so that a live origin costs no encoder |
 | `hls_src/fixtures.py` | the 35 FFmpeg 8.0.1 fixtures of the HLS matrix (MPEG-TS and fMP4, 1 to 10 s, byte ranges, AES-128, masters, demuxed audio, packed audio, H.265, VP9, AV1, wrap, discontinuity) built once into `hspr1-work/` |
 | `hls_src/matrix.py`, `cells.py`, `rows.py`, `docs.py`, `stack.py`, `summary.py` | the reference matrix: each run of `cells.py` is an origin read by go2rtc, go2rtc through `ffmpeg:` and MediaMTX; `rows.py` are the questions of docs/COMPATIBILITY.md ('HLS as a source'); `docs.py` writes the table and `hls_src/matrix.json` (`python bench/hls_src/matrix.py --session NAME`, then `python bench/hls_src/docs.py <session> --update docs/COMPATIBILITY.md --json bench/hls_src/matrix.json`) |
+| `hls_keys.py`, `cams/hls_origin.py`, `hls_rows.py`, `scenarios/HS0*.yaml`, `servers/go2rtc_ffmpeg.py`, `oxrtc_ffmpeg.py`, `mediamtx_always.py`, `tests/test_hls_bench.py` | the HLS-origin scenarios (HSPR3): the key `cameras.origin: {kind: hls, ...}`, the camera's one FFmpeg that publishes over RTSP (for the emitter's clock) and packages HLS, served by `hls_src/origin.py` (a MediaMTX of the bench's own for Low-Latency), the second rows of each server's other way to read the origin, and the table rows (docs/BENCHMARKS.md "HLS as a source") |
 
 ## Scenarios
 
