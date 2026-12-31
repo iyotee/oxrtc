@@ -43,6 +43,7 @@ mod recode;
 mod recorder;
 mod recorder_dating;
 mod recorder_named;
+mod recorder_tracks;
 mod recorder_udp;
 mod sdp;
 mod talk;

@@ -16,7 +16,14 @@ const A: u16 = 0x101;
 
 /// The bounds of a short input.
 fn limits() -> SourceLimits {
-    SourceLimits { demux: tight(), probe_ms: 200, probe_bytes: 64 * 1024, max_au_bytes: 8192, max_units_per_au: 64 }
+    SourceLimits {
+        demux: tight(),
+        probe_ms: 200,
+        video_probe_ms: 800,
+        probe_bytes: 64 * 1024,
+        max_au_bytes: 8192,
+        max_units_per_au: 64,
+    }
 }
 
 fn read(data: &[u8], chunk: usize) -> Vec<SourceEvent> {

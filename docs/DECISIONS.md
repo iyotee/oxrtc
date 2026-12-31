@@ -13429,6 +13429,19 @@ better than MediaMTX, which refuses a camera's direction attribute and every qui
 against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
 secure profile named and dropped).
 
+**Review (2026-12-31).** Two defects. A media whose codec is carried but whose description no depacketizer can read
+(AAC without its `config=`, H.264 on another clock than 90000) was dropped without being named: alone it was a `415`
+whose body said `unsupported: ` and nothing, beside another it went silently. It is now named as the other refused medias
+are (`what_cannot_be_carried_is_a_415_...` failed before). A second `RECORD` published the same tracks again and so
+emptied the keyframe cache; it is now answered and does nothing
+(`a_second_record_is_answered_and_keeps_what_a_new_reader_starts_from` failed before). Proven on the release build with
+FFmpeg 8.0.1 publishing and headless Edge 157 reading over WHEP: H.264 relayed; H.265, Motion JPEG, MPEG-4 and MPEG-2
+video transcoded to H.264 and decoded; Opus, A-law and mu-law received; two video tracks and video with two sounds
+accepted. AAC, L16 and MPEG audio published alone have no WebRTC picture or sound (`400 codecs not matched`, go2rtc's
+answer without an `#audio=` source). G.722 is still refused with a `415` until F30 AUD2 has its payloader, where go2rtc
+and MediaMTX carry it: that row is behind until then.
+
+
 ## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
 
 F13S3. A publisher that asked for UDP (`RECORD` with `Transport: RTP/AVP;unicast;client_port=a-b;mode=record`,
@@ -14489,3 +14502,66 @@ answered in kind; a form media type is read raw, as go2rtc does (`curl --data-bi
 is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
 (go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
 would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.
+
+## D265 - B-frames: a frame carries its decode time, and the timeline runs on it (F14 TSDMX4, 2026-12-31)
+
+**Question.** A stream with B-frames is decoded in one order and shown in another. The core carried `pts` only (D38), so the
+MP4, HLS, `stream.ts` and recording writers wrote a picture's presentation time as its decode time.
+
+**Decision.** `Frame::dts: Option<i64>` (`None`: decoded when shown, `Frame::new` unchanged). The timeline places the
+**decode** time and keeps the presentation time as far ahead of it as the source wrote (`Timelines::place`); a decode time
+after the presentation time, or more than 10 s before it, is dropped. Every writer, the raw pump, the recorder's merge and the
+WebRTC replay order by `decode_time()`; the RTP outputs keep `pts`. MPEG-TS (PES DTS), FLV and RTMP (composition time) and
+HLS segments set it. RTP sources say no decode time: their frames are left as before (an SPS and picture-order-count
+extractor, MediaMTX's way, is the RTSP lane's, F13).
+
+**Why the decode time anchors.** Anchored on `pts`, a picture stream with a reorder delay of two frames is put 80 ms earlier
+against its sound than the source made it, because the frames arrive in decode order and the first one is shown 80 ms after
+its place in that order. On decode times the offset between the two tracks is the source's own.
+
+**A jump of the sender's clock** (`clock.rs`) now lands one frame after the **latest** time given, not after the last time
+read: FFmpeg writes sound behind its picture, so a splice closed from the last sound frame put the new pictures before ones
+already sent (`two_encodes_spliced_read_as_one_clock_with_the_sound_beside_its_picture` failed before the fix).
+
+**Measured** (FFmpeg 8.0.1, x264 `-bf 3` with a B pyramid and AAC, pushed as MPEG-TS over UDP in real time; each output
+read by FFmpeg and its decoded pictures compared by hash with the source's, in order; Windows, one run each):
+
+| Output | oxrtc | go2rtc 1.9.15 (pushed by `POST /api/stream.ts`) | MediaMTX 1.21.3 (`udp+mpegts`) |
+|---|---|---|---|
+| `stream.ts` | 150 pictures, none out of order, DTS written | 49, `non-existing PPS` (293 lines), DTS lost | no such output |
+| HLS fMP4 | 150, none out of order | 151, none | 150, none (its only HLS) |
+| HLS MPEG-TS | 134, 34 of them broken at the start, 1 step | 108, PPS errors, DTS lost | no such output |
+| RTSP | 149, none (FFmpeg warns of a non-monotonic DTS: RTP has none) | 97, 34 broken at the start | 150, none |
+
+In all oxrtc outputs `dts <= pts` and decode times increase. Over RTMP from MediaMTX (composition times) oxrtc kept the
+reorder in `stream.mp4`, `stream.ts`, HLS and RTSP (`pts != dts` in three quarters of the packets).
+
+**Why this is the same or better.** MediaMTX derives decode times at each output from the H.264 and H.265 bitstream; oxrtc
+keeps the ones the source wrote, which are exact and cost nothing. go2rtc's MPEG-TS outputs drop them. MediaMTX refuses a
+WebRTC reader of a stream with B-frames; oxrtc sends the presentation times as before.
+
+## D269. The HLS source engine: where it starts, how it reloads, what ends a run (N-HLS-SRC HSEN3)
+
+Decided 2026-12-31. The references: go2rtc 1.9.15 (`pkg/hls/reader.go`, read; its matrix cells are HSPR1's) takes the
+first variant, starts at the oldest segment of the window, reloads at most once a second whatever the target, sends no
+condition, reads MPEG-TS only and publishes a segment's packets as they come; MediaMTX 1.21.3 reads through gohlslib
+(not in `refs/`), with a 10 s timeout.
+
+- **Start of a live playlist:** the newest segments that together last at most two target durations (`#start=live`):
+  close to the edge, with one segment of reserve while the next is published. `oldest` is go2rtc's way, `N` segments
+  back is offered. A playlist that has ended plays from its start. The latency figures and the final choice are HSEN4's.
+- **Reload:** half the target after a playlist that changed, half as long again after each one that did not, up to the
+  target, never under 500 ms; conditional (`304` costs no body). go2rtc reloads a 6 s playlist six times for one.
+- **Failures:** a segment that is gone (404, 410) is passed over and not asked again; a 5xx or a timeout is asked twice
+  more (200 ms, 1 s), then passed over. A playlist that cannot be reloaded is asked again at the next reload: only no
+  new media for `max(#timeout, 3 x target + 10 s)` ends the run, so an origin that restarts is followed without the
+  source starting over. A refused credential ends it at once.
+- **Pace:** frames are published at media speed from the first. A segment published as it arrives would give a viewer
+  seconds of pictures in milliseconds. A late frame goes at once; catching up with a live edge is HSEN4.
+- **What is not read yet** (MPEG-TS, packed audio, encryption: HSFM4 to HSFM6) ends the run as unsupported, naming
+  `ffmpeg:`, rather than stalling and starting over. go2rtc reads MPEG-TS: until HSFM4 lands oxrtc's native reader is
+  behind it there, and `ffmpeg:` is the way.
+
+Measured in headless Edge over WebRTC (FFmpeg 8.0.1's live fMP4, 2 s segments, 25 pictures a second, 40 s, one pass,
+busy machine): 1000 pictures presented, none repeated or out of order, 1 not presented, longest gap 73 ms, first
+picture 1.1 s after the page was asked for.

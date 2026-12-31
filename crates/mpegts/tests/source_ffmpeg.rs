@@ -401,3 +401,25 @@ async fn two_encodes_spliced_read_as_one_clock_with_the_sound_beside_its_picture
     let gap_ms = sound.last().unwrap() / 48 - decoded.last().unwrap() / 90;
     assert!(gap_ms.abs() < 500, "{gap_ms} ms between the last sound and the last picture");
 }
+
+#[tokio::test]
+async fn joined_between_keyframes_the_picture_is_waited_for_and_not_left_out() {
+    let (Some(ff), Some(_)) = (ffmpeg(), ffprobe()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("join.ts");
+    // A keyframe every 2 s: twice the time the tracks are waited for.
+    let a = args(&[
+        &VIDEO,
+        &SOUND,
+        &["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "50", "-bf", "2"],
+        &["-c:a", "aac", "-b:a", "64k", "-ac", "1", "-t", "4", "-f", "mpegts", path.to_str().unwrap()],
+    ]);
+    ffmpeg_run(&ff, &a).await;
+    let data = std::fs::read(&path).unwrap();
+    // Half a second in: past the first keyframe.
+    let events = read(&data[data.len() / 8 / 188 * 188..], 1316);
+    let lists: Vec<usize> =
+        events.iter().filter_map(|e| if let SourceEvent::Tracks(t) = e { Some(t.len()) } else { None }).collect();
+    assert_eq!(lists, vec![2], "the picture and the sound, said once");
+    assert!(frames(&events, 0).first().is_some_and(|f| f.keyframe));
+}

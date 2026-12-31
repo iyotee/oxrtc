@@ -26,6 +26,11 @@ http-auth = "0.1.10"
 oxrtc-net.workspace = true
 # The multipart parser lives there: a raw socket carries the same parts (F14, RAWF4).
 oxrtc-rawfmt.workspace = true
+# HLS as a source (HSEN3): the playlist and segment layers, and the ordered
+# set of segment requests in flight.
+oxrtc-hls-playlist.workspace = true
+oxrtc-hls-media.workspace = true
+futures-util.workspace = true
 
 [features]
 # Exposes the `fuzzing` harness to the cargo-fuzz target in `fuzz/`. Never
@@ -35,6 +40,8 @@ fuzzing = []
 [dev-dependencies]
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "io-util", "sync"] }
 proptest = "1"
+# The fMP4 writers of the engine's tests.
+oxrtc-hls-media = { workspace = true, features = ["fuzzing"] }
 # The fake cameras of the integration tests: a Digest verifier written from
 # the RFC (md-5 and base64 are already in the graph, through http-auth and the
 # API), and a certificate for the `https` ones (rcgen is dimpl's, on the same

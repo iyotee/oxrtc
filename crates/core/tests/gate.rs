@@ -279,7 +279,10 @@ async fn a_source_that_dropped_is_woken_again_before_its_next_attempt() {
     let _sub = stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.unwrap();
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert!(fake.runs() >= 2, "{} runs", fake.runs());
-    assert_eq!(gate.starts(), fake.runs(), "one wake before each run");
+    // The backoff's length is drawn at random, so the 20 s may end in the 200 ms
+    // of a wake: that one's run is still to come.
+    let waking = usize::from(matches!(state(&hub, "battery"), SourceState::Waking { .. }));
+    assert_eq!(gate.starts(), fake.runs() + waking, "one wake before each run");
 }
 
 #[tokio::test(start_paused = true)]
