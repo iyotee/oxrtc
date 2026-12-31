@@ -639,11 +639,27 @@ impl Walker {
     fn talk(&mut self, value: &Value) -> Result<super::TalkSection, ConfigError> {
         let mut talk = super::TalkSection::default();
         for (key, value) in self.entries(mapping(value, "talk")?, "talk") {
-            if !super::talk::key(&mut talk, key, value, &format!("talk.{key}"))? {
-                self.warn_unknown("talk.", key);
+            match key {
+                "tts" => talk.tts = self.talk_tts(value)?,
+                _ => {
+                    if !super::talk::key(&mut talk, key, value, &format!("talk.{key}"))? {
+                        self.warn_unknown("talk.", key);
+                    }
+                }
             }
         }
         Ok(talk)
+    }
+
+    /// `talk.tts:`, a map of its own (F12C3).
+    fn talk_tts(&mut self, value: &Value) -> Result<super::TtsSection, ConfigError> {
+        let mut tts = super::TtsSection::default();
+        for (key, value) in self.entries(mapping(value, "talk.tts")?, "talk.tts") {
+            if !super::talk_tts::key(&mut tts, key, value, &format!("talk.tts.{key}"))? {
+                self.warn_unknown("talk.tts.", key);
+            }
+        }
+        Ok(tts)
     }
 
     fn hass(&mut self, value: &Value) -> Result<super::HassSection, ConfigError> {

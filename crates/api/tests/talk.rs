@@ -241,7 +241,7 @@ async fn the_statuses_are_go2rtcs_with_oxrtcs_additions() {
     for query in [
         "dst=cam",
         "dst=cam&file=",
-        "dst=cam&text=it's",
+        "dst=cam&text=hi&voice=a%2Fb",
         "dst=cam&file=a&volume=9",
         "dst=cam&file=a&duration=0",
         "dst=cam&file=a%0Ab",
@@ -249,7 +249,18 @@ async fn the_statuses_are_go2rtcs_with_oxrtcs_additions() {
         let reply = api.call(Method::POST, &format!("/api/ffmpeg?{query}")).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{query}: {}", reply.text());
     }
-    assert_eq!(status(api.call(Method::POST, "/api/ffmpeg?dst=cam&text=hello").await), StatusCode::NOT_IMPLEMENTED);
+    // go2rtc refuses a quote, '&', '%' and '$'; the phrase reaches the engine as it is.
+    let phrase = "/api/ffmpeg?dst=cam&text=it%27s%20100%25%20%24&voice=slt&lang=en";
+    assert_eq!(status(api.call(Method::POST, phrase).await), StatusCode::OK);
+    let request = player.last();
+    let speech = request.speech.expect("a phrase");
+    assert_eq!(
+        (speech.text.as_str(), speech.voice.as_deref(), speech.lang.as_deref()),
+        ("it's 100% $", Some("slt"), Some("en"))
+    );
+    assert_eq!(request.input, "");
+    let listed = lines(&api).await;
+    assert_eq!((listed[0]["origin"].as_str(), listed[0]["input"].as_str()), (Some("text"), Some("it's 100% $")));
     assert_eq!(status(api.call(Method::POST, "/api/streams?src=a").await), StatusCode::BAD_REQUEST);
     // go2rtc, measured: no `src` at all is the same as an empty one, it stops (`200`).
     assert_eq!(status(api.call(Method::POST, "/api/streams?dst=cam").await), StatusCode::OK);

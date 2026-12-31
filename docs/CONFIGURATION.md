@@ -636,7 +636,7 @@ rtsp:
 | `webrtc.pull_stun_timeout_ms` | milliseconds | `5000` | 1 to 600000 | how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless. MediaMTX's `whepSTUNGatherTimeout`; go2rtc has none. A source's `#stun_timeout=` (seconds) overrides it |
 | `webrtc.pull_handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff. MediaMTX's `whepHandshakeTimeout`. A source's `#handshake_timeout=` overrides it |
 | `webrtc.pull_tcp_after_ms` | milliseconds | `2000` | 1 to 600000 | how long a pulled WebRTC source tries UDP before it also connects to the peer's ICE-TCP candidates. Those are the passive ones (D241); at once when nothing can go over UDP. go2rtc and MediaMTX dial no TCP candidate as a client |
-| `webrtc.pull_tracks_timeout_ms` | milliseconds | `2000` | 1 to 600000 | how long a pulled session waits for its tracks. MediaMTX's `whepTrackGatherTimeout`. A source's `#tracks_timeout=` overrides it |
+| `webrtc.pull_tracks_timeout_ms` | milliseconds | `2000` | 1 to 600000 | how long a pulled session waits for its tracks. MediaMTX's `whepTrackGatherTimeout`. A picture whose packets arrive but whose first keyframe has not come is waited for 8 s at least: a reader that subscribed to a list without it would never get it. A source's `#tracks_timeout=` overrides it |
 | `webrtc.pull_interfaces` | list of names | none | at most 32 names | the interfaces a pulled WebRTC session takes its host candidates from (go2rtc's `filters.interfaces`, which in go2rtc applies to the server only); empty is every one |
 | `webrtc.pull_ips` | list of IP addresses | none | at most 32 | the local addresses a pulled WebRTC session takes its host candidates from (go2rtc's `filters.ips`); empty is every one |
 | `webrtc.pull_networks` | list | none | `udp4`, `udp6`, `tcp4`, `tcp6` | the transports and families a pulled WebRTC session gathers candidates of (go2rtc's `filters.networks`); `udp6` alone binds the session's socket on IPv6, `udp4` and `udp6` together bind IPv4; the `tcp` ones are ICE over TCP, the active side: the session connects to the peer's passive candidates after 2 s without a connection, at once when only `tcp` ones are listed or the peer offers no UDP (D241) |
@@ -1003,12 +1003,31 @@ MediaMTX has no two-way audio.
 | `talk.max_lead_ms` | milliseconds | `200` | 0 to 2000 | how far ahead of real time a packet may be sent to a speaker: a file decoded faster than real time is held to the speaker's pace with this much in hand against the network's jitter; a live microphone is never delayed by it |
 | `talk.volume_percent` | percent | `100` | 0 to 400 | the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was |
 | `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
+| `talk.tts` | map | none |  | how a phrase is spoken on a camera (`text=` of `POST /api/ffmpeg`, `ffmpeg:tts?text=`): every key is the file's, a request chooses the text, the voice and the language only (oxrtc only, F12C3, D262; go2rtc has `text=` with `flite` alone and no setting, MediaMTX has no speech) |
+| `talk.tts.engine` | string | unset | `flite`, `http` | the engine: FFmpeg's `flite` filter or the HTTP engine of `talk.tts.url`; unset, `flite` when this FFmpeg has it, else `http` when a URL is set, else `500` saying which key to set |
+| `talk.tts.url` | string | none | `http://`, `https://` | the HTTP engine's address, `{text}`, `{voice}` and `{lang}` percent-encoded into its path or query (never its host); redirects are not followed; a placeholder in the host, a user or password in it and a space are refused at start; 15 s and 8 MiB per phrase |
+| `talk.tts.method` | string | unset | `GET`, `POST` | the HTTP engine's method: `GET`, or `POST` when there is a body |
+| `talk.tts.body` | string | none | JSON | the JSON body of a `POST`, `{text}`, `{voice}` and `{lang}` as the content of its strings; sent as `application/json` unless the headers say otherwise |
+| `talk.tts.headers` | map | none |  | headers sent to the HTTP engine (an API key or a bearer token among them; `${VAR}` reads it from the environment); never logged |
+| `talk.tts.headers.<name>` | string | none |  | the value of one header, with no control character |
+| `talk.tts.response_url` | string | none | field name | for an engine that answers with the address of the audio (Home Assistant's `/api/tts_get_url`): the field of its JSON answer that holds it; the headers go with that request only to the same server |
+| `talk.tts.voice` | string | none | a token | the voice of a request that names none (`flite`: awb, kal, kal16, rms, slt; unset, FFmpeg's own, as go2rtc) |
+| `talk.tts.lang` | string | none | a language tag | the language of a request that names none, for the HTTP engine's `{lang}` (`flite` speaks English only) |
 
 ```yaml
 talk:
   max_lines: 4
   idle_seconds: 30
   takeover: refuse
+```
+
+Speech with an HTTP engine (more in `docs/examples/talk-tts.yaml`):
+
+```yaml
+talk:
+  tts:
+    url: http://127.0.0.1:5002/api/tts?text={text}&voice={voice}
+    voice: en_US-lessac-medium
 ```
 
 ## `onvif:` - oxrtc as an ONVIF device

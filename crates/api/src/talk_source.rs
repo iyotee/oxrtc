@@ -11,6 +11,8 @@
 
 use std::time::Duration;
 
+use oxrtc_core::tts::SpeechRequest;
+
 use crate::playback::PlaybackPacing;
 
 /// The longest input a request may name (the player's own bound is the same).
@@ -51,13 +53,8 @@ pub(crate) enum Input {
     /// A stream of this server, by name: the route turns it into this
     /// server's own RTSP address when it is one.
     Name(String),
-    /// A phrase and a voice.
-    Speech {
-        /// What to say.
-        text: String,
-        /// The voice, when the request names one.
-        voice: Option<String>,
-    },
+    /// A phrase to say, its voice and language.
+    Speech(SpeechRequest),
 }
 
 /// One request to play, read.
@@ -104,19 +101,15 @@ fn check_text(what: &str, value: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A phrase to say. go2rtc refuses one with a quote, `&`, `%` or `$` (it puts
-/// it on a command line); the same set is refused here, so that a phrase
-/// accepted by go2rtc is accepted and the other way round.
-fn speech(text: &str, voice: Option<&str>) -> Result<Wanted, Refusal> {
-    if text.contains(['\'', '"', '&', '%', '$']) {
-        return refuse("text: a quote, '&', '%' or '$' cannot be spoken");
-    }
-    check_text("text", text)?;
-    if let Some(voice) = voice {
-        check_text("voice", voice)?;
-    }
-    let input = Input::Speech { text: text.to_owned(), voice: voice.map(str::to_owned) };
-    Ok(Wanted::new(input, Origin::Text, PlaybackPacing::Auto))
+/// A phrase to say. Every character a person writes is kept: the engine gets
+/// the text in a file or a percent-encoded value, never on a command line
+/// (go2rtc refuses a quote, `&`, `%` and `$` because it writes the phrase into
+/// one).
+fn speech(text: &str, voice: Option<&str>, lang: Option<&str>) -> Result<Wanted, Refusal> {
+    let request =
+        SpeechRequest { text: text.to_owned(), voice: voice.map(str::to_owned), lang: lang.map(str::to_owned) };
+    request.check().map_err(Refusal)?;
+    Ok(Wanted::new(Input::Speech(request), Origin::Text, PlaybackPacing::Auto))
 }
 
 /// `volume=`: a number from 0 to [`MAX_VOLUME`].
@@ -146,7 +139,7 @@ fn flag(what: &str, value: &str) -> Result<bool, Refusal> {
 
 /// The fields of go2rtc's `POST /api/ffmpeg`, each the first occurrence of
 /// its key: `file`, `live` (or `url`), `text` and `voice`, and oxrtc's
-/// `volume`, `loop` and `duration`. Which of the three sources is read is
+/// `lang`, `volume`, `loop` and `duration`. Which of the three sources is read is
 /// go2rtc's order: file, then live, then text. `None` when none is given.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct FfmpegFields<'a> {
@@ -155,6 +148,7 @@ pub(crate) struct FfmpegFields<'a> {
     pub url: Option<&'a str>,
     pub text: Option<&'a str>,
     pub voice: Option<&'a str>,
+    pub lang: Option<&'a str>,
     pub volume: Option<&'a str>,
     pub looped: Option<&'a str>,
     pub duration: Option<&'a str>,
@@ -173,7 +167,7 @@ pub(crate) fn from_ffmpeg(fields: FfmpegFields<'_>) -> Result<Wanted, Refusal> {
         check_text("live", live)?;
         Wanted::new(Input::Address(live.to_owned()), Origin::Live, PlaybackPacing::Live)
     } else if let Some(text) = present(fields.text) {
-        speech(text, present(fields.voice))?
+        speech(text, present(fields.voice), present(fields.lang))?
     } else {
         return refuse("file, live or text is required");
     };
@@ -227,15 +221,17 @@ pub(crate) fn from_source(src: &str, is_stream: impl Fn(&str) -> bool) -> Result
     let mut wanted = if let Some(query) = body.strip_prefix("tts?") {
         let mut text = None;
         let mut voice = None;
+        let mut lang = None;
         for (key, value) in form_urlencoded::parse(query.as_bytes()) {
             match key.as_ref() {
                 "text" if text.is_none() => text = Some(value.into_owned()),
                 "voice" if voice.is_none() => voice = Some(value.into_owned()),
+                "lang" if lang.is_none() => lang = Some(value.into_owned()),
                 _ => {}
             }
         }
         let Some(text) = text.filter(|t| !t.is_empty()) else { return refuse("src: tts needs text=") };
-        speech(&text, voice.as_deref().filter(|v| !v.is_empty()))?
+        speech(&text, voice.as_deref().filter(|v| !v.is_empty()), lang.as_deref().filter(|l| !l.is_empty()))?
     } else if is_stream(body) {
         Wanted::new(Input::Name(body.to_owned()), Origin::Stream, PlaybackPacing::Live)
     } else if body.contains("://") {
