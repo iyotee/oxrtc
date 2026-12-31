@@ -250,3 +250,34 @@ fn hls_closes_a_stalled_source_s_gap_and_mse_keeps_its_times() {
     assert_eq!(&pictures[9..12], &[32_400, 36_000, 11 * 3600 + 450_000]);
     assert_eq!(shift, std::time::Duration::ZERO);
 }
+
+/// I0 P3 B1 B2 at 25 pictures a second: decoded one frame apart, shown two
+/// frames later, in the order a decoder takes them.
+fn b_frames(start: i64) -> Vec<Frame> {
+    [0, 3, 1, 2]
+        .iter()
+        .enumerate()
+        .map(|(n, shown)| {
+            let n = i64::try_from(n).unwrap();
+            picture(start + (shown + 2) * 3_600, n == 0).decoded_at(start + n * 3_600)
+        })
+        .collect()
+}
+
+#[test]
+fn b_frames_are_written_in_decode_order_with_their_composition_offsets() {
+    let mut muxer = every();
+    let out = muxer.tracks(&list(vec![h264()])).unwrap();
+    let init = read_init(binary(&out[1])).unwrap();
+    let mut got = Vec::new();
+    for frame in b_frames(900_000) {
+        let fragment = muxer.frame(0, &frame).unwrap();
+        for sample in &read_fragment(&fragment, &init.trex).unwrap().runs[0].samples {
+            got.push((sample.decode_time, sample.composition_offset));
+        }
+    }
+    // Decode times contiguous from the reader's zero (the first frame's decode
+    // time), each picture shown where the source showed it: 2, 5, 3, 4 frames.
+    assert_eq!(got, vec![(0, 7_200), (3_600, 14_400), (7_200, 3_600), (10_800, 3_600)]);
+    assert_eq!(muxer.skipped, 0);
+}

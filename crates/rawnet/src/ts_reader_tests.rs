@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use oxrtc_core::{Codec, MediaKind};
+use oxrtc_core::{Codec, CodecParams, MediaKind};
 use oxrtc_mpegts::{MuxOptions, StreamMux};
 
 use super::*;
@@ -106,4 +106,35 @@ fn the_factory_builds_a_reader_that_writes_into_the_shared_stats() {
     reader.push(&opus_stream(30), &mut units).unwrap();
     assert!(stats.get().demux.packets > 0);
     assert!(reader.held() < 64 * 1024);
+}
+
+#[test]
+fn the_decode_time_of_a_picture_is_handed_on() {
+    let sps = [
+        0x67, 0x64, 0x00, 0x1e, 0xac, 0xd9, 0x40, 0xa0, 0x2f, 0xf9, 0x70, 0x11, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00,
+        0x00, 0x03, 0x00, 0x32, 0x0f, 0x16, 0x2d, 0x96,
+    ];
+    let track = TrackInfo::video(Codec::H264).with_params(CodecParams::H264 {
+        sps: Bytes::copy_from_slice(&sps),
+        pps: Bytes::from_static(&[0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0]),
+    });
+    let mut mux = StreamMux::new(&[track], MuxOptions::default()).unwrap();
+    let mut bytes = Vec::new();
+    // I0 P3 B1 B2, shown two frames after their place in decode order.
+    for (n, shown) in [0, 3, 1, 2].iter().enumerate() {
+        let n = i64::try_from(n).unwrap();
+        let nal: &[u8] = if n == 0 { &[0, 0, 0, 3, 0x65, 0x88, 0x80] } else { &[0, 0, 0, 3, 0x41, 0x9a, 0x02] };
+        let frame = Frame::new(0, (shown + 2) * 3600, n == 0, Bytes::copy_from_slice(nal));
+        bytes.extend_from_slice(&mux.push_decoded(0, &frame, n * 3600).unwrap());
+    }
+    let (mut reader, _) = reader();
+    let mut units = Vec::new();
+    reader.push(&bytes, &mut units).unwrap();
+    reader.finish(&mut units);
+    let got: Vec<(i64, i64)> = units
+        .iter()
+        .filter_map(|u| if let Unit::Frame(f) = u { Some((f.pts, f.decode_time())) } else { None })
+        .collect();
+    // From the earliest time of the stream (the first decode time).
+    assert_eq!(got, vec![(7_200, 0), (18_000, 3_600), (10_800, 7_200), (14_400, 10_800)]);
 }

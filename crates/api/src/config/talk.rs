@@ -90,6 +90,8 @@ pub struct TalkSection {
     /// `talk.max_per_ip`: lines one address's pages hold open at once with
     /// their microphones (an IPv6 address counts for its `/64`).
     pub max_per_ip: Option<usize>,
+    /// `talk.tts:` (F12C3): how a phrase is spoken.
+    pub tts: super::talk_tts::TtsSection,
 }
 
 impl TalkSection {
@@ -121,7 +123,7 @@ impl TalkSection {
 }
 
 /// Every key of `talk:`, in the order the documents list them.
-pub const TALK_KEYS: [&str; 18] = [
+pub const TALK_KEYS: [&str; 19] = [
     "max_lines",
     "queue_kib",
     "queue_ms",
@@ -140,6 +142,7 @@ pub const TALK_KEYS: [&str; 18] = [
     "max_lead_ms",
     "volume_percent",
     "max_per_ip",
+    "tts",
 ];
 
 /// `talk.max_lines`: 0 to [`MAX_TALK_LINES`], or `None` for an empty value.
@@ -346,7 +349,8 @@ mod tests {
 
     #[test]
     fn the_keys_list_is_what_the_parser_reads() {
-        for name in TALK_KEYS {
+        // `tts:` is a map of its own, read by `talk_tts` (and tested there).
+        for name in TALK_KEYS.into_iter().filter(|name| *name != "tts") {
             let mut section = TalkSection::default();
             let value = match name {
                 "takeover" => Value::String("refuse".into()),

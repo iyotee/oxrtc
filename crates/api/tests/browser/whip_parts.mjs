@@ -103,4 +103,8 @@ for (let n = 0; n < 20000; n++) {
     if (own && before.includes(own[1])) assert.ok(after.includes(own[1]), `a line of a dropped type: ${line}`)
   }
 }
+// A section refused by its port, or made inactive (the one that tags the bundle).
+assert.deepEqual([...window.OXWhip.rejectedKinds('v=0\r\nm=video 9 X 96\r\na=inactive\r\nm=audio 9 X 111\r\na=recvonly\r\n')], ['video'])
+assert.deepEqual([...window.OXWhip.rejectedKinds('m=audio 0 X 111\r\nm=video 9 X 96\r\na=recvonly\r\n')], ['audio'])
+
 console.log('whip_parts: every case and 20000 generated offers hold')

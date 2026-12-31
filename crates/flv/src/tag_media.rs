@@ -55,8 +55,11 @@ impl TagDemuxer {
                     }
                     self.video = Some(Slot { started: true, ..slot });
                 }
+                // The tag's time is the decode time, and the composition time
+                // is how much later the picture is shown (B-frames).
                 let pts = to_clock(time.saturating_add(i64::from(cts)), VIDEO_CLOCK);
-                self.emit(Frame::new(slot.index, pts, keyframe, data), out);
+                let frame = Frame::new(slot.index, pts, keyframe, data);
+                self.emit(frame.decoded_at(to_clock(time, VIDEO_CLOCK)), out);
             }
             VideoPacket::Skip => {}
             VideoPacket::Short => self.counters.short_tags += 1,

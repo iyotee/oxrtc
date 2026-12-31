@@ -334,7 +334,8 @@ impl<'a> Session<'a> {
         if let Some(rate) = rate
             && (pacing.is_some() || dating == Dating::Stream)
         {
-            let media_ns = i128::from(frame.pts) * 1_000_000_000 / i128::from(rate);
+            // By decode time: frames arrive, and are due, in decode order.
+            let media_ns = i128::from(frame.decode_time()) * 1_000_000_000 / i128::from(rate);
             let placement = self.clock.place(Instant::now(), media_ns);
             if placement.jumped {
                 self.counters.add_clock_jump();
