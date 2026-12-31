@@ -2,9 +2,12 @@
 //! hardware probe and the capability probe of `oxrtc-ffmpeg`, the walk of the
 //! media roots, and the file's access policy, behind [`FfmpegProbes`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use oxrtc_api::{FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, Listing, ProbeError};
+use oxrtc_api::{
+    FfmpegAllow, FfmpegFilters, FfmpegInputs, FfmpegProbes, FfmpegProcesses, FfmpegSummary, Listing, ProbeError,
+};
 use oxrtc_core::BoxFuture;
 use oxrtc_ffmpeg::hardware::{HardwareProbe, ProbeRow};
 use oxrtc_ffmpeg::{AccessPolicy, Caps, FfmpegFactory, list_media_files};
@@ -42,6 +45,21 @@ const ENCODERS: &[&str] = &[
     "pcm_alaw",
     "pcm_mulaw",
 ];
+
+/// The test pattern the web page builds, and the same with its clock.
+const PATTERN: &str = "ffmpeg:virtual?video=testsrc&size=640x360&rate=10#video=h264";
+const CLOCK: &str = "#drawtext=x=10:y=10:fontsize=24:fontcolor=white";
+
+/// Which of those inputs this build reads (`reads` plans a source): a file
+/// is asked as one under the first root, the form `/api/ffmpeg/files` writes.
+fn inputs(reads: impl Fn(&str) -> bool, roots: &[PathBuf]) -> FfmpegInputs {
+    let file = roots.first().map(|root| format!("ffmpeg:{}/probe.mp4", root.to_string_lossy().replace('\\', "/")));
+    FfmpegInputs {
+        files: file.is_some_and(|source| reads(&source)),
+        test_pattern: reads(PATTERN),
+        drawtext: reads(&format!("{PATTERN}{CLOCK}")),
+    }
+}
 
 /// The binary's FFmpeg probes.
 pub struct Probes {
@@ -96,6 +114,7 @@ fn summary(caps: Option<&Caps>, policy: &AccessPolicy, processes: (usize, usize)
         allow,
         processes,
         hardware: "off".to_owned(),
+        inputs: FfmpegInputs::default(),
     }
 }
 
@@ -134,15 +153,16 @@ impl FfmpegProbes for Probes {
         let policy = self.policy.clone();
         Box::pin(async move {
             let caps = factory.caps().await;
-            summary(caps.as_deref(), &policy, factory.processes())
+            let summary = summary(caps.as_deref(), &policy, factory.processes());
+            let mut inputs = inputs(|source| factory.reads(source), &policy.files);
+            inputs.drawtext &= summary.filters.drawtext;
+            FfmpegSummary { inputs, ..summary }
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     fn caps() -> Caps {
@@ -177,6 +197,24 @@ mod tests {
         assert_eq!(summary.allow, FfmpegAllow { files: 2, devices: true, screen: true, listen: false });
         assert_eq!(summary.processes, FfmpegProcesses { running: 3, max: 64 });
         assert_eq!(summary.hardware, "off");
+    }
+
+    #[test]
+    fn the_inputs_are_those_the_planner_takes_and_a_file_is_asked_under_the_first_root() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let all = inputs(
+            |source| {
+                asked.borrow_mut().push(source.to_owned());
+                true
+            },
+            &[PathBuf::from("C:\\media"), PathBuf::from("/more")],
+        );
+        assert_eq!(all, FfmpegInputs { files: true, test_pattern: true, drawtext: true });
+        let asked = asked.into_inner();
+        assert_eq!(asked[0], "ffmpeg:C:/media/probe.mp4");
+        assert!(asked[2].starts_with(PATTERN) && asked[2].ends_with(CLOCK), "{asked:?}");
+        assert_eq!(inputs(|_| false, &[PathBuf::from("/media")]), FfmpegInputs::default());
+        assert!(!inputs(|_| true, &[]).files, "no root, no file source");
     }
 
     #[test]

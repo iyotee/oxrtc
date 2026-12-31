@@ -392,9 +392,42 @@ async fn what_cannot_be_carried_is_a_415_that_names_it_and_a_mixed_announce_keep
     let mut only_skipped = Client::connect(server.addr).await;
     let a = only_skipped.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}")).await.unwrap();
     assert_eq!(a.status, 415, "{a:?}");
+    // A codec that is carried, described so that nothing can read it (AAC
+    // without its `config=`), is named too.
+    let aac = "m=audio 0 RTP/AVP 98\r\na=rtpmap:98 MPEG4-GENERIC/48000/2\r\n";
+    let mut c = Client::connect(server.addr).await;
+    let a = c.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{aac}")).await.unwrap();
+    assert_eq!(a.status, 415, "{a:?}");
+    assert!(a.body.contains("audio aac"), "{}", a.body);
     // A body that says nothing of its type is no SDP.
     let mut c = Client::connect(server.addr).await;
     assert_eq!(c.request("ANNOUNCE", &url, &[], SDP).await.unwrap().status, 415);
+}
+
+#[tokio::test]
+async fn a_second_record_is_answered_and_keeps_what_a_new_reader_starts_from() {
+    let hub = new_hub();
+    hub.upsert("cam", &["publisher:"]).unwrap();
+    let server =
+        start(hub.clone(), serving(ingest_with(&hub, PublishPolicy::Streams, IngestConfig::default(), true))).await;
+    let url = server.url("cam");
+    let video = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\na=control:streamid=0\r\n\
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z2QAHqwsaoLA9puCgIKgAAADACAAAAMD0IAA,aO4xshsA\r\n";
+    let mut c = Client::connect(server.addr).await;
+    assert_eq!(c.request("ANNOUNCE", &url, &[SDP_TYPE], video).await.unwrap().status, 200);
+    assert_eq!(record(&mut c, &url).await.status, 200);
+    let mut first = reader(&hub, "cam").await;
+    // One keyframe: an IDR slice in one packet, its marker set.
+    let mut packet = vec![b'$', 0, 0, 12 + 4, 0x80, 0x80 | 96, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    packet.extend_from_slice(&[0x65, 0x88, 0x84, 0x00]);
+    c.stream.write_all(&packet).await.unwrap();
+    frames(&mut first, 1).await;
+    let again = c.request("RECORD", &url, &[], "").await.unwrap();
+    assert_eq!(again.status, 200, "{again:?}");
+    // A reader that joins now starts from that keyframe, which nothing sends again.
+    let mut late = reader(&hub, "cam").await;
+    frames(&mut late, 1).await;
 }
 
 #[tokio::test]

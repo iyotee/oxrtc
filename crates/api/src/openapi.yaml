@@ -2165,6 +2165,7 @@ paths:
                   allow: { type: object, properties: { files: { type: integer }, devices: { type: boolean }, screen: { type: boolean }, listen: { type: boolean } } }
                   processes: { type: object, properties: { running: { type: integer }, max: { type: integer } } }
                   hardware: { type: string }
+                  inputs: { type: object, description: "The ffmpeg: source forms this build reads.", properties: { files: { type: boolean }, virtual: { type: boolean }, drawtext: { type: boolean } } }
         "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
         "504": { description: The probe took too long. }
     post:

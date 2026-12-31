@@ -10967,12 +10967,18 @@ recordings).
    release, libavformat, the encoders and filters that matter, what the file allows, the process cap).
 5. `ffmpeg.allow_files` and `ffmpeg.allow_devices` are FFIN3's keys, written first by this lane because two routes need
    their gate; their enforcement on the sources (canonical paths, Landlock) stays FFIN3's.
+6. (Review of FFAPI3, 2026-12-31.) `GET /api/ffmpeg` also says which `ffmpeg:` forms this build reads, `inputs
+   {files, virtual, drawtext}`, by planning one probe source of each with the sources' own planner (nothing is opened
+   or started), and the add page offers its Files button, Test pattern section and clock only for those. The page first
+   offered all three while the server refused each with `400` (FFIN4, FFIN5 and FFHW5 not landed). go2rtc reads all
+   three and offers two buttons (devices, hardware): offering nothing that fails is as good on what the page shows, and
+   the three appear by themselves when the inputs land.
 
 **Why this is the same or better.** The shape is go2rtc's, so a go2rtc client works; the cost of a caller is bounded
 (go2rtc's hardware route can be asked for in a loop to start FFmpeg encodes for ever); and a credential no longer
 discloses the machine's hardware by default. **Not done:** the device enumeration itself (FFIN6, FFIN7: with the key on,
-the list is empty and the route answers `404 no sources`), `screen`, `listen` and `hardware` of `GET /api/ffmpeg` are
-constants (`false`, `false`, `off`) until FFIN3 and FFHW3 give them keys.
+the list is empty and the route answers `404 no sources`), `hardware` of `GET /api/ffmpeg` is the constant `off`
+(no key yet puts a hardware engine on every transcode; `screen` and `listen` are the file's since FFIN3).
 
 ## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
 
@@ -13422,6 +13428,19 @@ each depacketizer. The probe behind the table was a throwaway raw client (ANNOUN
 better than MediaMTX, which refuses a camera's direction attribute and every quirk, so that a publisher that works
 against go2rtc does not against it: oxrtc takes what both take and what neither does (a repeated `s=`, no `o=`, a
 secure profile named and dropped).
+
+**Review (2026-12-31).** Two defects. A media whose codec is carried but whose description no depacketizer can read
+(AAC without its `config=`, H.264 on another clock than 90000) was dropped without being named: alone it was a `415`
+whose body said `unsupported: ` and nothing, beside another it went silently. It is now named as the other refused medias
+are (`what_cannot_be_carried_is_a_415_...` failed before). A second `RECORD` published the same tracks again and so
+emptied the keyframe cache; it is now answered and does nothing
+(`a_second_record_is_answered_and_keeps_what_a_new_reader_starts_from` failed before). Proven on the release build with
+FFmpeg 8.0.1 publishing and headless Edge 157 reading over WHEP: H.264 relayed; H.265, Motion JPEG, MPEG-4 and MPEG-2
+video transcoded to H.264 and decoded; Opus, A-law and mu-law received; two video tracks and video with two sounds
+accepted. AAC, L16 and MPEG audio published alone have no WebRTC picture or sound (`400 codecs not matched`, go2rtc's
+answer without an `#audio=` source). G.722 is still refused with a `415` until F30 AUD2 has its payloader, where go2rtc
+and MediaMTX carry it: that row is behind until then.
+
 
 ## D240 - RTP over UDP from the RTSP server's publishers: the same socket pair, a datagram believed from the announced port and the first SSRC, a report back with the loss really measured, sound and picture placed by the sender's own reports (F13S3, 2026-12-30)
 

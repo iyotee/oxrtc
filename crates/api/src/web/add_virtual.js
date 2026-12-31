@@ -75,7 +75,9 @@
       OX.fill(result, el('p', { class: 'hint' }, 'Source filled in: ', el('code', { text: built.text })));
       use(built.text);
     }
-    return el('details', { class: 'virtual' },
+    const clock = el('div', { class: 'field' }, el('label', {}, stamp, ' Draw the time on the picture'));
+    // Hidden until the server says it reads a test pattern (and a clock).
+    const builder = el('details', { class: 'virtual', hidden: true },
       el('summary', {}, 'Test pattern'),
       el('p', { class: 'hint' }, 'A picture FFmpeg makes up, encoded here: for trying a player, a recording or a transcode with no camera.'),
       el('div', { class: 'stack' },
@@ -84,8 +86,14 @@
         field('Size', size, 'virtual-size'),
         field('Pictures a second', rate, 'virtual-rate'),
         field('Video', codec, 'virtual-codec', 'FFmpeg encodes the picture: it costs a processor.'),
-        el('div', { class: 'field' }, el('label', {}, stamp, ' Draw the time on the picture')),
+        clock,
         el('div', { class: 'toolbar' }, el('button', { type: 'button', onclick: make }, 'Use this test pattern'))),
       result);
+    OX.ffmpegFacts().then(info => {
+      const inputs = (info && info.inputs) || {};
+      builder.hidden = !inputs.virtual;
+      clock.hidden = !inputs.drawtext;
+    });
+    return builder;
   };
 })();

@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::{Method, StatusCode, header};
 use common::*;
-use oxrtc_api::{FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, Listing, ProbeError};
+use oxrtc_api::{
+    FfmpegAllow, FfmpegFilters, FfmpegInputs, FfmpegProbes, FfmpegProcesses, FfmpegSummary, Listing, ProbeError,
+};
 use oxrtc_core::BoxFuture;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -85,6 +87,7 @@ impl FfmpegProbes for Fake {
                 allow: FfmpegAllow { files: 2, devices: true, screen: false, listen: false },
                 processes: FfmpegProcesses { running: 1, max: 64 },
                 hardware: "off".to_owned(),
+                inputs: FfmpegInputs { files: true, test_pattern: false, drawtext: false },
             }
         })
     }
@@ -234,7 +237,8 @@ async fn the_summary_says_what_this_ffmpeg_is() {
             "indevs": ["dshow", "lavfi"],
             "allow": {"files": 2, "devices": true, "screen": false, "listen": false},
             "processes": {"running": 1, "max": 64},
-            "hardware": "off"
+            "hardware": "off",
+            "inputs": {"files": true, "virtual": false, "drawtext": false}
         })
     );
 }

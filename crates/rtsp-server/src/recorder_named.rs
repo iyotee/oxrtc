@@ -18,7 +18,8 @@ use rtsp_types::headers::CONTENT_TYPE;
 use crate::Shared;
 use crate::auth::Gate;
 use crate::conn::{Reply, Req, target};
-use crate::recorder::{Recorder, tracks_of};
+use crate::recorder::Recorder;
+use crate::recorder_tracks::tracks_of;
 use crate::sdp::parse_announce_report;
 use crate::wire::reply;
 
@@ -109,8 +110,9 @@ impl Recorder {
         if !report.repaired.is_empty() {
             tracing::info!(%peer, %path, repaired = ?report.repaired, "rtsp: the announced SDP was put right before it was read");
         }
-        let skipped: Vec<String> = report.skipped().into_iter().map(str::to_owned).collect();
-        let tracks = tracks_of(report, limits.max_frame_bytes);
+        let mut skipped: Vec<String> = report.skipped().into_iter().map(str::to_owned).collect();
+        let (tracks, unusable) = tracks_of(report, limits.max_frame_bytes);
+        skipped.extend(unusable);
         if !tracks.iter().any(|track| track.carried.is_some()) {
             tracing::debug!(%peer, %path, refused = ?skipped, "rtsp: announce with no track this server carries");
             let body = format!("unsupported: {}", skipped.join(", ")).into_bytes();

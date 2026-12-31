@@ -95,6 +95,14 @@ impl FfmpegFactory {
         self.limiter.usage()
     }
 
+    /// Whether a source of this text can be planned: what `GET /api/ffmpeg`
+    /// says the web page may offer to build (a form this build does not read
+    /// yet is not offered). Plans only: nothing is opened or started.
+    #[must_use]
+    pub fn reads(&self, source: &str) -> bool {
+        SourceSpec::parse(source).ok().is_some_and(|spec| plan(&spec, &self.templates, &self.relay, "probe").is_ok())
+    }
+
     /// The audio player (`play.rs`) of this factory: it starts its FFmpeg
     /// through the same launch and counts it in the same process cap as
     /// the sources', and reads WAV inputs with the same HTTP client.
