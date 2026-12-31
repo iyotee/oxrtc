@@ -134,6 +134,11 @@ Each endpoint has its own queue and task (D231). What a receiver can rely on:
   retried while the events behind it wait. Different streams go in parallel, up
   to `concurrency` per endpoint and `hooks.max_in_flight` in all. `ordered:
   false` lifts the order.
+- **No receiver takes another's slots.** When the endpoints' `concurrency` adds
+  up to more than `max_in_flight`, each gets a share at start (one that asks for
+  less than an equal share keeps what it asks, the rest is split): receivers
+  that hang hold their own requests only. With more endpoints than
+  `max_in_flight` that cannot be given (a start warning says so).
 - **Bounds.** The queue holds `queue` events (256); when it is full the oldest
   waiting event is dropped (`on_full: drop_oldest`) or the new one
   (`drop_new`). An event older than `retry_window_seconds` when its turn comes
@@ -142,7 +147,9 @@ Each endpoint has its own queue and task (D231). What a receiver can rely on:
   `full`, `expired`, `shutdown`, `rate`, `flushed`.
 - **A failing receiver.** Five failures in a row make the endpoint *suspect*:
   one request at a time, spaced 1 s doubling to 60 s, until one succeeds. Events
-  keep queueing (and expiring). A transition is logged once.
+  keep queueing (and expiring). Every transition is counted; the log says
+  "failing" at most once a minute per endpoint (a receiver that flaps opens the
+  breaker every few seconds) and "answers again" for an outage it reported.
 - **A batch** (`batch:`) is one request holding a JSON array of envelopes, sent
   when `max` events are ready or the oldest has waited `wait_ms`. It is signed
   under a fresh `webhook-id` (`batch_<hex>`); the ids inside are the events'.
