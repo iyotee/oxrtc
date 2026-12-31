@@ -337,3 +337,67 @@ async fn aac_in_latm_is_read_like_adts() {
     // The same encoder twice gives the same frames: the ADTS file is the oracle of the LOAS one.
     check_adts(&ff, dir.path(), &ts, 1, &events, "latm", Some(std::fs::read(adts).unwrap())).await;
 }
+
+/// The decode times (90 kHz) of the pictures and the times (48 kHz) of the
+/// sound frames of a read, and how many jumps of the clock it closed.
+fn clocks(data: &[u8]) -> (Vec<i64>, Vec<i64>, u64) {
+    let mut source = TsSource::new();
+    let mut events = Vec::new();
+    source.push(data, &mut events);
+    source.finish(&mut events);
+    let video = frames(&events, 0);
+    for f in &video {
+        assert!(f.dts.is_none_or(|d| d <= f.pts), "decoded after it is shown: {} {:?}", f.pts, f.dts);
+    }
+    let decoded = video.iter().map(|f| f.dts.unwrap_or(f.pts)).collect();
+    let sound = frames(&events, 1).iter().map(|f| f.pts).collect();
+    (decoded, sound, source.counters().clock_jumps)
+}
+
+/// Pictures with B-frames and AAC, their clock starting at `offset` seconds.
+async fn b_frames_at(ff: &Path, dir: &Path, name: &str, offset: &str) -> Vec<u8> {
+    let a = args(&[
+        &VIDEO,
+        &SOUND,
+        &["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "10", "-bf", "2"],
+        &["-c:a", "aac", "-b:a", "64k", "-ac", "1", "-output_ts_offset", offset],
+    ]);
+    std::fs::read(encode(ff, dir, name, &a).await).unwrap()
+}
+
+#[tokio::test]
+async fn times_go_on_across_the_wrap_of_the_33_bit_clock() {
+    let (Some(ff), Some(_)) = (ffmpeg(), ffprobe()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // 2^33 ticks of 90 kHz are 95 443.72 s; FFmpeg adds 1.4 s of its own.
+    let data = b_frames_at(&ff, dir.path(), "wrap.ts", "95441.3").await;
+    let written = packets(&dir.path().join("wrap.ts"), "v").await;
+    let (decoded, sound, jumps) = clocks(&data);
+    assert_eq!(decoded.len(), written.len());
+    assert_eq!(jumps, 0, "a wrap is not a jump");
+    // FFprobe unwraps too: its decode times are the reference.
+    let first = written.first().unwrap().1;
+    let want: Vec<i64> = written.iter().map(|p| p.1 - first).collect();
+    let got: Vec<i64> = decoded.iter().map(|d| d - decoded.first().unwrap()).collect();
+    assert_eq!(got, want);
+    assert!(decoded.windows(2).all(|w| w[1] > w[0]));
+    assert!(sound.windows(2).all(|w| w[1] - w[0] == 1024), "{:?}", &sound[..8]);
+}
+
+#[tokio::test]
+async fn two_encodes_spliced_read_as_one_clock_with_the_sound_beside_its_picture() {
+    let (Some(ff), Some(_)) = (ffmpeg(), ffprobe()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut data = b_frames_at(&ff, dir.path(), "late.ts", "1000").await;
+    let (first_pictures, ..) = clocks(&data);
+    data.extend(b_frames_at(&ff, dir.path(), "early.ts", "0").await);
+    let (decoded, sound, jumps) = clocks(&data);
+    assert_eq!(jumps, 1, "the clock went back once");
+    assert!(decoded.len() >= first_pictures.len() * 2 - 2, "{} pictures", decoded.len());
+    let bad: Vec<_> = decoded.windows(2).enumerate().filter(|(_, w)| w[1] <= w[0] || w[1] - w[0] >= 90_000).collect();
+    assert!(bad.is_empty(), "the clock stopped or went back: {bad:?} of {}", decoded.len());
+    assert!(sound.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] < 48_000), "the sound stopped or went back");
+    // The sound ends where the picture ends, as in each encode alone.
+    let gap_ms = sound.last().unwrap() / 48 - decoded.last().unwrap() / 90;
+    assert!(gap_ms.abs() < 500, "{gap_ms} ms between the last sound and the last picture");
+}

@@ -9,16 +9,11 @@
   const DEFAULT_MEDIA = 'video+audio';
 
   /**
-   * Whether the server takes a microphone sent to a camera (F12). The page
-   * leaves the microphone out and says so until it does.
-   */
-  const TWO_WAY_AUDIO = false;
-
-  /**
    * Reads the `media` value as go2rtc's page does: `camera` and `microphone`
    * are taken from `getUserMedia`, `display` from `getDisplayMedia` (with the
    * screen's sound only when `speaker` is there), `video` and `audio` are
-   * received. A microphone beside a received picture is two-way audio.
+   * received. A microphone beside a received picture is two-way audio
+   * (`talk`): its failure leaves the watching to go on.
    */
   function plan(media) {
     const text = String(media || DEFAULT_MEDIA);
@@ -26,14 +21,12 @@
     const camera = /camera/.test(text);
     const microphone = /microphone/.test(text);
     const talk = microphone && receive.length > 0;
-    const sent = microphone && (!talk || TWO_WAY_AUDIO);
     return {
       media: text,
-      user: camera || sent ? { video: camera, audio: sent } : null,
+      user: camera || microphone ? { video: camera, audio: microphone } : null,
       display: text.indexOf('display') >= 0 ? { video: true, audio: text.indexOf('speaker') >= 0 } : null,
       receive,
       talk,
-      talkLeftOut: talk && !TWO_WAY_AUDIO,
     };
   }
 
@@ -85,5 +78,5 @@
     return null;
   }
 
-  window.OXMagic = { DEFAULT_MEDIA, TWO_WAY_AUDIO, plan, captures, describe, pageLink, captureError, socketUrl, role };
+  window.OXMagic = { DEFAULT_MEDIA, plan, captures, describe, pageLink, captureError, socketUrl, role };
 })();

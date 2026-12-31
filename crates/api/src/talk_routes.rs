@@ -52,7 +52,7 @@ pub(crate) fn peer_of(request: &Request) -> Option<IpAddr> {
     crate::mp4::remote(request.extensions()).map(|addr| addr.ip())
 }
 
-/// `POST /api/ffmpeg?dst=<stream>&file=|live=|url=|text=[&voice=][&volume=][&loop=1][&duration=]`.
+/// `POST /api/ffmpeg?dst=<stream>&file=|live=|url=|text=[&voice=][&lang=][&volume=][&loop=1][&duration=]`.
 pub(crate) async fn ffmpeg(State(state): State<ApiState>, request: Request) -> Reply {
     may_talk(&state)?;
     let query = Query::of(request.uri())?;
@@ -66,6 +66,7 @@ pub(crate) async fn ffmpeg(State(state): State<ApiState>, request: Request) -> R
         url: query.first("url"),
         text: query.first("text"),
         voice: query.first("voice"),
+        lang: query.first("lang"),
         volume: query.first("volume"),
         looped: query.first("loop"),
         duration: query.first("duration"),

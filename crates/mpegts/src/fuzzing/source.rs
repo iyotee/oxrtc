@@ -50,6 +50,9 @@ fn check(events: &[SourceEvent], limits: &SourceLimits) -> Result<(), String> {
                 if *pts < 0 || dts.is_some_and(|d| d < 0) {
                     return Err(format!("a negative time: {pts} {dts:?}"));
                 }
+                if dts.is_some_and(|d| d > *pts) {
+                    return Err(format!("a picture decoded after it is shown: {pts} {dts:?}"));
+                }
                 if data.is_empty() || data.len() > crate::MAX_FRAME_BYTES {
                     return Err(format!("a frame of {} bytes", data.len()));
                 }

@@ -93,12 +93,39 @@ async fn only_the_capture_pages_may_use_the_camera_the_microphone_and_the_screen
             assert!(policy.contains("connect-src 'self'"), "{policy}");
             // Framed by this server's pages only, so no other site can ask through it.
             assert!(policy.contains("frame-ancestors 'self'"), "{policy}");
+        } else if path == "/stream.html" {
+            // The player's Talk control: the microphone, and nothing else of the machine.
+            assert!(permissions.contains("microphone=(self)"), "{path}: {permissions}");
+            for denied in ["camera=()", "display-capture=()"] {
+                assert!(permissions.contains(denied), "{path}: {denied} not in {permissions}");
+            }
+            assert!(!policy.contains("mediastream:"), "{path}: {policy}");
         } else {
             for denied in ["camera=()", "microphone=()", "display-capture=()"] {
                 assert!(permissions.contains(denied), "{path}: {denied} not in {permissions}");
             }
             assert!(!policy.contains("mediastream:"), "{path}: {policy}");
         }
+    }
+}
+
+#[tokio::test]
+async fn the_player_talks_to_this_server_only_and_only_when_asked() {
+    let api = Api::new();
+    let get = async |path| api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    let page = get("/stream.html").await;
+    for script in ["ui/whip_parts.js", "ui/webrtc_parts.js", "ui/talk_parts.js", "ui/talk.js", "ui/player.js"] {
+        assert!(page.contains(&format!("src=\"{script}\"")), "stream.html loads no {script}");
+    }
+    // The control's connection is this server's socket; it names no other host, and the
+    // microphone is asked for in a press, never as the page loads.
+    let talk = get("/ui/talk.js").await;
+    assert!(talk.contains("socketUrl(location.href, '?src=' + q(this.src))"));
+    assert!(!talk.contains("http://") && !talk.contains("https://") && !talk.contains("iceServers: [{"));
+    assert_eq!(talk.matches("this.start()").count(), 2, "a start outside a press");
+    let parts = get("/ui/talk_parts.js").await;
+    for word in ["echoCancellation", "noiseSuppression", "autoGainControl", "channelCount"] {
+        assert!(parts.contains(word), "talk_parts.js does not ask for {word}");
     }
 }
 

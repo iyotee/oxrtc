@@ -13,11 +13,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
-use oxrtc::backends::Playback;
+use oxrtc::playback_backend::Playback;
+use oxrtc::speech::Speech;
+use oxrtc_api::config::TtsSection;
 use oxrtc_api::{ApiState, Auth};
 use oxrtc_core::talk_testing::{FakeSpeaker, SpeakerFactory, SpeakerFixture};
 use oxrtc_core::{CancellationToken, Codec, Drivers, Hub, Limits, TalkFormat};
-use oxrtc_ffmpeg::{AudioPlayer, FfmpegConfig, InputPolicy};
+use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, PublishLease, PublishTarget};
 use tokio::net::TcpListener;
 
 const USER: &str = "admin";
@@ -35,8 +37,21 @@ impl Drop for Rig {
     }
 }
 
+struct NoTarget;
+
+impl PublishTarget for NoTarget {
+    fn lease(&self, _: oxrtc_core::ProducerSink) -> Box<dyn PublishLease> {
+        panic!("nothing is published in these tests")
+    }
+}
+
 /// An API with a stream `cam` whose speaker takes A-law at 8 kHz, playing through the real player.
 async fn rig(tools: &Tools, media_dirs: Vec<std::path::PathBuf>) -> Rig {
+    rig_with(tools, media_dirs, &TtsSection::default()).await
+}
+
+/// [`rig`] with a `talk.tts` section.
+async fn rig_with(tools: &Tools, media_dirs: Vec<std::path::PathBuf>, tts: &TtsSection) -> Rig {
     let speaker = FakeSpeaker::new(vec![TalkFormat::new(Codec::Pcma, 8000, 1)]);
     let factory = Arc::new(SpeakerFactory::default());
     factory.add("cam", speaker.clone());
@@ -44,8 +59,13 @@ async fn rig(tools: &Tools, media_dirs: Vec<std::path::PathBuf>) -> Rig {
     drivers.register(factory);
     let hub = Hub::new(drivers, Limits::default());
     hub.upsert("cam", &["speaker:cam"]).unwrap();
-    let player = AudioPlayer::new(&FfmpegConfig { bin: tools.ffmpeg.clone(), ..FfmpegConfig::default() });
-    let playback = Playback { player: Arc::new(player), policy: InputPolicy { media_dirs, ..InputPolicy::default() } };
+    let config = FfmpegConfig { bin: tools.ffmpeg.clone(), ..FfmpegConfig::default() };
+    let factory = Arc::new(FfmpegFactory::new(config, Arc::new(NoTarget)));
+    let playback = Playback {
+        player: Arc::new(factory.audio_player()),
+        policy: InputPolicy { media_dirs, ..InputPolicy::default() },
+        speech: Arc::new(Speech::new(factory, tts).unwrap()),
+    };
     let auth = Auth::Credentials { basic: Some((USER.into(), PASS.into())), bearer: None };
     let state = ApiState::new(hub, "test", auth).with_playback(Arc::new(playback));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -162,4 +182,43 @@ async fn the_policy_and_the_stop_hold_on_the_real_player() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(rig.speaker.received().len(), seen, "no packet after the stop");
     assert_eq!(call(&rig, "GET", "/api/talk").await.json().as_array().unwrap().len(), 0);
+}
+
+/// The A-law packets the speaker got once the sound ended, decoded.
+async fn said(rig: &Rig) -> Vec<i16> {
+    for _ in 0..600 {
+        if call(rig, "GET", "/api/talk").await.json().as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    rig.speaker.received().iter().flat_map(|f| f.payload.iter().map(|b| oxrtc_audio::g711::decode_alaw(*b))).collect()
+}
+
+/// `text=` on the real API, with the machine's FFmpeg: its `flite` where it has
+/// one (the Linux builds), else the precise `500` naming `talk.tts.url`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phrase_is_spoken_on_the_speaker_by_flite_where_ffmpeg_has_it() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg not found") };
+    let rig = rig(&tools, Vec::new()).await;
+    let target = "/api/ffmpeg?dst=cam&text=Someone%27s%20at%20the%20front%20door%20%26%20waiting";
+    let reply = call(&rig, "POST", target).await;
+    if reply.status != 200 {
+        assert_eq!(reply.status, 500, "{}", reply.text());
+        assert!(reply.text().contains("talk.tts.url"), "{}", reply.text());
+        if cfg!(target_os = "linux") {
+            panic!("the Linux FFmpeg has flite: {}", reply.text());
+        }
+        assert_eq!(rig.speaker.opens(), 0, "no session is opened for a phrase nothing can say");
+        return;
+    }
+    let first = said(&rig).await;
+    // More than a second of speech, and it is not silence.
+    assert!(first.len() > 8000, "{}", first.len());
+    let loud = first.iter().filter(|s| s.unsigned_abs() > 1000).count();
+    assert!(loud * 10 > first.len(), "{loud} of {}", first.len());
+    // The same phrase again is the kept one: the same sound.
+    assert_eq!(call(&rig, "POST", target).await.status, 200);
+    let both = said(&rig).await;
+    assert!((both.len() - first.len()).abs_diff(first.len()) * 100 <= first.len(), "{} {}", first.len(), both.len());
 }

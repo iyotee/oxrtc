@@ -10,7 +10,8 @@
 const WRAP: i64 = 1 << 33;
 
 /// Where a jump of the clock puts the next time: 3000 ticks (a frame at 30 Hz)
-/// after the last, so that the first frame after it is not dated like the one before.
+/// after the latest time given, so that the first frame after it is not dated
+/// like one before.
 const JUMP_GAP: i64 = 3000;
 
 /// A step farther than this (10 s at 90 kHz), forward or back, is a jump of the
@@ -23,6 +24,10 @@ pub(crate) const MAX_STEP: i64 = 900_000;
 pub(crate) struct Clock {
     /// The last time read, unwrapped, before any shift.
     last: Option<i64>,
+    /// The latest time given on the axis. The last time read is not it: a
+    /// stream's sound is written behind its picture, and a jump closed from
+    /// the sound would put the pictures after it before ones already given.
+    high: i64,
     /// What is added to an unwrapped time so that a jump leaves the axis
     /// continuous.
     shift: i64,
@@ -39,6 +44,7 @@ impl Clock {
         let raw = i64::try_from(raw & (WRAP as u64 - 1)).unwrap_or(0);
         let Some(last) = self.last else {
             self.last = Some(raw);
+            self.high = raw;
             return raw;
         };
         let mut time = raw + (last.div_euclid(WRAP)) * WRAP;
@@ -50,13 +56,15 @@ impl Clock {
         let step = time - last;
         let announced = self.rebase && !(-90_000..=270_000).contains(&step);
         if announced || step.abs() > MAX_STEP {
-            // The new time lands one frame period after the last, not on it.
-            self.shift -= step - JUMP_GAP;
+            // The new time lands one frame period after the latest, not on it.
+            self.shift = self.high.saturating_add(JUMP_GAP).saturating_sub(time);
             self.jumps += 1;
         }
         self.rebase = false;
         self.last = Some(time);
-        time + self.shift
+        let out = time + self.shift;
+        self.high = self.high.max(out);
+        out
     }
 
     /// The sender announced a discontinuity: the next time continues the last, unless it is where a continuous clock would be.
@@ -113,6 +121,16 @@ mod tests {
         // A plausible step is believed, announced or not.
         c.rebase();
         assert_eq!(c.map(520_000), 23_000);
+    }
+
+    #[test]
+    fn a_jump_lands_after_the_latest_time_not_the_last_read() {
+        let mut c = Clock::default();
+        assert_eq!(c.map(1_000_000), 1_000_000);
+        // The sound is written behind the picture.
+        assert_eq!(c.map(940_000), 940_000);
+        assert_eq!(c.map(5_000), 1_003_000);
+        assert_eq!(c.map(8_600), 1_006_600);
     }
 
     #[test]
