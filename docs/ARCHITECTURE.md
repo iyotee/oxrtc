@@ -680,6 +680,21 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   timelines outlive the source's connections and its track lists (a new list
   continues each kind, converted to its clock rate; an RTSP reader, described
   in the old rate, is ended instead and describes again).
+- **Decode times** (`Frame::dts`, TSDMX4, D265): frames come in **decode
+  order**; `pts` says when a picture is shown, `dts` (only when it differs:
+  B-frames) when it is decoded, `Frame::decode_time()` whichever applies. The
+  timeline places the *decode* time (`Timelines::place`) and keeps `pts` as far
+  ahead of it as the source wrote (a decode time after the presentation time,
+  or more than 10 s before it, is dropped), so the sound keeps its offset to
+  the picture and no time used for order goes back. Everything that orders,
+  paces or times frames uses `decode_time()`: the pump of the raw sources, the
+  MP4, HLS, `stream.ts` and recording writers (`push_decoded`: composition
+  offsets and DTS come out as the source wrote them), the recorder's
+  interleaver, the WebRTC replay. Only what says when a picture is *shown*
+  (RTP timestamps of the RTSP and WebRTC outputs) uses `pts`. A source that
+  knows its decode times sets them: MPEG-TS (PES DTS), FLV and RTMP
+  (composition time), HLS segments. RTP sources (RTSP, WebRTC) do not say
+  them: their frames carry `pts` only.
 - **Subscription**: merges one or two slots (e.g. video from the camera, Opus
   from a transcoder) into one event sequence. The first event is always
   `Tracks`; frames that arrive before every route is resolved are held

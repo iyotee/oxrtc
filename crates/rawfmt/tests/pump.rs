@@ -337,3 +337,28 @@ async fn a_timeout_of_a_whole_age_means_never_and_does_not_overflow_the_clock() 
     assert_eq!(result, Err(SourceError::Ended));
     assert_eq!(pump.counters().stats().format, Some(Format::H264));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_with_b_frames_is_dated_and_paced_by_its_decode_times() {
+    // I0 P3 B1 B2 P6 B4 B5 ...: shown two steps after its place in the order.
+    fn shown(n: i64) -> i64 {
+        2 + if n == 0 { 0 } else { (n - 1) / 3 * 3 + [3, 1, 2][((n - 1) % 3) as usize] }
+    }
+    let chunks: Vec<Vec<u8>> = (0..31).map(|_| vec![9u8; 100]).collect();
+    let spec = PumpSpec { format: Some(Format::H264), pacing: Some(Duration::ZERO), ..PumpSpec::default() };
+    let pump = Pump::new(registry(|| Stub { dating: Dating::Stream, shown: Some(shown), ..Stub::new() }));
+    let factory = Arc::new(Factory::default());
+    factory.add("file", pump, spec, serve(chunks, false));
+    let hub = new_hub(factory);
+    let mut sub = subscribe(&hub, "file").await;
+    let mut first: Option<(tokio::time::Instant, i64, i64)> = None;
+    for k in 0..31_i64 {
+        let (frame, _) = next_frame(&mut sub).await;
+        let (at, dts0, pts0) = *first.get_or_insert((frame.received, frame.decode_time(), frame.pts));
+        let got = frame.received.saturating_duration_since(at);
+        let expected = Duration::from_millis(40 * k.unsigned_abs());
+        assert!(got.abs_diff(expected) <= Duration::from_millis(1), "frame {k}: {got:?}, decoded at {expected:?}");
+        assert_eq!(frame.decode_time() - dts0, k * 3600, "frame {k}: decode times step evenly");
+        assert_eq!(frame.pts - pts0, (shown(k) - shown(0)) * 3600, "frame {k}: shown where the source says");
+    }
+}
