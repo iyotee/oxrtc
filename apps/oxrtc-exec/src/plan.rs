@@ -6,7 +6,7 @@
 //! oxrtc-exec [--check] --parent PID [--max-address-space BYTES]
 //!            [--max-file-size BYTES] [--max-open-files N] [--nice N]
 //!            [--read PATH]... [--write PATH]... [--connect PATH]...
-//!            [--device PATH]...
+//!            [--device PATH]... [--list PATH]...
 //!            [-- PROGRAM [ARG]...]
 //! ```
 
@@ -60,6 +60,9 @@ pub struct Plan {
     /// Landlock grants the `ioctl` only from ABI 5 on; an older kernel leaves
     /// the device as the plan-level check found it.
     pub devices: Vec<PathBuf>,
+    /// Directories whose entries it may list, without opening what is in them
+    /// (FFmpeg looks for a `v4l2m2m` encoder by listing `/dev`).
+    pub list: Vec<PathBuf>,
     /// The program, run with the plan's own environment; `None` only with
     /// `check`.
     pub program: Option<PathBuf>,
@@ -106,6 +109,7 @@ const READ: &str = "--read";
 const WRITE: &str = "--write";
 const CONNECT: &str = "--connect";
 const DEVICE: &str = "--device";
+const LIST: &str = "--list";
 const END: &str = "--";
 
 impl Plan {
@@ -133,9 +137,14 @@ impl Plan {
         if self.limits.nice != 0 {
             option(NICE, self.limits.nice.to_string().into());
         }
-        for (name, paths) in
-            [(READ, &self.read), (WRITE, &self.write), (CONNECT, &self.connect), (DEVICE, &self.devices)]
-        {
+        let paths = [
+            (READ, &self.read),
+            (WRITE, &self.write),
+            (CONNECT, &self.connect),
+            (DEVICE, &self.devices),
+            (LIST, &self.list),
+        ];
+        for (name, paths) in paths {
             for path in paths {
                 option(name, path.clone().into_os_string());
             }
@@ -174,6 +183,7 @@ impl Plan {
                 WRITE => (WRITE, args.next()),
                 CONNECT => (CONNECT, args.next()),
                 DEVICE => (DEVICE, args.next()),
+                LIST => (LIST, args.next()),
                 other => return Err(PlanError::Unknown(other.to_owned())),
             };
             let value = value.ok_or(PlanError::Missing(name))?;
@@ -189,6 +199,7 @@ impl Plan {
                 READ => plan.read.push(value.into()),
                 WRITE => plan.write.push(value.into()),
                 DEVICE => plan.devices.push(value.into()),
+                LIST => plan.list.push(value.into()),
                 _ => plan.connect.push(value.into()),
             }
         }

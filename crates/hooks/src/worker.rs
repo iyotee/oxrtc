@@ -95,8 +95,7 @@ impl EndpointRuntime {
     /// Starts the requests the queue, the concurrency and the breaker allow.
     /// Returns when a partial batch is due.
     fn dispatch(&self, now: Instant, shared: &Arc<Shared>, tasks: &mut JoinSet<Done>) -> Option<Instant> {
-        let concurrency = usize::try_from(self.endpoint.concurrency).unwrap_or(1);
-        let allowance = self.lock_breaker().allowance(now, concurrency, tasks.len());
+        let allowance = self.lock_breaker().allowance(now, self.slots, tasks.len());
         let mut batch_due = None;
         for _ in 0..allowance {
             let claims = match self.endpoint.batch {
@@ -214,11 +213,11 @@ impl EndpointRuntime {
         match transition {
             Some(Transition::Suspect) => {
                 self.stats.suspect(true);
-                tracing::warn!(endpoint = %self.endpoint.name, "endpoint failing: one request at a time until one succeeds");
+                self.log_outage(now);
             }
             Some(Transition::Recovered) => {
                 self.stats.suspect(false);
-                tracing::info!(endpoint = %self.endpoint.name, "endpoint answers again");
+                self.log_recovery();
             }
             None => {}
         }

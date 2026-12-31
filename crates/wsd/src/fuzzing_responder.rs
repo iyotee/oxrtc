@@ -10,13 +10,13 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use crate::device::DeviceEntry;
+use oxrtc_onvif::match_rules::probe_matches;
+use oxrtc_onvif::wsd::{Datagram, Message};
+
+use crate::device::{DeviceEntry, onvif_types};
 use crate::fuzzing::decode_stream;
 use crate::limiter::Limits;
-use crate::matching::{DeviceType, probe_matches};
-use crate::message::parse_envelope;
-use crate::request::{Request, parse_request};
-use crate::responder::{APP_MAX_DELAY, Responder};
+use crate::responder::{APP_MAX_DELAY, MAX_REQUEST, Responder};
 use crate::subnets::LocalAddr;
 
 /// The documented bounds (`docs/DECISIONS.md`), written out here and not read
@@ -65,7 +65,7 @@ pub fn wsd_responder(data: &[u8]) -> Result<(), String> {
         device("urn:uuid:cam-b", &["onvif://www.onvif.org/Profile/S", "onvif://www.onvif.org/name/B"]),
     ];
     responder.set_devices(devices.clone());
-    let types = [DeviceType::network("NetworkVideoTransmitter"), DeviceType::device("Device")];
+    let types = onvif_types();
 
     let base = Instant::now();
     let mut clock = Duration::ZERO;
@@ -75,11 +75,13 @@ pub fn wsd_responder(data: &[u8]) -> Result<(), String> {
         // clock, so a stream can sit inside one second or span minutes.
         clock += Duration::from_millis(u64::from(datagram.first().copied().unwrap_or(0)) * 4);
         let from = source_of(byte);
-        let request = parse_request(&datagram);
-        let must_stay_silent = match &request {
-            Request::Ignored => true,
-            Request::Probe(p) => !devices.iter().any(|d| probe_matches(p, &types, &d.scopes)),
-            Request::Resolve(r) => !devices.iter().any(|d| d.endpoint == r.endpoint),
+        let request = (datagram.len() <= MAX_REQUEST).then(|| Datagram::parse(&datagram).ok()).flatten();
+        let must_stay_silent = match request.as_ref().map(|r| &r.message) {
+            Some(Message::Probe(p)) => {
+                !devices.iter().any(|d| probe_matches(&p.match_by, &p.types, &p.scopes, &types, &d.scopes))
+            }
+            Some(Message::Resolve(endpoint)) => !devices.iter().any(|d| d.endpoint == *endpoint),
+            _ => true,
         };
         let Some(reply) = responder.handle(&datagram, from, base + clock) else { continue };
         if must_stay_silent {
@@ -94,10 +96,14 @@ pub fn wsd_responder(data: &[u8]) -> Result<(), String> {
         if byte & 3 == 2 {
             return Err(format!("answered a source off every local subnet: {from}"));
         }
-        for m in parse_envelope(&reply.data).matches {
-            let known = m.endpoint.as_deref().is_some_and(|e| devices.iter().any(|d| d.endpoint == e));
-            if !known {
-                return Err(format!("an answer naming an unknown device: {:?}", m.endpoint));
+        let named = match Datagram::parse(&reply.data).map(|d| d.message) {
+            Ok(Message::ProbeMatches(all)) => all,
+            Ok(Message::ResolveMatches(found)) => found.into_iter().collect(),
+            other => return Err(format!("an answer that is no answer: {other:?}")),
+        };
+        for target in named {
+            if !devices.iter().any(|d| d.endpoint == target.endpoint) {
+                return Err(format!("an answer naming an unknown device: {:?}", target.endpoint));
             }
         }
         answered.push((from.ip(), clock));

@@ -114,6 +114,29 @@ impl Breaker {
     }
 }
 
+/// How many requests each endpoint may have in flight, so that together they
+/// never ask for more than `max` and none waits for a slot another one holds:
+/// a hung receiver costs its own share and nothing else. Endpoints asking for
+/// less than an equal share keep what they ask; the rest is split between the
+/// others. Every endpoint gets at least one (with more endpoints than `max`
+/// the engine's global bound still holds, and is then shared).
+#[must_use]
+pub fn fair_shares(wanted: &[u32], max: u32) -> Vec<u32> {
+    let mut shares = vec![1; wanted.len()];
+    let mut order: Vec<(usize, u32)> = wanted.iter().copied().enumerate().collect();
+    order.sort_by_key(|(_, want)| *want);
+    let (mut left, mut open) = (max, u32::try_from(order.len()).unwrap_or(u32::MAX));
+    for (at, want) in order {
+        let share = want.min(left / open.max(1)).max(1);
+        if let Some(slot) = shares.get_mut(at) {
+            *slot = share;
+        }
+        left = left.saturating_sub(share);
+        open = open.saturating_sub(1);
+    }
+    shares
+}
+
 #[cfg(test)]
 #[path = "guard_tests.rs"]
 mod tests;

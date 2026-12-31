@@ -79,14 +79,15 @@ fn lower(resource: Resource, limit: u64) -> Result<(), String> {
 
 /// Restricts the file system to the plan's paths: read and execute beneath
 /// `read`, also write to `write` (opening only: nothing created, removed or
-/// renamed anywhere), also connect to the sockets beneath `connect`; signals
-/// and abstract UNIX sockets scoped to the sandbox. A path that does not exist
-/// is skipped.
+/// renamed anywhere), also connect to the sockets beneath `connect`, also
+/// `ioctl` the `devices`, only list beneath `list`; signals and abstract UNIX
+/// sockets scoped to the sandbox. A path that does not exist is skipped.
 fn ruleset(plan: &Plan) -> Result<Landlock, landlock::RulesetError> {
     let read = AccessFs::from_read(ABI_ASKED);
     let write: BitFlags<AccessFs> = read | AccessFs::WriteFile;
     let connect: BitFlags<AccessFs> = read | AccessFs::ResolveUnix;
     let device: BitFlags<AccessFs> = write | AccessFs::IoctlDev;
+    let list: BitFlags<AccessFs> = AccessFs::ReadDir.into();
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(ABI_ASKED))?
         .scope(Scope::AbstractUnixSocket | Scope::Signal)?
@@ -95,6 +96,7 @@ fn ruleset(plan: &Plan) -> Result<Landlock, landlock::RulesetError> {
         .add_rules(path_beneath_rules(&plan.write, write))?
         .add_rules(path_beneath_rules(&plan.connect, connect))?
         .add_rules(path_beneath_rules(&plan.devices, device))?
+        .add_rules(path_beneath_rules(&plan.list, list))?
         .restrict_self()?;
     Ok(match status.ruleset {
         RulesetStatus::FullyEnforced => Landlock::Full,

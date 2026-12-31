@@ -14,19 +14,22 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::announce::{Advert, AppSequence, build_bye, build_hello, build_probe_matches, build_resolve_matches};
+use oxrtc_onvif::match_rules::probe_matches;
+use oxrtc_onvif::wsd::{AppSequence, Datagram, Dialect, Message, Probe, Target};
+use oxrtc_onvif::xml::QName;
+
 use crate::counters::Counters;
 use crate::device::DeviceEntry;
 use crate::limiter::{Limits, RateLimiter, Recent, Verdict};
-use crate::matching::{DeviceType, probe_matches};
-use crate::message::random_message_id;
-use crate::request::{ProbeRequest, Request, parse_request};
+use crate::random_message_id;
 use crate::subnets::{LocalAddr, is_local_source};
 
 /// WS-Discovery's `APP_MAX_DELAY`: an answer waits a random time up to this,
 /// so that every device on a LAN does not answer one `Probe` at once.
 pub const APP_MAX_DELAY: Duration = Duration::from_millis(APP_MAX_DELAY_MS);
 const APP_MAX_DELAY_MS: u64 = 500;
+/// The largest Probe or Resolve read: a few hundred bytes on the wire.
+pub const MAX_REQUEST: usize = 16 * 1024;
 
 /// A unicast answer, and how long to hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,15 +51,6 @@ pub struct Announcement {
     pub via: LocalAddr,
 }
 
-/// One matching device, ready to be written into an answer.
-struct Prepared {
-    endpoint: String,
-    types: Vec<DeviceType>,
-    scopes: Vec<String>,
-    xaddrs: Vec<String>,
-    version: u32,
-}
-
 struct Slot {
     entry: DeviceEntry,
     metadata_version: u32,
@@ -65,7 +59,7 @@ struct Slot {
 /// The responder's state.
 pub struct Responder {
     slots: Vec<Slot>,
-    extra_types: Vec<DeviceType>,
+    extra_types: Vec<QName>,
     extra_scopes: Vec<String>,
     discoverable: bool,
     instance_id: u32,
@@ -79,7 +73,7 @@ pub struct Responder {
 impl Responder {
     /// A responder for `instance_id` (the start time, in seconds), adding
     /// `extra_types` and `extra_scopes` to what every device advertises.
-    pub fn new(instance_id: u32, extra_types: Vec<DeviceType>, extra_scopes: Vec<String>, limits: Limits) -> Self {
+    pub fn new(instance_id: u32, extra_types: Vec<QName>, extra_scopes: Vec<String>, limits: Limits) -> Self {
         Self {
             slots: Vec::new(),
             extra_types,
@@ -111,10 +105,10 @@ impl Responder {
 
     fn next_sequence(&mut self) -> AppSequence {
         self.message_number = self.message_number.wrapping_add(1).max(1);
-        AppSequence { instance_id: self.instance_id, message_number: self.message_number }
+        AppSequence { instance_id: self.instance_id, sequence_id: None, message_number: self.message_number }
     }
 
-    fn types_of(&self, entry: &DeviceEntry) -> Vec<DeviceType> {
+    fn types_of(&self, entry: &DeviceEntry) -> Vec<QName> {
         let mut types = entry.advertised_types();
         for extra in &self.extra_types {
             if !types.contains(extra) {
@@ -146,14 +140,15 @@ impl Responder {
                 continue;
             }
             let seq = self.next_sequence();
-            let advert = Advert {
-                endpoint: &entry.endpoint,
-                types: &types,
-                scopes: &scopes,
-                xaddrs: &xaddrs,
+            let target = Target {
+                endpoint: entry.endpoint.clone(),
+                types: types.clone(),
+                scopes: scopes.clone(),
+                xaddrs,
                 metadata_version: version,
             };
-            out.push(Announcement { data: build_hello(&random_message_id(), seq, &advert), via });
+            let hello = Datagram::hello(Dialect::V10, random_message_id(), seq, target);
+            out.push(Announcement { data: hello.build().into_bytes(), via });
             Counters::bump(&self.counters.hellos);
         }
         out
@@ -163,7 +158,9 @@ impl Responder {
         let mut out = Vec::new();
         for via in self.interfaces() {
             let seq = self.next_sequence();
-            out.push(Announcement { data: build_bye(&random_message_id(), seq, endpoint, version), via });
+            let target = Target { endpoint: endpoint.to_string(), metadata_version: version, ..Target::default() };
+            let bye = Datagram::bye(Dialect::V10, random_message_id(), seq, target);
+            out.push(Announcement { data: bye.build().into_bytes(), via });
             Counters::bump(&self.counters.byes);
         }
         out
@@ -255,12 +252,12 @@ impl Responder {
 
     /// Decides what, if anything, to answer to a datagram from `from`.
     pub fn handle(&mut self, datagram: &[u8], from: SocketAddr, now: Instant) -> Option<Reply> {
-        let request = match parse_request(datagram) {
-            Request::Ignored => {
-                Counters::bump(&self.counters.ignored_other);
-                return None;
-            }
-            request => request,
+        // A Probe or a Resolve is a few hundred bytes; the group also carries
+        // every other device's answers, which are not ours to read.
+        let request = (datagram.len() <= MAX_REQUEST).then(|| Datagram::parse(datagram).ok()).flatten();
+        let Some(request) = request.filter(|r| matches!(r.message, Message::Probe(_) | Message::Resolve(_))) else {
+            Counters::bump(&self.counters.ignored_other);
+            return None;
         };
         if !self.discoverable {
             return None;
@@ -269,45 +266,46 @@ impl Responder {
             Counters::bump(&self.counters.dropped_spoofed);
             return None;
         }
-        match request {
-            Request::Probe(probe) => self.answer_probe(&probe, from, now),
-            Request::Resolve(resolve) => {
-                let index = self.slots.iter().position(|s| s.entry.endpoint == resolve.endpoint);
+        match &request.message {
+            Message::Probe(probe) => self.answer_probe(&request, probe, from, now),
+            Message::Resolve(endpoint) => {
+                let index = self.slots.iter().position(|s| s.entry.endpoint == *endpoint);
                 let Some(index) = index else {
                     Counters::bump(&self.counters.ignored_no_match);
                     return None;
                 };
-                self.admit(resolve.message_id.as_deref(), from, now)?;
-                let reply = self.build_reply(&[index], resolve.message_id.as_deref(), from, true)?;
+                self.admit(&request, from, now)?;
+                let reply = self.build_reply(&[index], &request, from)?;
                 Counters::bump(&self.counters.resolves_answered);
                 Some(reply)
             }
-            Request::Ignored => None,
+            _ => None,
         }
     }
 
-    fn answer_probe(&mut self, probe: &ProbeRequest, from: SocketAddr, now: Instant) -> Option<Reply> {
+    fn answer_probe(&mut self, request: &Datagram, probe: &Probe, from: SocketAddr, now: Instant) -> Option<Reply> {
         let matching: Vec<usize> = (0..self.slots.len())
             .filter(|&i| {
-                self.slots
-                    .get(i)
-                    .is_some_and(|s| probe_matches(probe, &self.types_of(&s.entry), &self.scopes_of(&s.entry)))
+                self.slots.get(i).is_some_and(|s| {
+                    let (types, scopes) = (self.types_of(&s.entry), self.scopes_of(&s.entry));
+                    probe_matches(&probe.match_by, &probe.types, &probe.scopes, &types, &scopes)
+                })
             })
             .collect();
         if matching.is_empty() {
             Counters::bump(&self.counters.ignored_no_match);
             return None;
         }
-        self.admit(probe.message_id.as_deref(), from, now)?;
-        let reply = self.build_reply(&matching, probe.message_id.as_deref(), from, false)?;
+        self.admit(request, from, now)?;
+        let reply = self.build_reply(&matching, request, from)?;
         Counters::bump(&self.counters.probes_answered);
         Some(reply)
     }
 
     /// The repeat check and the rate limit, in that order: a repeat must not
     /// spend a token.
-    fn admit(&mut self, message_id: Option<&str>, from: SocketAddr, now: Instant) -> Option<()> {
-        if let Some(id) = message_id
+    fn admit(&mut self, request: &Datagram, from: SocketAddr, now: Instant) -> Option<()> {
+        if let Some(id) = request.header.message_id.as_deref()
             && self.recent.repeated(from.ip(), id, now)
         {
             Counters::bump(&self.counters.dropped_repeat);
@@ -320,29 +318,26 @@ impl Responder {
         Some(())
     }
 
-    fn build_reply(
-        &mut self,
-        indexes: &[usize],
-        relates_to: Option<&str>,
-        from: SocketAddr,
-        resolve: bool,
-    ) -> Option<Reply> {
-        let mut prepared: Vec<Prepared> = Vec::new();
+    /// The answer to `request` in its own dialect and SOAP version, within
+    /// the size bound: first every address and device, then one address each,
+    /// then fewer devices.
+    fn build_reply(&mut self, indexes: &[usize], request: &Datagram, from: SocketAddr) -> Option<Reply> {
+        let mut matches: Vec<Target> = Vec::new();
         for &i in indexes {
             let slot = self.slots.get(i)?;
             let xaddrs = slot.entry.xaddrs_for_peer(&self.locals, from.ip());
             if xaddrs.is_empty() {
                 continue;
             }
-            prepared.push(Prepared {
+            matches.push(Target {
                 endpoint: slot.entry.endpoint.clone(),
                 types: self.types_of(&slot.entry),
                 scopes: self.scopes_of(&slot.entry),
                 xaddrs,
-                version: slot.metadata_version,
+                metadata_version: slot.metadata_version,
             });
         }
-        if prepared.is_empty() {
+        if matches.is_empty() {
             Counters::bump(&self.counters.dropped_unreachable);
             return None;
         }
@@ -351,28 +346,22 @@ impl Responder {
         let id = random_message_id();
         let mut keep_all_addresses = true;
         loop {
-            let adverts: Vec<Advert<'_>> = prepared
-                .iter()
-                .map(|p| Advert {
-                    endpoint: &p.endpoint,
-                    types: &p.types,
-                    scopes: &p.scopes,
-                    xaddrs: if keep_all_addresses { &p.xaddrs } else { p.xaddrs.get(..1).unwrap_or_default() },
-                    metadata_version: p.version,
-                })
-                .collect();
-            let data = match (resolve, adverts.first()) {
-                (true, Some(first)) => build_resolve_matches(&id, relates_to, seq, first),
-                _ => build_probe_matches(&id, relates_to, seq, &adverts),
+            let answer = match (&request.message, matches.first()) {
+                (Message::Resolve(_), first) => {
+                    Datagram::resolve_matches(request, id.clone(), seq.clone(), first.cloned())
+                }
+                _ => Datagram::probe_matches(request, id.clone(), seq.clone(), matches.clone()),
             };
+            let data = answer.build().into_bytes();
             if data.len() <= max {
                 let delay = Duration::from_millis(fastrand::u64(0..=APP_MAX_DELAY_MS));
                 return Some(Reply { data, to: from, delay });
             }
             if keep_all_addresses {
                 keep_all_addresses = false;
-            } else if prepared.len() > 1 {
-                prepared.pop();
+                matches.iter_mut().for_each(|m| m.xaddrs.truncate(1));
+            } else if matches.len() > 1 {
+                matches.pop();
             } else {
                 Counters::bump(&self.counters.dropped_size);
                 return None;

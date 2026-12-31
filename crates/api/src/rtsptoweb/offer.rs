@@ -40,14 +40,16 @@ struct Exchange {
     user_agent: Option<String>,
     prefix: String,
     body: Bytes,
+    grant: Option<oxrtc_core::auth::Grant>,
 }
 
 async fn read(state: &ApiState, request: Request) -> Result<Exchange, Box<Response>> {
     let remote = crate::mp4::remote(request.extensions());
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let prefix = crate::resource::public_prefix(state, request.headers());
+    let grant = request.extensions().get::<oxrtc_core::auth::Grant>().cloned();
     match axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES).await {
-        Ok(body) => Ok(Exchange { remote, user_agent, prefix, body }),
+        Ok(body) => Ok(Exchange { remote, user_agent, prefix, body, grant }),
         Err(_) => Err(Box::new(answers::fail(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))),
     }
 }
@@ -63,7 +65,8 @@ async fn negotiate(
         return Err((StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled".to_owned()));
     };
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, exchange.remote, exchange.user_agent.clone(), state.talk_off()).await {
+    let talk_off = state.talk_off(exchange.grant.as_ref(), &name);
+    match answerer.answer(stream, offer, exchange.remote, exchange.user_agent.clone(), talk_off).await {
         Ok(answered) => Ok(answered),
         Err(error) => {
             let fail = crate::routes::refused_offer(state, &name, &error);

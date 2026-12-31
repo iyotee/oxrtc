@@ -107,3 +107,12 @@ fn addresses_are_ranked_ipv4_first_and_unusable_ones_dropped() {
         ]
     );
 }
+
+#[test]
+fn a_device_type_under_a_prefix_that_says_nothing_is_not_onvifs() {
+    // `wsdp:Device` with `wsdp` never declared reads as a name in no
+    // namespace: a printer's as much as a camera's.
+    let mut t = target(&[], &[], &["http://10.0.0.9:5357/"]);
+    t.types = vec![crate::xml::QName::local("Device")];
+    assert!(!DiscoveredDevice::from_target(&t).is_onvif());
+}

@@ -189,6 +189,25 @@ fn a_symlink_to_a_directory_outside_is_neither_listed_nor_entered() {
     assert_eq!(names, ["ok.yaml"]);
 }
 
+/// The first half of the stamp, without the time: two readings within one tick of the clock have the same.
+#[test]
+fn a_directorys_stamp_tells_a_name_that_came_or_went_without_the_time() {
+    let (dir, set) = disk();
+    let folder = dir.path().join("cams");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("one.yaml"), b"a: 1\n").unwrap();
+    let names = || set.stamp("cams").unwrap().0;
+    let one = names();
+    assert_eq!(set.list("cams").unwrap().1.0, one, "a listing and a look give the same stamp");
+    std::fs::write(folder.join("two.yaml"), b"b: 1\n").unwrap();
+    let two = names();
+    assert_ne!(two, one, "a file came");
+    std::fs::rename(folder.join("two.yaml"), folder.join("three.yaml")).unwrap();
+    assert_ne!(names(), two, "a file changed its name");
+    std::fs::remove_file(folder.join("three.yaml")).unwrap();
+    assert_eq!(names(), one, "as it was at first");
+}
+
 #[test]
 fn the_errors_say_nothing_of_any_file() {
     for error in [SetError::NotFound, SetError::Outside, SetError::TooLarge, SetError::NotRegular, SetError::Io] {

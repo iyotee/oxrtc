@@ -10401,8 +10401,8 @@ contract over forty files, strict on a run, the report, sixteen mistakes through
 `config_print`.
 ## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
 
-F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
-`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `limiter.rs`,
+`subnets.rs`, `device.rs`; its messages and match rules are `oxrtc-onvif`'s since D266).
 
 Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
 (its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
@@ -12574,6 +12574,16 @@ and go2rtc's own client dials each of them first as the oracle. A real XProtect 
 `videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
 anticipate. Listed in the ROADMAP's WH3 line.
 
+**Review of the stream (2026-12-30).** Four things changed. A `#redirect=any` POST answered by another host leaves
+that host's session resource without the source's credentials: the offer already crossed without them (the client
+drops them), but the `PATCH` and the `DELETE` were addressed to the resource with them. A `milestone` source takes
+no `#redirect=any`: every body it sends holds the password, the token or a TURN credential, and go2rtc 1.9.15's
+client (Go's) repeats a body across hosts. `webrtc:httpx://` is `https` without the certificate check, as go2rtc's
+milestone client takes it. The Creality repair skips the first payload type only when a codec remains after it
+(go2rtc drops it whatever follows, which leaves a printer that answers one codec and its `rtx` with no picture).
+A `201` answer that is refused is still `DELETE`d, and a token the gateway could not take is offered again after a
+quarter of its life. MediaMTX 1.21.3 has neither dialect.
+
 ## D218 - HTTP ingest: `POST /api/stream.ts?dst=` and `POST /api/stream?dst=` feed an existing stream through the core's ingest registry, opt-in, one publisher a stream, bounded (F14 TSOUT3, 2026-12-27)
 
 **What the references do, measured on 2026-12-27 on the reference binaries.** go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `inputMpegTS`, `internal/http/http.go`
@@ -12751,6 +12761,18 @@ has no login page and no session: a browser's Basic prompt, one credential per
 request, every route the `api` action (measured in F20's plan, section 2). Both
 let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
 
+**Amended by the review (2026-12-30).** The row's checks were not enough:
+with `read` on every stream a principal made the server open any source named
+in `src` (go2rtc's `GetOrPatch`); `except: [cam2]` was passed by a link to the
+server's own RTSP and by the listings that are not filtered (`""` is in no
+`except` list); a permission limited to `hls` got a WebRTC session over
+`/api/ws`; a viewer's microphone and `POST /api/streams?dst=` asked no `talk`.
+Each was shown by a test that failed (`crates/api/tests/authz_sources.rs`).
+Now `GetOrPatch` needs `streams` on the name it sets and `read` on the stream
+a link names; a request naming no stream needs a permission on every stream
+(`Scope::everywhere`); the socket asks each message by its protocol; two-way
+audio needs `talk`.
+
 **Not done here.** The failed-login limiter of D58 is not yet the contract's
 failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
 table is shared across protocols when A4 does); the `Authorization` header of
@@ -12824,6 +12846,11 @@ the service writes that is not what its type says is skipped rather than fatal b
 for it); and a candidate before the answer is held because the service interleaves the two, which go2rtc's client does not survive.
 The client id from the signed URL is accepted because a viewer URL cannot connect without `X-Amz-ClientId`: asking for it twice only invites
 a mismatch, and when both are written the fragment wins. `PeerError::Auth` carries no text, so the hint that a URL expires is a log line.
+
+**Review, 2026-12-31.** A `webrtc:` source holds 16 KiB, not 4096 bytes (`MAX_WEBRTC_SPEC_LEN`): a viewer URL signed with a
+temporary credential plus the service's TURN list passes 4096 and go2rtc takes any length; `#client_id` holds the 256 characters Amazon
+allows; the address a dialect is handed is redacted as a `webrtc:` one, so its signature and session token no longer show in a `Debug`;
+and both transports' `Authorization` is composed in one place (`source/http.rs`).
 
 **Not done.** Signing the URL, calling `DescribeSignalingChannel`, `GetSignalingChannelEndpoint` and `GetIceServerConfig` and re-signing on a `403`
 are WS4. The service's `RECONNECT_ICE_SERVER` is ignored. Nothing was run on AWS.
@@ -13072,6 +13099,11 @@ picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with t
 for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
+
+**Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
+than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
+it add that engine's device nodes and the driver's read paths (`hardware/access.rs`), and nothing else changes for any
+other FFmpeg.
 
 ## D230 - A Home Assistant camera is read over WebRTC by the current protocol, with the offer sent whole at once, trickle both ways and Home Assistant's own ICE servers read (N-HASS HASAPI3, 2026-12-28)
 
@@ -14232,3 +14264,103 @@ the offer's first line is left accepted: the candidates are written under it.
 
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
+
+## D258 - The window of a live HLS source: segments and parts by number, restarts, delta updates and the reload query (N-HLS-SRC HSPL3, 2026-12-30)
+
+- **What the references do**. go2rtc 1.9.15 (`pkg/hls/reader.go`) reads no
+  Low-Latency tag, reloads once a second and finds its place by a byte search
+  for the last URI it read: a URI that repeats, or a token that changes on each
+  reload, loses it. MediaMTX 1.21.3's HLS source, measured on 2026-12-30
+  against its own Low-Latency output through a logging proxy (136 requests in
+  20 s for a picture and a sound): it asks the preload-hint part and reloads each
+  media playlist with `_HLS_skip=YES`, and never names `_HLS_msn` or
+  `_HLS_part`.
+- **Identity**: a segment is its media sequence number, a part is that and its
+  place in the segment. The URI is never an identity: MediaMTX 1.21.3 lists
+  `gap.mp4` six times in the first playlist after a start.
+- **Restart** (`Event::Reset`): the end of the playlist goes back and what is
+  listed is not what was held; or the same numbers carry program dates further
+  apart than the target duration (counted forward from the last written one);
+  or every overlapping name changed and some duration did (a token in a path
+  keeps the name and the duration: no reset). An older copy that agrees with
+  what is held (a cache) is ignored (`stale`) twice; the third is a restart.
+- **Missed**: a playlist that begins past what was held says how many segments
+  left unseen. A discontinuity sequence number that rose without its tag is a
+  discontinuity at the next segment.
+- **Delta updates**: the skipped segments, their map, keys and bitrate come
+  from what is held, and date ranges are merged by id. A delta that skips what
+  is not held, or leaves a byte-range offset to a skipped segment, changes
+  nothing and is refused (`CannotCover`, `DeltaRange`): the engine reloads in
+  full. `_HLS_skip` is asked only while the copy held is younger than half of
+  `CAN-SKIP-UNTIL` (RFC 8216bis); MediaMTX asks it always.
+- **The next reload**: `CAN-BLOCK-RELOAD=YES` is used as RFC 8216bis describes
+  it (`_HLS_msn`, `_HLS_part`: the part not yet listed; segment `MSN+1`, part 0,
+  once the open segment has no room for another part), and the preload hint is
+  exposed to the engine, which may request it as MediaMTX does (HSEN5).
+- **The live edge**: `HOLD-BACK`, else three target durations; with parts
+  `PART-HOLD-BACK`, else three part targets. The join point is the newest
+  independent part (or segment start) at least that far from the end; a gap is
+  never one.
+- **Bounds**: a window holds what the playlist lists, at most 100 000 segments
+  and 100 000 parts; a media sequence number above `u64::MAX / 2` is refused, so
+  numbers never repeat.
+- **Proof**: traces polled every 100 ms from MediaMTX 1.21.3 (Low-Latency fMP4
+  with its delta updates, MPEG-TS, both across a restart of the server), oxrtc's
+  own Low-Latency session, go2rtc 1.9.15 and FFmpeg 8.0.1's event playlist
+  (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
+  every listed segment and part comes exactly once, from any split of a trace
+  into reloads, and the delta updates give what the full playlists give.
+
+## D263 - MediaMTX's `curl` and `wget` hook lines are sent as web requests, never run (F23 HKB3, 2026-12-30)
+
+MediaMTX 1.21.3 runs the value of a `runOn*` key: `shellquote.Split`, `os.Expand` on each word,
+`exec` (`internal/externalcmd`); its documentation's samples are `curl` lines, one process per
+event, no timeout, no retry. go2rtc 1.9.15 has no hook. Measured on the binary: `runOnRead: curl
+-s "http://h/hook?path=$MTX_PATH&type=$MTX_READER_TYPE&id=$MTX_READER_ID"` on an FFmpeg RTSP
+reader sends `GET /hook?path=cam1&type=rtspSession&id=<uuid>`.
+
+Decision: oxrtc reads such a line as MediaMTX does and sends the request it describes
+(`hooks.streams.<name>.on_*`, and `oxrtc_hooks::translate::translate_command` for an importer).
+A fixed list of options is carried over (`docs/HOOKS.md`); everything else is refused at load with
+the reason and no argument, because an option silently dropped would change what is sent or how.
+An empty line is a hook not set. No program is started, so there is no shell to abuse and no
+process per event.
+
+Same or better: a migrated line sends the same method, address, headers and data (compared with
+the real `curl` on nine lines and with MediaMTX itself, `crates/hooks/tests/translate_real.rs`),
+and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a line that starts
+a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
+is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
+
+## D266 - `crates/wsd` reads and writes WS-Discovery through `oxrtc-onvif` only (F18 OVD3 review, 2026-12-31)
+
+`crates/wsd` carried a second reader, writer and matcher of its own (1,060 lines, a text scanner that
+answered a `Probe` written inside an XML comment), written before the typed messages of D236. They are
+removed. What the move decides:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| Answer to a WS-Discovery 1.1 `Probe` | never answers (no 3702 socket, measured in D164) | no WS-Discovery | written in 1.0 (2005/04), which a 1.1 client does not read | in the dialect and SOAP version asked |
+| A match that relates to no `Probe` of ours | kept when its text contains `onvif` | - | merged when `Hello`s were listened for | never merged: only a `Hello` comes unasked |
+| Addresses of a found camera | the `XAddrs` string as one URL, `http://0.0.0.0` repaired | - | as written, `0.0.0.0` repaired | ranked, unusable hosts replaced by the sender's or dropped (`xaddrs_from`) |
+| A `Device` type whose prefix is never declared | any text with `onvif` passes | - | refused | refused: only `tds:Device` (declared or not) counts, a bare name in no namespace does not |
+
+## D264 - A pulled picture that is arriving is waited for before the track list is announced (2026-12-31)
+
+F29 WQ3 review, of the defect WQ2's pass found and left open: a viewer that attached to a camera
+pulled cold, about 2 s after the pull connected, never got a picture for its whole session when the
+camera's group of pictures was 4.8 s. A pulled H.264 or H.265 line is a track once its first
+keyframe has shown its parameter sets; after `webrtc.pull_tracks_timeout_ms` (2 s) the list went out
+with the sound alone, and a reader takes the kinds of the first list only (`crates/core/src/select.rs`:
+a source whose list has no video offers none). go2rtc 1.9.15 and MediaMTX 1.21.3 serve the same
+camera to the same viewer (WQ2's smoke runs): neither needs a keyframe to have a video track.
+
+A video line that has delivered units but no parameter sets is now waited for 8 s
+(`PICTURE_WAIT`, or `pull_tracks_timeout_ms` when that is longer), inside the 29 s a WHEP offer
+waits; a line that delivers nothing still costs the 2 s only. What waits is bounded as before, the
+oldest sound making room so that the keyframe the list waited for is not the unit refused. Sound
+alone therefore starts up to 6 s later on a camera whose picture never shows a keyframe.
+
+Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
+bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
+core's selection and is in the ROADMAP.
