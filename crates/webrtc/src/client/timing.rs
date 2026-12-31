@@ -21,6 +21,8 @@
 
 use std::time::{Duration, SystemTime};
 
+use str0m::rtp::rtcp::SenderInfo;
+
 /// A step of RTP time past which the line is taken to have restarted.
 pub(crate) const JUMP: Duration = Duration::from_secs(10);
 /// The most a sender report may move a line from its arrival-based dates.
@@ -122,6 +124,18 @@ pub(crate) struct Reference {
 pub(crate) struct Report {
     pub(crate) ntp: SystemTime,
     pub(crate) rtp: u32,
+}
+
+impl Report {
+    /// The report str0m read, or none from a sender that had sent nothing on the line yet: its RTP time stands
+    /// for no unit (str0m and pion write such reports, dated from 0), and taken as the session's reference it
+    /// would move every line by hundreds of milliseconds, a tenth of the time at a time.
+    pub(crate) fn read(info: &SenderInfo) -> Option<Self> {
+        (info.sender_packet_count > 0).then(|| Self {
+            ntp: info.ntp_time,
+            rtp: u32::try_from(info.rtp_time.numer() & u64::from(u32::MAX)).unwrap_or(0),
+        })
+    }
 }
 
 impl Reference {

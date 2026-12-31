@@ -59,7 +59,8 @@ async fn the_listing_shows_the_publisher_its_picture_its_rate_and_its_lines() {
     let server = whip_server(PublishConfig::default(), 4).await;
     assert!(server.publishers().is_empty());
     let client = publish(&server, &ingest, "cam").await.unwrap();
-    assert_eq!(listed(&server).state, PublisherState::Connecting);
+    // Connecting or already connected, by how fast the two found each other; no picture was sent yet.
+    assert_ne!(listed(&server).state, PublisherState::Publishing);
     client.send(camera_units(5).await).await;
     // The listing is refreshed once a second, by str0m's statistics event.
     assert!(
@@ -231,14 +232,21 @@ async fn the_sender_reports_put_sound_and_picture_where_they_were_captured() {
     let mut clocks: Vec<(MediaKind, i64)> = Vec::new();
     // Per line: a date minus its index times the unit's step is the line's offset on the timeline; what
     // matters is how it moves between the start and the end, which does not depend on the unit each began at.
+    // The index follows the dates, so that a unit a loaded machine lost is a hole and not a move.
     let (mut video, mut audio): (Vec<i64>, Vec<i64>) = (Vec::new(), Vec::new());
+    let mut at: [Option<(i64, i64)>; 2] = [None, None];
+    let mut offset = |line: usize, date: i64, step: i64| {
+        let index = at[line].map_or(0, |(index, last)| index + ((date - last + step / 2) / step).max(1));
+        at[line] = Some((index, date));
+        date - index * step
+    };
     while video.len() < 240 || audio.len() < 480 {
         let Ok(Some(event)) = tokio::time::timeout(WAIT, sub.recv()).await.map(Result::ok) else { break };
         match event {
             Event::Tracks(list) => clocks = list.iter().map(|t| (t.kind, i64::from(t.clock_rate))).collect(),
             Event::Frame { track, frame } => match clocks.get(track) {
-                Some((MediaKind::Video, rate)) => video.push(frame.pts * 1000 / rate - video.len() as i64 * 40),
-                Some((MediaKind::Audio, rate)) => audio.push(frame.pts * 1000 / rate - audio.len() as i64 * 20),
+                Some((MediaKind::Video, rate)) => video.push(offset(0, frame.pts * 1000 / rate, 40)),
+                Some((MediaKind::Audio, rate)) => audio.push(offset(1, frame.pts * 1000 / rate, 20)),
                 _ => {}
             },
             _ => {}
