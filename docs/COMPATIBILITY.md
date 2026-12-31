@@ -945,7 +945,7 @@ real engine, an FFmpeg camera, 60 pictures decoded by FFmpeg with `-xerror`;
 | trickle `PATCH` | with the `ETag`; an answer without one fails | none | with the `ETag`; none given, no trickle; 64 at most; `405` and `501` end it |
 | `DELETE` of the session | on close, bounded | none; lives with the peer connection | on close and when the run fails after the `POST` |
 | credentials | bearer only (`whepBearerToken`) | the address's user and password | bearer (`#token`), Basic from the address, any `#header=` |
-| redirects | Go's, ten, anywhere | Go's, ten, anywhere | three, on the host written; `#redirect=any` leaves it without the credentials |
+| redirects | Go's, ten, anywhere | Go's, ten, anywhere | three, on the host written; `#redirect=any` leaves it without the credentials, which the session resource of that host does not get either |
 | the certificate | verified; `sourceFingerprint` pins | verified | verified; `#fingerprint=` pins; `#insecure` skips |
 
 oxrtc is the same or stricter where the others follow a server's word
@@ -956,8 +956,8 @@ is plainly an SDP.
 
 | What | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc |
 |---|---|---|---|
-| Creality printer (`#format=creality`) | not read: an `http://` source is an HLS source | base64 JSON offer, `plain/text`, answer repaired by dropping the first codec and every `x-google` line | the same envelope; the answer also read as JSON or bare SDP, padded or not; repaired in the first media section only and counted; never empties an `m=` line; no media section is an error where go2rtc panics |
-| Milestone XProtect (`#format=milestone`) | not read: `invalid source` | login, session, answer by `PATCH`; the token is used once | the same; the token is renewed and given to the session, a `401` is one new login, candidates are exchanged through `/IceCandidates`, the session is `DELETE`d on close |
+| Creality printer (`#format=creality`) | not read: an `http://` source is an HLS source | base64 JSON offer, `plain/text`, answer repaired by dropping the first codec and every `x-google` line | the same envelope; the answer also read as JSON or bare SDP, padded or not; repaired in the first media section only and counted; never empties an `m=` line, and keeps the first codec when only its `rtx`, `red` or FEC formats follow it; no media section is an error where go2rtc panics |
+| Milestone XProtect (`#format=milestone`) | not read: `invalid source` | login, session, answer by `PATCH`; the token is used once | the same; `httpx://` taken as go2rtc's client takes it; the certificate is verified for `https://` (`#insecure` or `#fingerprint=`); no `#redirect=any`; the token is renewed and given to the session (tried again after a quarter of its life, at most 30 s, when the gateway did not take it), a `401` is one new login, candidates are exchanged through `/IceCandidates`, the session is `DELETE`d on close |
 | playback | - | `#playbackTime`, `#skipGaps`, `#speed` (any number) | the same fields; `#playbackTime` must be ISO 8601 with a zone, `#speed` above 0 and at most 32 (the sample's bound), both need a `#playbackTime` |
 | credentials | - | `#username`, `#password` | the same, percent-decoded; the user and password in the address, `#token` and an `Authorization` `#header` are refused (the dialect logs in itself) |
 | the camera and device fields | - | `cameraId` | `cameraId` and `deviceId` (Milestone's current sample) together |
@@ -1007,6 +1007,8 @@ exchange the ways the service is known to. The owner may run it once on his own 
 | the socket | closed when the connection is up | stays 5 s more |
 | an expired URL | the upgrade fails, the error is the dialer's, with the URL | `authentication refused`, never the URL; the log says a signed URL expires |
 | the signed URL in logs and listings | printed (`prod.URL = rawURL`) | `X-Amz-Signature`, `X-Amz-Credential` and `X-Amz-Security-Token` are redacted everywhere |
+| the source's length | any | a `webrtc:` source holds 16 KiB (other schemes 4096 bytes): a signed URL with a session token and the service's TURN servers passes 4096; `#client_id` holds Amazon's 256 characters |
+| `format_name` in the listing | `webrtc/kinesis` | `webrtc` (not yet named per dialect) |
 
 ### A page's microphone (M6 F12B1, D68)
 

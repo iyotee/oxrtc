@@ -7,13 +7,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, LocalCandidate, LocalCandidates, MAX_CANDIDATES_PER_SESSION};
+use oxrtc_core::{CancellationToken, LocalCandidate, LocalCandidates, MAX_CANDIDATES_PER_SESSION, PeerError};
 use tokio::time::{Instant, sleep_until, timeout};
 use tracing::debug;
 
 use super::dialect::{CLOSE_BOUND, DialectSession};
 use super::milestone_api::{Api, Verb};
 use super::milestone_wire::{CANDIDATES_PATH, candidate_post, parse_candidates, token_patch};
+use super::whep_wire::refusal;
 
 /// How often the gateway is asked for the server's candidates.
 pub const POLL_EVERY: Duration = Duration::from_millis(250);
@@ -76,10 +77,15 @@ impl Drop for Unfinished {
     }
 }
 
-/// Replaces the token before it ends and gives the session the new one.
+/// Replaces the token before it ends and gives the session the new one. A
+/// renewal the gateway or the network did not take (no answer, `429`, `5xx`)
+/// is tried again after [`Api::retry_after`]; one the gateway refuses waits
+/// for the next renewal, so that a gateway with no such `PATCH` is not logged
+/// into over and over.
 pub async fn keep_token(remote: Arc<Remote>, stop: CancellationToken) {
+    let mut retry = None;
     loop {
-        let due = remote.api.renew_at().unwrap_or_else(|| Instant::now() + RENEW_RETRY);
+        let due = retry.take().or_else(|| remote.api.renew_at()).unwrap_or_else(|| Instant::now() + RENEW_RETRY);
         tokio::select! {
             () = stop.cancelled() => return,
             () = sleep_until(due) => {}
@@ -90,17 +96,12 @@ pub async fn keep_token(remote: Arc<Remote>, stop: CancellationToken) {
                 .api
                 .call(Verb::Patch, &remote.path(), Some(&token_patch(&token)), "the renewal of the token")
                 .await?;
-            if response.status / 100 == 2 {
-                Ok(())
-            } else {
-                Err(super::whep_wire::refusal(response.status, "the renewal of the token"))
-            }
+            if response.status / 100 == 2 { Ok(()) } else { Err(refusal(response.status, "the renewal of the token")) }
         };
         if let Err(error) = renewed.await {
-            debug!(%error, "the token of the session could not be renewed; trying again soon");
-            tokio::select! {
-                () = stop.cancelled() => return,
-                () = tokio::time::sleep(RENEW_RETRY) => {}
+            debug!(%error, "the token of the session could not be renewed");
+            if matches!(error, PeerError::Unreachable(_) | PeerError::Busy(_)) {
+                retry = Some(Instant::now() + remote.api.retry_after());
             }
         }
     }
