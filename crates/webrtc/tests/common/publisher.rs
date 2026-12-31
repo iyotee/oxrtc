@@ -252,7 +252,7 @@ async fn drive(
             if next.due > Instant::now() {
                 break;
             }
-            let Some(Scheduled { unit, .. }) = queue.pop_front() else { break };
+            let Some(Scheduled { unit, due }) = queue.pop_front() else { break };
             let Some(mid) = mids.get(unit.line).copied() else { continue };
             let pt =
                 rtc.writer(mid).and_then(|w| w.payload_params().find(|p| p.spec().codec == unit.codec).map(|p| p.pt()));
@@ -265,7 +265,8 @@ async fn drive(
                     Frequency::EIGHT_KHZ
                 };
                 let lag = Duration::from_millis(seen.lag_ms.get(unit.line).map_or(0, |ms| ms.load(Ordering::Relaxed)));
-                let captured = Instant::now().checked_sub(lag).unwrap_or_else(Instant::now);
+                // When it was due, not when a loaded machine came to send it: a camera dates what it saw.
+                let captured = due.checked_sub(lag).unwrap_or(due);
                 let _ = writer.write(pt, captured, MediaTime::new(unit.time, freq), unit.data);
             }
         }

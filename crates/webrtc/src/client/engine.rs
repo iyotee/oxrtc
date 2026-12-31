@@ -352,10 +352,7 @@ impl Engine {
             at: data.network_time,
             contiguous: data.contiguous,
             keyframe: data.is_keyframe(),
-            sender: data.last_sender_info.as_ref().map(|info| Report {
-                ntp: info.ntp_time,
-                rtp: u32::try_from(info.rtp_time.numer() & u64::from(u32::MAX)).unwrap_or(0),
-            }),
+            sender: data.last_sender_info.as_ref().and_then(Report::read),
             data: &data.data,
         };
         self.reception.clock(data.mid, unit.clock_rate);

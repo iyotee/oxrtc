@@ -66,7 +66,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"requests in flight at once, every endpoint together"##,
+        summary: r##"requests in flight at once, every endpoint together, shared between them so that a hung receiver holds only its own"##,
     },
     Key {
         path: r##"hooks.allow_self"##,

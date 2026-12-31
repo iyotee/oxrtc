@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::message::build_probe;
+use crate::test_support::build_probe;
 
 /// Cases per property: 1000 in `cargo test`, more for a soak run with
 /// `OXRTC_PROPTEST_CASES=200000` (see `fuzz/README.md`).

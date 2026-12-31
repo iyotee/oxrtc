@@ -32,7 +32,9 @@ async fn main() -> ExitCode {
     match Probe::run(&spec).await {
         Ok(devices) => {
             for d in &devices {
-                println!("{}\t{}\t{}", d.endpoint.as_deref().unwrap_or("-"), d.xaddrs.join(" "), d.scopes.join(" "));
+                let device = &d.device;
+                let endpoint = Some(device.endpoint.as_str()).filter(|e| !e.is_empty()).unwrap_or("-");
+                println!("{endpoint}\t{}\t{}", device.xaddrs.join(" "), device.scopes.join(" "));
             }
             eprintln!("{} device(s)", devices.len());
             ExitCode::SUCCESS

@@ -24,8 +24,7 @@ fn host() -> Vec<LocalAddr> {
 
 #[test]
 fn a_device_with_no_types_is_a_network_video_transmitter() {
-    let types: Vec<String> = entry("0.0.0.0").advertised_types().iter().map(DeviceType::text).collect();
-    assert_eq!(types, ["dn:NetworkVideoTransmitter", "tds:Device"]);
+    assert_eq!(entry("0.0.0.0").advertised_types(), onvif_types());
 }
 
 #[test]
