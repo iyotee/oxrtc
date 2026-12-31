@@ -1,0 +1,19 @@
+id: HS01
+title: HLS as a source - a live MPEG-TS origin, one WebRTC viewer
+measures: [cpu, rss, first_frame, latency]
+status: ready
+notes: >
+  One 1080p H.264 and AAC camera at 25 frames a second, packaged by FFmpeg at real time into 2 s MPEG-TS
+  segments with a window of 6, served by the bench's own origin (bench/hls_src/origin.py). The source starts
+  when the viewer asks (MediaMTX: sourceOnDemand), so the first frame is a cold one; `mediamtx_always` is the
+  same MediaMTX with its source connected all along. Contenders: go2rtc (its own reader) and go2rtc_ffmpeg
+  (`ffmpeg:...#video=copy`, its README's advice), mediamtx, mediamtx_always, oxrtc and oxrtc_ffmpeg.
+  Latency is from the frame code against the emitter's clock, read off the camera server from the same
+  FFmpeg that packages the segments.
+duration_s: 120
+cameras:
+  count: 1
+  origin: {kind: hls, segment: mpegts, segment_s: 2, window: 6}
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: aac}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

@@ -202,6 +202,10 @@ class Mediamtx(Server):
             }
         return paths
 
+    @classmethod
+    def hls_unsupported(cls, spec: dict) -> str | None:
+        return None  # its HLS source (gohlslib) is tried on every origin: what it cannot read is the run's own result
+
     def paths(self, wants: set[str]) -> dict[str, dict]:
         if self.layout in ("real", "openivr"):
             return self.real_paths()
@@ -215,7 +219,7 @@ class Mediamtx(Server):
                     # A recorded path keeps its source open (F19B2): MediaMTX's recorder is not a reader, and
                     # a source started on demand would never start for it - recording on demand records nothing.
                     paths[name] = {"source": url, "sourceOnDemand": not self.record,
-                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"}),
+                                   **({} if url.startswith(("whep", "http")) else {"rtspTransport": "tcp"}),
                                    # the camera's own stream only, as every contender records it (the substream is
                                    # a second, smaller copy of the same picture: not what the FFmpeg writer takes)
                                    **({"record": False} if self.record and name != copy else {})}

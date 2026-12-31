@@ -351,6 +351,11 @@ impl Mux {
                 Some(RtpTarget::Punch) => {
                     self.counters.punches.fetch_add(1, Ordering::Relaxed);
                 }
+                // A datagram that filled the buffer was cut by the system:
+                // what is left of it is no packet.
+                Some(RtpTarget::Media(_)) if data.len() >= READ_BUFFER => {
+                    self.counters.published_malformed.fetch_add(1, Ordering::Relaxed);
+                }
                 Some(RtpTarget::Media(track)) => {
                     let counter = match track.rtp(data, std::time::Instant::now()) {
                         inbound::Taking::Queued => &self.counters.published,

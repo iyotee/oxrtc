@@ -251,10 +251,21 @@ impl Reader {
         let mux = shared.udp.as_ref().filter(|mux| mux.serves(ip));
         let running: &[LowerTransport] =
             if mux.is_some() { &[LowerTransport::Tcp, LowerTransport::Udp] } else { &[LowerTransport::Tcp] };
-        let Some(offer) = transport::choose_among(&offers, &shared.config.transports, running, Role::Reader) else {
+        let Some(offer) = transport::choose_among(
+            &offers,
+            &transport::listed_for(&shared.config.transports, ip),
+            running,
+            Role::Reader,
+        ) else {
             return fail(StatusCode::UnsupportedTransport);
         };
         let over_udp = offer.lower == Some(LowerTransport::Udp);
+        // The sender's destinations are taken at PLAY: a track set up over
+        // UDP after it would be answered and never sent (gortsplib refuses
+        // any SETUP then).
+        if over_udp && self.playing {
+            return fail(StatusCode::MethodNotValidInThisState);
+        }
         // A session's tracks travel the same way (gortsplib refuses a mix).
         if self.over_udp.is_some_and(|first| first != over_udp) {
             return fail(StatusCode::BadRequest);
@@ -292,10 +303,14 @@ impl Reader {
             .with_max_payload(max_payload);
         let header = match (over_udp, mux, offer.client_ports) {
             (true, Some(mux), Some(client_ports)) => {
-                let leg = self.udp.get_or_insert_with(|| UdpLeg::new(mux.clone()));
+                let mut leg = self.udp.take().unwrap_or_else(|| UdpLeg::new(mux.clone()));
                 // The datagrams go to the address of this connection, whatever
                 // a `destination=` says: the offer's address is never read.
-                if let Err(status) = leg.setup(ip, client_ports, &packetizer, channels) {
+                let set = leg.setup(ip, client_ports, &packetizer, channels);
+                // A leg with nothing registered is dropped: a session that
+                // turns to TCP after a refusal must not send into it.
+                self.udp = Some(leg).filter(|leg| !leg.is_empty());
+                if let Err(status) = set {
                     return fail(status);
                 }
                 transport::udp_answer(client_ports, mux.ports(), packetizer.ssrc())

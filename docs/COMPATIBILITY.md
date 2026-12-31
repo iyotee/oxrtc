@@ -451,9 +451,8 @@ sound, a browser with no `setCodecPreferences` served by a reorder of its own of
 a wake lock and a dial-again when a phone shows the page again, and a self-test of
 the browser to copy that names no device. Neither go2rtc's `webrtc.html` nor
 MediaMTX's publish page does any of these.
-Not done here: the page speaks WHIP to the endpoint of the server that serves
-it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
-is the one `POST /api/webrtc?dst=` gives today).
+The page speaks WHIP to `POST /api/webrtc?dst=` of the server that serves it
+(below).
 
 ## RTSP server (`rtsp.listen`)
 
@@ -549,6 +548,9 @@ is the one `POST /api/webrtc?dst=` gives today).
   answered `RTP/AVP;unicast;client_port=a-b;server_port=c-d;mode=record` (go2rtc `461`; MediaMTX `200` without `mode=`),
   needs `udp` in `rtsp.transports` and `rtsp.udp_listen` bound, takes datagrams only from the connection's address and
   the announced port, reports to the publisher every 5 s (MediaMTX 10 s) and ends it after 10 s without a datagram.
+  A publisher's RTCP goodbye ends the publication once every track set up over UDP has said it (MediaMTX ignores it).
+  A `SETUP` over UDP after `PLAY` is `455` (MediaMTX `400`). A peer on loopback may use TCP even when `rtsp.transports`
+  does not list it (MediaMTX `461`): the server's own FFmpeg does (D267).
 - **What publishers write in an `ANNOUNCE`** (F13P3, D233). The SDP is put right before it is read
   (`oxrtc_depacketize::sdp_repair`): a repeated `s=`, a `c=` that cannot be read, a missing `o=` or `t=`, a line
   that is no `x=value`, a `b=` that is text, bare line feeds, a media port that is no number. The first of each
@@ -2476,8 +2478,8 @@ order (the answer's order, not the offer's: Edge 158 offers VP8 first, publishes
 MediaMTX 1.21.3, which answer as described in D179; Edge against oxrtc's answer is the ignored test `whip_edge`,
 not written yet). A line that sends and receives is answered `recvonly`. Lines that only receive, or that send
 nothing oxrtc receives, are refused in the answer (port 0); an offer with no usable line is refused with the codec lists
-of both sides (go2rtc's `codecs not matched` form). The HTTP routes that carry the offer are WHIPR1's and are not wired
-yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
+of both sides (go2rtc's `codecs not matched` form). The offer comes over HTTP (below, and MediaMTX's `/<name>/whip`)
+or `/api/ws?dst=`. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
 `webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
 go2rtc and MediaMTX cap none of them.
 
@@ -2488,6 +2490,24 @@ description's ceiling sends no more than the server takes; MediaMTX 1.21.3 write
 `goog-remb` is not (this side sends no estimate). A keyframe whose SPS or PPS differ from the track's re-announces the
 track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
 MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
+
+## go2rtc's WHIP: `POST /api/webrtc?dst=` (F11, D268)
+
+Measured on go2rtc 1.9.15 (`streams: {cam:}`, curl); oxrtc's answers are held by
+`crates/api/tests/mediamtx_paths/go2rtc_whip.rs`.
+
+| Request | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `POST ?dst=<name>`, any `Content-Type` | `201`, `application/sdp`, `Location: webrtc?id=<base36>` | `201`, `application/sdp`, `Location: /api/webrtc/<id>`, `Accept-Patch`; a JSON offer is also taken (`200`) |
+| unknown `dst` | `404 stream not found` | the same |
+| a body that is no SDP | `500` the parser's reason | `400` the parser's reason |
+| neither `src` nor `dst` | `400`, empty | `400 src is required` |
+| `OPTIONS` | `204` | `204`, `Allow` |
+| `DELETE ?id=` | `200`; unknown `404`; none `400` | the same |
+| `GET`, `PUT` | `405` | `405` |
+| `PATCH ?dst=` | `405` | `405`; candidates go to `/api/webrtc/<id>` |
+| a second publisher of the stream | accepted, both listed | replaces the first, or `409` (D80) |
+| `POST ?src=<name>` with an offer that only sends | registered as a producer | **not done**: read as a viewer's offer, refused; `dst=` publishes |
 
 ## MediaMTX's WebRTC URL layout: `/<name>/whip`, `/whep`, `/publish` (F11 WHIPR3, D224)
 
@@ -2501,7 +2521,7 @@ Measured on MediaMTX 1.21.3 (`webrtcAddress`, `all_others` path, curl) against o
 | `POST` with an SDP that does not parse | `400` the parser's reason (`sdp: syntax error at pos 1: "a"`) | `400` the engine's reason | the words are each engine's |
 | `POST` with an SDP with no usable media | `406 no valid tracks found` | `406` with the codec lists of both sides (`/whip`), `400 streams: codecs not matched` (`/whep`) | oxrtc's answers are go2rtc's (D43) |
 | `POST /whep` of a path nobody publishes | `404 no stream is available on path 'cam'` | `404 stream not found` | there is no path to make up |
-| `POST` | `201`, `Content-Type: application/sdp`, `ETag: *`, `ID: <uuid>`, `Accept-Patch`, `Location: /cam/whip/<uuid>`, `Link: <stun:...>; rel="ice-server"` | `201`, the same but `ID` and `Link` (the ICE servers of WHIP's specification are WHIPR1's, with the `client` flag that keeps a TURN password from a caller that did not ask), `Location: /cam/whip/<32 hex>` under `X-Forwarded-Prefix` and `api.base_path` | the id is the session resource of D23, 128 random bits |
+| `POST` | `201`, `Content-Type: application/sdp`, `ETag: *`, `ID: <uuid>`, `Accept-Patch`, `Location: /cam/whip/<uuid>`, `Link: <stun:...>; rel="ice-server"` | `201`, the same but `ID` and `Link` (the ICE servers of WHIP's specification are not sent yet: WHIPR1's, with the `client` flag that keeps a TURN password from a caller that did not ask), `Location: /cam/whip/<32 hex>` under `X-Forwarded-Prefix` and `api.base_path` | the id is the session resource of D23, 128 random bits |
 | `GET`, `PUT`, `HEAD`, `PATCH`, `DELETE` on `/whip`, `/whep` | `405 method not allowed` (JSON) | the same, with `Allow` | |
 | `DELETE`, `PATCH` on `/whip/<id>`, `/whep/<id>` | `400 invalid secret` for an id that is not a UUID, `404 session not found` for an unknown one; `OPTIONS`, `GET`, `POST` there `404` | `400 invalid secret` for an id that is not 32 hexadecimal digits, `404 session not found` for an unknown one; any other method `405`; `PATCH` needs `application/trickle-ice-sdpfrag` (`415`) | the id of an oxrtc session is not a UUID; a name segment that differs from the session's stream is **not** compared (the id is the capability, D23) |
 | `GET /<name>` | `302 Location: /cam/` for any name, the query kept | the same for a name that is a stream, under the proxy's prefix; `404 stream not found` otherwise | MediaMTX makes a path up (`all_others`) |

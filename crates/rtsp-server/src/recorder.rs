@@ -224,7 +224,12 @@ impl Recorder {
         let mux = shared.udp.as_ref().filter(|mux| mux.serves(ip));
         let running: &[LowerTransport] =
             if mux.is_some() { &[LowerTransport::Tcp, LowerTransport::Udp] } else { &[LowerTransport::Tcp] };
-        let Some(offer) = transport::choose_among(&offers, &shared.config.transports, running, Role::Publisher) else {
+        let Some(offer) = transport::choose_among(
+            &offers,
+            &transport::listed_for(&shared.config.transports, ip),
+            running,
+            Role::Publisher,
+        ) else {
             return fail(StatusCode::UnsupportedTransport);
         };
         let over_udp = offer.lower == Some(LowerTransport::Udp);
@@ -250,10 +255,14 @@ impl Recorder {
             .map(|c| (self.published.len(), c.announced.spec.clock_rate));
         let header = match (over_udp, mux, offer.client_ports) {
             (true, Some(mux), Some(client_ports)) => {
-                let leg = self.udp.get_or_insert_with(|| PublisherLeg::new(mux.clone()));
+                let mut leg = self.udp.take().unwrap_or_else(|| PublisherLeg::new(mux.clone()));
                 // The datagrams are believed from the address of this
                 // connection, whatever a `destination=` says.
-                if let Err(status) = leg.setup(ip, client_ports, carried_clock) {
+                let set = leg.setup(ip, client_ports, carried_clock);
+                // A leg with nothing registered is dropped: a publisher that
+                // turns to TCP after a refusal is not held to UDP's silence.
+                self.udp = Some(leg).filter(|leg| !leg.is_empty());
+                if let Err(status) = set {
                     return fail(status);
                 }
                 transport::udp_record_answer(client_ports, mux.ports())

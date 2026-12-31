@@ -14,7 +14,7 @@
 //! SSRC of the first one accepted: a host that cannot see the stream cannot
 //! guess the SSRC, so it cannot add to the publication.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -47,13 +47,20 @@ pub(crate) struct Uplink {
     epoch: Instant,
     /// Milliseconds after `epoch` of the last datagram taken; 0 for none yet.
     last_ms: AtomicU64,
-    /// Cancelled when the publisher says goodbye over RTCP.
+    /// Tracks that have not said goodbye.
+    live: AtomicUsize,
+    /// Cancelled when the publisher has said goodbye over RTCP on every track.
     pub(crate) bye: CancellationToken,
 }
 
 impl Uplink {
     pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self { epoch: Instant::now(), last_ms: AtomicU64::new(0), bye: CancellationToken::new() })
+        Arc::new(Self {
+            epoch: Instant::now(),
+            last_ms: AtomicU64::new(0),
+            live: AtomicUsize::new(0),
+            bye: CancellationToken::new(),
+        })
     }
 
     fn heard(&self, at: Instant) {
@@ -101,6 +108,8 @@ struct State {
     /// A sender report that came before any media, and the SSRC it names:
     /// believed once the stream's first packet carries that SSRC.
     early: Option<(u32, SenderInfo)>,
+    /// The stream said goodbye.
+    gone: bool,
 }
 
 /// One track of a publication that arrives over UDP.
@@ -131,8 +140,14 @@ impl TrackIn {
         tx: mpsc::Sender<Datagram>,
         clock_rate: std::num::NonZeroU32,
     ) -> Arc<Self> {
-        let state =
-            State { ssrc: None, reception: Reception::new(clock_rate, Instant::now()), sender: None, early: None };
+        uplink.live.fetch_add(1, Ordering::AcqRel);
+        let state = State {
+            ssrc: None,
+            reception: Reception::new(clock_rate, Instant::now()),
+            sender: None,
+            early: None,
+            gone: false,
+        };
         Arc::new(Self { uplink, track, tx, state: Mutex::new(state) })
     }
 
@@ -168,7 +183,8 @@ impl TrackIn {
 
     /// A datagram of the RTCP socket, already read: a sender report dates the
     /// stream and feeds the last-SR field of the next receiver report; a
-    /// goodbye of the stream's SSRC ends the publication.
+    /// goodbye is the stream's SSRC's, and when every track of the
+    /// publication has said it, the publication ends.
     pub(crate) fn rtcp(&self, packets: &[Packet], at: Instant) -> Taken {
         let mut taken = Taken::Foreign;
         let mut state = self.state();
@@ -186,7 +202,10 @@ impl TrackIn {
                     taken = Taken::Report;
                 }
                 Packet::Bye { sources } if state.ssrc.is_some_and(|ssrc| sources.contains(&ssrc)) => {
-                    self.uplink.bye.cancel();
+                    if !std::mem::replace(&mut state.gone, true) && self.uplink.live.fetch_sub(1, Ordering::AcqRel) == 1
+                    {
+                        self.uplink.bye.cancel();
+                    }
                     taken = Taken::Goodbye;
                 }
                 _ => {}
@@ -216,6 +235,16 @@ impl TrackIn {
     pub(crate) fn counts(&self) -> (u32, u32) {
         let state = self.state();
         (state.reception.received(), state.reception.expected())
+    }
+}
+
+/// A track that was never registered, or whose session is over, is not one
+/// the others wait for.
+impl Drop for TrackIn {
+    fn drop(&mut self) {
+        if !self.state().gone {
+            self.uplink.live.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
