@@ -152,6 +152,26 @@ async fn viewer_cycle(camera: &FakeCamera, stream: &std::sync::Arc<oxrtc_core::S
     waited
 }
 
+/// The first viewer of a source nothing used before, on a silent camera of its
+/// own, up to five times until one waited less than `none`; the shortest wait
+/// goes to `shortest`. Gives the last source, which has had its first viewer.
+async fn fresh_source(
+    none: Duration,
+    shortest: &mut Duration,
+) -> (FakeCamera, std::sync::Arc<oxrtc_core::Hub>, std::sync::Arc<oxrtc_core::Stream>) {
+    let mut tries = 0;
+    loop {
+        let camera = FakeCamera::start(Script::IgnoresTeardown).await;
+        let hub = common::hub(vec![]);
+        let stream = hub.upsert("cam", &[camera.url("", "#timeout=30")]).unwrap();
+        *shortest = (*shortest).min(viewer_cycle(&camera, &stream).await);
+        tries += 1;
+        if *shortest < none || tries == 5 {
+            return (camera, hub, stream);
+        }
+    }
+}
+
 /// A server that never answers TEARDOWN (go2rtc 1.9.15 while it plays) kept
 /// retina's attempt, and the connection, open for 5 s, and every next viewer
 /// waited all of `MAX_STALE_WAIT` for it (L03: 2.97 s against 2.49 s, R35).
@@ -161,21 +181,24 @@ async fn viewer_cycle(camera: &FakeCamera, stream: &std::sync::Arc<oxrtc_core::S
 /// others do not wait at all.
 #[tokio::test]
 async fn a_camera_that_never_answers_teardown_costs_the_short_wait_once() {
-    let camera = FakeCamera::start(Script::IgnoresTeardown).await;
-    let hub = common::hub(vec![]);
-    let stream = hub.upsert("cam", &[camera.url("", "#timeout=30")]).unwrap();
-    let nobody_before = viewer_cycle(&camera, &stream).await;
-    let first = viewer_cycle(&camera, &stream).await;
-    let second = viewer_cycle(&camera, &stream).await;
-    let third = viewer_cycle(&camera, &stream).await;
     // The waits are read by polling every 5 ms, beside a DESCRIBE on loopback.
+    // A busy machine adds to any of them (162 ms seen on a CI runner) and never
+    // takes away: a wait that is there is in the shortest of several too.
     let none = SILENT_STALE_WAIT / 2;
+    let mut nobody_before = Duration::MAX;
+    let (camera, _hub, stream) = fresh_source(none, &mut nobody_before).await;
     assert!(nobody_before < none, "a source with nothing before it waited {nobody_before:?}");
+    let first = viewer_cycle(&camera, &stream).await;
+    let mut later = Duration::MAX;
+    for _ in 0..5 {
+        later = later.min(viewer_cycle(&camera, &stream).await);
+        if later < none {
+            break;
+        }
+    }
     assert!(first >= SILENT_STALE_WAIT - Duration::from_millis(10), "the first waited only {first:?}");
     assert!(first < MAX_STALE_WAIT / 2, "the first waited {first:?} (short wait {SILENT_STALE_WAIT:?})");
-    for later in [second, third] {
-        assert!(later < none, "a later viewer of a silent camera waited {later:?}");
-    }
+    assert!(later < none, "every later viewer of a silent camera waited, {later:?} at least");
 }
 
 /// A camera that answers TEARDOWN ends the wait at once, whatever has been
