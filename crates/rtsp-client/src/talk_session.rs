@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
 use oxrtc_core::{CancellationToken, TalkError, TalkFormat, TalkLine, TalkOpen, TalkReceiver};
-use retina::client::{InitialTimestampPolicy, PlayOptions, Playing, Session, SetupOptions};
+use retina::client::{Described, InitialTimestampPolicy, PlayOptions, Playing, Session, SetupOptions};
 use retina::rtp::SendingPacket;
 use tokio::time::timeout;
 use tracing::debug;
@@ -25,8 +25,26 @@ const MAX_PAYLOAD: usize = 65_535 - 12;
 
 /// Opens the line: the camera has answered PLAY when this returns.
 pub(crate) async fn open(speaker: Arc<Speaker>, format: TalkFormat, open: TalkOpen) -> Result<TalkLine, TalkError> {
-    let mut session = speaker.describe().await?;
-    let Some((index, _)) = lines_of(session.streams()).into_iter().find(|(_, offered)| offered.same_sound(&format))
+    if let Some(session) = speaker.kept() {
+        match start(&speaker, session, &format).await {
+            Ok((playing, index)) => return Ok(line_of(speaker, playing, index, &format, open)),
+            // The camera closed it in the meantime: a session of the line's own.
+            Err(TalkError::Unreachable(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let session = speaker.describe().await?;
+    let (playing, index) = start(&speaker, session, &format).await?;
+    Ok(line_of(speaker, playing, index, &format, open))
+}
+
+/// SETUP of the sending stream in `format`, and PLAY.
+async fn start(
+    speaker: &Speaker,
+    mut session: Session<Described>,
+    format: &TalkFormat,
+) -> Result<(Session<Playing>, usize), TalkError> {
+    let Some((index, _)) = lines_of(session.streams()).into_iter().find(|(_, offered)| offered.same_sound(format))
     else {
         return Err(TalkError::NoSpeaker(format!("the camera no longer offers {format} on its speaker")));
     };
@@ -34,10 +52,21 @@ pub(crate) async fn open(speaker: Arc<Speaker>, format: TalkFormat, open: TalkOp
     let play = PlayOptions::default().initial_timestamp(InitialTimestampPolicy::Permissive);
     let playing = speaker.step("PLAY", session.play(play)).await?;
     speaker.gate.accepted();
+    Ok((playing, index))
+}
+
+/// The line of a session that plays, and the task that serves it.
+fn line_of(
+    speaker: Arc<Speaker>,
+    playing: Session<Playing>,
+    index: usize,
+    format: &TalkFormat,
+    open: TalkOpen,
+) -> TalkLine {
     let (line, receiver) = open.line();
     debug!(source = %speaker.label, %format, "speaker line open");
     tokio::spawn(run(speaker, playing, receiver, index, open.cancel));
-    Ok(line)
+    line
 }
 
 /// Sends what the line carries until it ends, whoever ends it.

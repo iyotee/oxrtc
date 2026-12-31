@@ -14,7 +14,9 @@ use common::speaker::{Pool, pcma, speaker_of};
 use common::speaker_camera::{Behaviour, Login, SpeakerCamera};
 use common::{hub, retry_error};
 use oxrtc_core::talk_testing::{conformance, eventually, frames};
-use oxrtc_core::{CancellationToken, Codec, ConsumerTag, Stream, TalkError, TalkFormat, TalkWant};
+use oxrtc_core::{
+    CancellationToken, Codec, ConsumerTag, Stream, TalkError, TalkFormat, TalkLimits, TalkOpen, TalkWant,
+};
 
 fn open(stream: &Arc<Stream>) -> impl std::future::Future<Output = Result<oxrtc_core::TalkHandle, TalkError>> {
     let stream = stream.clone();
@@ -49,7 +51,7 @@ async fn the_speaker_line_is_asked_for_by_the_feature_tag_and_alone_is_set_up() 
     assert!(eventually(Duration::from_secs(5), || camera.packets().len() == 3).await);
     let tag = |request: &str| header(request, "Require").map(str::to_owned);
     let describes = camera.requests("DESCRIBE");
-    assert_eq!(describes.len(), 2, "one to learn what the camera takes, one for the line: {describes:?}");
+    assert_eq!(describes.len(), 1, "the line goes on with the session that asked what the camera takes: {describes:?}");
     assert!(describes.iter().all(|d| tag(d).as_deref() == Some("www.onvif.org/ver20/backchannel")));
     let setups = camera.requests("SETUP");
     assert_eq!(setups.len(), 1, "the camera's video is not set up: {setups:?}");
@@ -194,14 +196,35 @@ async fn a_camera_that_never_answers_its_setup_is_waited_for_the_talk_timeout_an
 
 #[tokio::test]
 async fn the_speaker_never_disturbs_the_camera_s_reading_connection_count() {
-    // One probe and one line are two short connections of their own; nothing
+    // The question and the line that follows it are one connection; nothing
     // else is dialled, and no session stays open after the line.
     let camera = SpeakerCamera::start().await;
     let stream = stream_of(&camera.url("", ""));
     let handle = open(&stream).await.unwrap();
-    assert_eq!(camera.connections(), 2);
+    assert_eq!(camera.connections(), 1);
     drop(handle);
     assert!(eventually(Duration::from_secs(1), || camera.open() == 0).await);
+}
+
+#[tokio::test]
+async fn a_line_dials_again_when_the_question_s_session_is_gone() {
+    let camera = SpeakerCamera::start().await;
+    let (_hub, talker) = speaker_of(&camera.url("", ""));
+    let line = async || {
+        let open = TalkOpen::standalone(TalkLimits::default().queue, CancellationToken::new());
+        talker.open(pcma(), open).await.unwrap()
+    };
+    // The camera closed it in the meantime.
+    talker.formats(CancellationToken::new()).await.unwrap();
+    camera.hang_up();
+    let first = line().await;
+    assert_eq!((camera.connections(), camera.started()), (2, 1), "a session of the line's own");
+    // A question with no line behind it holds the camera a quarter of a second.
+    talker.formats(CancellationToken::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let _second = line().await;
+    assert_eq!((camera.connections(), camera.started()), (4, 2));
+    drop(first);
 }
 
 #[tokio::test]

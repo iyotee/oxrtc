@@ -7,7 +7,8 @@
 //! and every viewer sees the gap). [`RtspTalker`] answers the core's two
 //! questions: what the camera's backchannel takes (one DESCRIBE that asks for
 //! it) and a line in one of those formats (DESCRIBE, SETUP of the sending
-//! stream only, PLAY, then the frames the core queues, `talk_session.rs`).
+//! stream only, PLAY, then the frames the core queues, `talk_session.rs`). A
+//! line opened right after the question goes on with the question's session.
 //!
 //! The camera's own answers are the taxonomy of [`TalkError`]: a camera that
 //! does not know the feature (551) or has no speaker line is
@@ -17,7 +18,8 @@
 //! (`talk_gate.rs`); a camera past its session limit (453, 461) or in
 //! trouble (5xx) is [`TalkError::Busy`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use oxrtc_core::{
     BoxFuture, CancellationToken, Codec, CodecParams, G726Packing, SourceError, TalkError, TalkFormat, TalkLine,
@@ -41,6 +43,10 @@ pub(crate) const MAX_LINES: usize = 8;
 /// Longest `a=fmtp` value a line may carry and still be read.
 pub(crate) const MAX_FMTP_BYTES: usize = 512;
 
+/// How long the session of a question about the formats is kept for the line
+/// that usually follows it at once (`talk_open.rs` asks, then opens).
+pub(crate) const PROBE_KEPT: Duration = Duration::from_millis(250);
+
 /// Statuses a camera answers to a DESCRIBE that names a feature it does not
 /// know or a method it does not do: 551 is RFC 2326's own for it, the others
 /// are what the cameras that choke on `Require` say (go2rtc's files carry
@@ -62,6 +68,8 @@ pub(crate) struct Speaker {
     /// Tracks this speaker's torn-down sessions across lines.
     group: Arc<SessionGroup>,
     stale_wait: StaleWait,
+    /// The session of the last question about the formats, and its number.
+    probed: Mutex<(u64, Option<Session<Described>>)>,
 }
 
 impl RtspTalker {
@@ -92,6 +100,7 @@ impl Speaker {
             gate,
             group: Arc::new(SessionGroup::default()),
             stale_wait: StaleWait::default(),
+            probed: Mutex::default(),
         }
     }
 
@@ -101,6 +110,32 @@ impl Speaker {
             Some(connector) => options.connector(connector.clone()),
             None => options,
         }
+    }
+
+    /// Keeps a question's session for [`PROBE_KEPT`]. A server such as go2rtc
+    /// 1.9.15 has started its speaker for the question, and stops it a moment
+    /// after the connection closed: a line that dials again in between is
+    /// accepted and stays silent. Going on with the same session has no such
+    /// moment, and asks the camera once instead of twice.
+    fn keep(self: &Arc<Self>, session: Session<Described>) {
+        let number = {
+            let mut probed = self.probed.lock().unwrap_or_else(PoisonError::into_inner);
+            *probed = (probed.0.wrapping_add(1), Some(session));
+            probed.0
+        };
+        let speaker = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(PROBE_KEPT).await;
+            let mut probed = speaker.probed.lock().unwrap_or_else(PoisonError::into_inner);
+            if probed.0 == number {
+                probed.1 = None;
+            }
+        });
+    }
+
+    /// The session of a question asked a moment ago, for a line to go on with.
+    pub(crate) fn kept(&self) -> Option<Session<Described>> {
+        self.probed.lock().unwrap_or_else(PoisonError::into_inner).1.take()
     }
 
     /// The camera's DESCRIBE answer to a request for its backchannel.
@@ -140,7 +175,7 @@ impl Speaker {
 
     /// What the camera's backchannel takes, in the camera's order, limited to
     /// `#talk_format` when the source says one.
-    async fn probe(&self) -> Result<Vec<TalkFormat>, TalkError> {
+    async fn probe(self: &Arc<Self>) -> Result<Vec<TalkFormat>, TalkError> {
         let session = self.describe().await?;
         let lines = lines_of(session.streams());
         let formats: Vec<TalkFormat> = lines
@@ -154,6 +189,7 @@ impl Speaker {
                 None => "the camera has no speaker (no sendonly audio line in its answer)".to_owned(),
             }));
         }
+        self.keep(session);
         Ok(formats)
     }
 }
