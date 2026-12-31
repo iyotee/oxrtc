@@ -11,8 +11,10 @@
 //!   line has delivered (video: a keyframe that carries its sets) or
 //!   `tracks_gather` has passed since the first line did (MediaMTX's
 //!   `whepTrackGatherTimeout`, 2 s); a line that comes later is added to the
-//!   list. What arrives for a line before the list is announced waits, in
-//!   bounds ([`MAX_WAITING_FRAMES`], [`MAX_WAITING_BYTES`]).
+//!   list. A picture that is arriving is waited for longer ([`PICTURE_WAIT`]):
+//!   a reader never takes a kind its first list lacked. What arrives for a
+//!   line before the list is announced waits, in bounds
+//!   ([`MAX_WAITING_FRAMES`], [`MAX_WAITING_BYTES`]).
 //! - **Video starts at a keyframe**, and after any break in the sequence
 //!   numbers waits for the next: a consumer is never given a picture that
 //!   cannot be decoded. [`Pushed::keyframe_wanted`] says when to ask for one.
@@ -37,6 +39,12 @@ use super::timing::{Reference, Report, Timing};
 /// Media lines a session follows; a peer that negotiates more is refused at
 /// the SDP (see `offer.rs`), this is the bound of the table itself.
 pub(crate) const MAX_LINES: usize = 8;
+/// How long the list waits for a picture that is arriving but has not shown
+/// its parameter sets (its first keyframe may be a whole group of pictures
+/// away, and a camera server cannot always be asked for one). A reader never
+/// takes a kind its first list lacked, so a list of the sound alone would cost
+/// every early viewer the picture. Within the 29 s a WHEP offer waits.
+pub(crate) const PICTURE_WAIT: Duration = Duration::from_secs(8);
 /// Frames kept while the track list waits for the other lines.
 pub(crate) const MAX_WAITING_FRAMES: usize = 256;
 /// Bytes kept while the track list waits.
@@ -215,9 +223,16 @@ impl Publisher {
     /// still missing.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match (&self.first_ready, self.announced.is_empty()) {
-            (Some(first), true) => Some(*first + self.gather),
+            (Some(first), true) => Some(*first + self.gather_time()),
             _ => None,
         }
+    }
+
+    /// `tracks_gather`, or longer while a picture that is arriving has yet to
+    /// show its sets ([`PICTURE_WAIT`]).
+    fn gather_time(&self) -> Duration {
+        let arriving = self.lines.iter().any(|l| l.kind == MediaKind::Video && l.params.is_none());
+        if arriving { self.gather.max(PICTURE_WAIT) } else { self.gather }
     }
 
     /// Whether the video line `mid` has yet to deliver a keyframe it can
@@ -356,6 +371,17 @@ impl Publisher {
     }
 
     fn hold(&mut self, unit: Waiting) {
+        // Full: the oldest sound makes room (a keyframe that ends a long wait
+        // must not be the unit refused).
+        while (self.waiting.len() >= MAX_WAITING_FRAMES || self.waiting_bytes + unit.data.len() > MAX_WAITING_BYTES)
+            && let Some(at) = self.waiting.iter().position(|w| {
+                self.lines.iter().any(|l| l.mid == w.mid && l.kind == MediaKind::Audio)
+            })
+            && let Some(old) = self.waiting.remove(at)
+        {
+            self.waiting_bytes = self.waiting_bytes.saturating_sub(old.data.len());
+            self.stats.dropped += 1;
+        }
         if self.waiting.len() >= MAX_WAITING_FRAMES || self.waiting_bytes + unit.data.len() > MAX_WAITING_BYTES {
             self.stats.dropped += 1;
             return;
@@ -367,7 +393,7 @@ impl Publisher {
     fn maybe_announce(&mut self, now: Instant) {
         let ready = self.lines.iter().filter(|l| l.params.is_some()).count();
         let all = self.expected > 0 && ready >= self.expected;
-        let late = self.first_ready.is_some_and(|first| now >= first + self.gather);
+        let late = self.first_ready.is_some_and(|first| now >= first + self.gather_time());
         if self.announced.is_empty() && (all || late) || !self.announced.is_empty() && self.new_line_ready() {
             self.announce();
         }

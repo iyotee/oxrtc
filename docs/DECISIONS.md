@@ -14232,3 +14232,23 @@ the offer's first line is left accepted: the candidates are written under it.
 
 Changes if: a client needs the `If-Match` precondition, or one restarts more
 than 64 times in a session's life.
+
+## D264 - A pulled picture that is arriving is waited for before the track list is announced (2026-12-31)
+
+F29 WQ3 review, of the defect WQ2's pass found and left open: a viewer that attached to a camera
+pulled cold, about 2 s after the pull connected, never got a picture for its whole session when the
+camera's group of pictures was 4.8 s. A pulled H.264 or H.265 line is a track once its first
+keyframe has shown its parameter sets; after `webrtc.pull_tracks_timeout_ms` (2 s) the list went out
+with the sound alone, and a reader takes the kinds of the first list only (`crates/core/src/select.rs`:
+a source whose list has no video offers none). go2rtc 1.9.15 and MediaMTX 1.21.3 serve the same
+camera to the same viewer (WQ2's smoke runs): neither needs a keyframe to have a video track.
+
+A video line that has delivered units but no parameter sets is now waited for 8 s
+(`PICTURE_WAIT`, or `pull_tracks_timeout_ms` when that is longer), inside the 29 s a WHEP offer
+waits; a line that delivers nothing still costs the 2 s only. What waits is bounded as before, the
+oldest sound making room so that the keyframe the list waited for is not the unit refused. Sound
+alone therefore starts up to 6 s later on a camera whose picture never shows a keyframe.
+
+Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
+bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
+core's selection and is in the ROADMAP.
