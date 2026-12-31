@@ -86,11 +86,14 @@ async fn a_request_with_no_transport_is_461() {
 
 #[tokio::test]
 async fn rtsp_transports_decides_what_is_taken() {
-    // A set without TCP leaves nothing a reader can use today.
-    for allowed in [vec![LowerTransport::Udp], vec![LowerTransport::Multicast], vec![]] {
+    // A set without TCP still gives it to a peer on this machine (the
+    // server's own FFmpeg): a LAN peer's refusal is in `transport_tests.rs`.
+    for allowed in [vec![LowerTransport::Udp], vec![LowerTransport::Multicast]] {
         let (_server, mut c, base) = described(RtspServerConfig { transports: allowed.clone(), ..config() }).await;
-        let a = setup(&mut c, &base, 0, "RTP/AVP/TCP;unicast;interleaved=0-1").await;
-        assert_eq!(a.status, 461, "{allowed:?}: {a:?}");
+        let udp = setup(&mut c, &base, 0, "RTP/AVP;unicast;client_port=5000-5001").await;
+        assert_eq!(udp.status, 461, "{allowed:?}: {udp:?}");
+        let tcp = setup(&mut c, &base, 0, "RTP/AVP/TCP;unicast;interleaved=0-1").await;
+        assert_eq!(tcp.status, 200, "{allowed:?}: {tcp:?}");
     }
     // UDP in the set does not make the server answer one: TCP is still the run one.
     let both = vec![LowerTransport::Udp, LowerTransport::Tcp];

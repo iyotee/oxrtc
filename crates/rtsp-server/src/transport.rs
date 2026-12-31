@@ -333,6 +333,18 @@ pub(crate) fn choose_among<'a>(
     })
 }
 
+/// What `rtsp.transports` offers a peer at `ip`: the list, and TCP for a
+/// peer on this machine whatever the list says. The server's own FFmpeg
+/// publishes its transcodes and reads its inputs over TCP on loopback, and a
+/// list is about what travels over the network (F13S3 review).
+pub(crate) fn listed_for(listed: &[LowerTransport], ip: IpAddr) -> Vec<LowerTransport> {
+    let mut listed = listed.to_vec();
+    if crate::conn::is_loopback(ip) && !listed.contains(&LowerTransport::Tcp) {
+        listed.push(LowerTransport::Tcp);
+    }
+    listed
+}
+
 /// Where the channels of a track go: the ones the client named, or the lowest
 /// free pair. `taken` are the pairs of the tracks already set up; none may
 /// share a channel with the new one (a client could not tell them apart).

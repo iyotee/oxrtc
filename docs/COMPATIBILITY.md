@@ -547,6 +547,9 @@ is the one `POST /api/webrtc?dst=` gives today).
   answered `RTP/AVP;unicast;client_port=a-b;server_port=c-d;mode=record` (go2rtc `461`; MediaMTX `200` without `mode=`),
   needs `udp` in `rtsp.transports` and `rtsp.udp_listen` bound, takes datagrams only from the connection's address and
   the announced port, reports to the publisher every 5 s (MediaMTX 10 s) and ends it after 10 s without a datagram.
+  A publisher's RTCP goodbye ends the publication once every track set up over UDP has said it (MediaMTX ignores it).
+  A `SETUP` over UDP after `PLAY` is `455` (MediaMTX `400`). A peer on loopback may use TCP even when `rtsp.transports`
+  does not list it (MediaMTX `461`): the server's own FFmpeg does (D267).
 - **What publishers write in an `ANNOUNCE`** (F13P3, D233). The SDP is put right before it is read
   (`oxrtc_depacketize::sdp_repair`): a repeated `s=`, a `c=` that cannot be read, a missing `o=` or `t=`, a line
   that is no `x=value`, a `b=` that is text, bare line feeds, a media port that is no number. The first of each

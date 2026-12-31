@@ -14300,3 +14300,31 @@ and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a
 a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
 is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
 
+## D267 - What UDP changes for the clients that do not use it, and what a publisher's goodbye ends (F13S3 review, 2026-12-31)
+
+**Context.** Four behaviours of D161 and D240 found by running them. A `SETUP` over UDP refused for ports in use left
+the session with an empty UDP side: a reader that turned to TCP on the same connection got no media at all, and a
+publisher that did was closed after ten seconds as silent. With `rtsp.transports: [udp]` the server's own FFmpeg, which
+publishes its transcodes and reads its inputs over TCP on loopback, was answered `461`. A `SETUP` over UDP after `PLAY`
+was taken and its track never sent. A goodbye about one track ended the whole publication.
+
+**Decision.**
+
+1. A UDP side exists only while a track is registered on it: a refused `SETUP` leaves the session as it was.
+2. `rtsp.transports` is about the network: a peer on loopback may always use TCP, whatever the list says (MediaMTX
+   1.21.3, measured with `rtspTransports: [udp]`, answers `461` to a loopback TCP `SETUP`; it starts no program of its
+   own that would be refused). A list that lists `udp` first is still taken by a local client that offers UDP first.
+   Behind a proxy on the same machine every client is on loopback and the list does not hold them, as
+   `rtsp.local_auth` says of credentials.
+3. A `SETUP` over UDP after `PLAY` is `455` (MediaMTX answers `400` to any `SETUP` after `PLAY`; a TCP one is still
+   taken, as before).
+4. An RTCP goodbye is about one source (RFC 3550 6.6): the publication ends when every track set up over UDP has said
+   it. MediaMTX 1.21.3, measured, ends nothing on a publisher's goodbye; go2rtc takes no UDP publisher.
+5. A datagram that fills the 2,048 byte read buffer was cut by the system (Linux; Windows refuses it): it is counted
+   as malformed, never published as if it were whole.
+
+**Proof.** `tests/udp_fallback.rs` (the reader, the publisher past the ten seconds, loopback TCP under `[udp]`, `455`),
+`udp/inbound_tests.rs` (one goodbye of two), `udp/mux_tests.rs` (the cut datagram), `transport_tests.rs` (a LAN peer is
+held to the list).
+
+Changes if: PROXY protocol support (F13S8) gives a proxied client its own address, which then decides.
