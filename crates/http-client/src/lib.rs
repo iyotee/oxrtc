@@ -1,5 +1,5 @@
 //! Camera ingest for oxrtc: `http://` and `https://` sources, the webcams
-//! that serve Motion JPEG.
+//! that serve Motion JPEG and the origins that serve HLS.
 //!
 //! [`HttpFactory`] registers for both schemes. A source is a URL a camera
 //! answers a `GET` on, with one of two shapes, told by the response's
@@ -13,7 +13,11 @@
 //!   starts of two requests, on the same connection when the camera keeps it
 //!   open.
 //!
-//! The track is `video, JPEG` at 90 kHz: pictures are published as they are,
+//! A URL whose path ends in `.m3u8` or `.m3u`, one with `#hls`, and a response
+//! that is a playlist by its `Content-Type` or its first line are an HLS
+//! source: the `hls` module reads it, live or on demand.
+//!
+//! The track of a webcam is `video, JPEG` at 90 kHz: pictures are published as they are,
 //! each one a keyframe, never decoded. A body that does not start as a JPEG is
 //! skipped.
 //!
@@ -34,6 +38,7 @@ mod fetch;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+mod hls;
 pub mod oneshot;
 mod policy;
 mod pool;
@@ -100,6 +105,8 @@ pub struct HttpFactory {
     user_agent: HeaderValue,
     tls: Arc<Tls>,
     policy: Policy,
+    /// The connections the HLS sources of this factory share.
+    budget: Budget,
 }
 
 impl HttpFactory {
@@ -119,6 +126,7 @@ impl HttpFactory {
             user_agent,
             tls: Arc::new(Tls::new(config.extra_roots)),
             policy: config.policy,
+            budget: Budget::default(),
         }
     }
 }
@@ -206,6 +214,10 @@ impl SourceFactory for HttpFactory {
 
     fn build(&self, spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
         let target = target::parse(spec, self.default_stall_timeout)?;
-        Ok(Arc::new(HttpDriver::new(target, spec.redacted(), self.user_agent.clone(), self.tls.clone())))
+        let hls = hls::HlsDriver::new(self.clone(), spec, target.url.clone(), target.stall_timeout)?;
+        if spec.flag("hls") || hls::is_playlist_path(target.url.path()) {
+            return Ok(Arc::new(hls));
+        }
+        Ok(Arc::new(HttpDriver::new(target, spec.redacted(), self.user_agent.clone(), self.tls.clone(), hls)))
     }
 }

@@ -2115,6 +2115,7 @@ version = "0.3.0"
 dependencies = [
  "base64",
  "bytes",
+ "futures-util",
  "http",
  "http-auth",
  "http-body-util",
@@ -2122,6 +2123,8 @@ dependencies = [
  "hyper-util",
  "md-5",
  "oxrtc-core",
+ "oxrtc-hls-media",
+ "oxrtc-hls-playlist",
  "oxrtc-net",
  "oxrtc-rawfmt",
  "percent-encoding",

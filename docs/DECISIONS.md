@@ -14533,3 +14533,29 @@ reorder in `stream.mp4`, `stream.ts`, HLS and RTSP (`pts != dts` in three quarte
 **Why this is the same or better.** MediaMTX derives decode times at each output from the H.264 and H.265 bitstream; oxrtc
 keeps the ones the source wrote, which are exact and cost nothing. go2rtc's MPEG-TS outputs drop them. MediaMTX refuses a
 WebRTC reader of a stream with B-frames; oxrtc sends the presentation times as before.
+
+## D269. The HLS source engine: where it starts, how it reloads, what ends a run (N-HLS-SRC HSEN3)
+
+Decided 2026-12-31. The references: go2rtc 1.9.15 (`pkg/hls/reader.go`, read; its matrix cells are HSPR1's) takes the
+first variant, starts at the oldest segment of the window, reloads at most once a second whatever the target, sends no
+condition, reads MPEG-TS only and publishes a segment's packets as they come; MediaMTX 1.21.3 reads through gohlslib
+(not in `refs/`), with a 10 s timeout.
+
+- **Start of a live playlist:** the newest segments that together last at most two target durations (`#start=live`):
+  close to the edge, with one segment of reserve while the next is published. `oldest` is go2rtc's way, `N` segments
+  back is offered. A playlist that has ended plays from its start. The latency figures and the final choice are HSEN4's.
+- **Reload:** half the target after a playlist that changed, half as long again after each one that did not, up to the
+  target, never under 500 ms; conditional (`304` costs no body). go2rtc reloads a 6 s playlist six times for one.
+- **Failures:** a segment that is gone (404, 410) is passed over and not asked again; a 5xx or a timeout is asked twice
+  more (200 ms, 1 s), then passed over. A playlist that cannot be reloaded is asked again at the next reload: only no
+  new media for `max(#timeout, 3 x target + 10 s)` ends the run, so an origin that restarts is followed without the
+  source starting over. A refused credential ends it at once.
+- **Pace:** frames are published at media speed from the first. A segment published as it arrives would give a viewer
+  seconds of pictures in milliseconds. A late frame goes at once; catching up with a live edge is HSEN4.
+- **What is not read yet** (MPEG-TS, packed audio, encryption: HSFM4 to HSFM6) ends the run as unsupported, naming
+  `ffmpeg:`, rather than stalling and starting over. go2rtc reads MPEG-TS: until HSFM4 lands oxrtc's native reader is
+  behind it there, and `ffmpeg:` is the way.
+
+Measured in headless Edge over WebRTC (FFmpeg 8.0.1's live fMP4, 2 s segments, 25 pictures a second, 40 s, one pass,
+busy machine): 1000 pictures presented, none repeated or out of order, 1 not presented, longest gap 73 ms, first
+picture 1.1 s after the page was asked for.
