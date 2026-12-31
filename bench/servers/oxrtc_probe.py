@@ -18,7 +18,8 @@ binary is started and tried as the scenarios will use it:
 - `onvif-discovery`: the OpenAPI description has `/api/onvif` (the discovery client's route, OVD1/OVB);
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
-- `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
+- `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP;
+- the HLS source (`hls_missing`, hls_keys.py): a stream whose source is an HLS playlist answers a DESCRIBE.
 
 The listener is tried rather than `/api/schemes` alone: the scheme `rtmp` is the pull source's (F10's client
 half), which lands apart from the listener.
@@ -36,6 +37,8 @@ from pathlib import Path
 import record_keys
 from common import Child, binary, wait_until
 from families.start import describe_ok, listening
+from hls_src.origin import Origin
+from servers.base import Camera
 
 STREAM = "probe"
 #: The longest the probe waits for the publication to show, or for one picture of it.
@@ -194,6 +197,50 @@ def record_missing(server_cls) -> dict[str, str]:
         if publisher is not None:
             publisher.stop()
         server.stop()
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _hls_vod_argv(ffmpeg: str, segment: str, encrypted: bool) -> list[str]:
+    """A short VOD playlist of a tiny picture, written into the working directory."""
+    argv = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=64x64:rate=10", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-g", "10",
+            "-pix_fmt", "yuv420p", "-f", "hls", "-hls_time", "1", "-hls_list_size", "0"]
+    if segment != "mpegts":
+        argv += ["-hls_segment_type", "fmp4"]
+    if encrypted:
+        argv += ["-hls_key_info_file", "keyinfo"]
+    return [*argv, "index.m3u8"]
+
+
+@functools.lru_cache(maxsize=8)
+def hls_missing(server_cls, segment: str, encrypted: bool) -> str | None:
+    """Why this binary does not read an HLS playlist of this kind as a source of its own (N-HLS-SRC), or None: a
+    stream whose source is the playlist's address must answer a DESCRIBE. The `http` scheme is the Motion JPEG
+    webcam's too, so the binary is tried and not asked for its schemes."""
+    workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-hls-"))
+    server = origin = None
+    try:
+        folder = workdir / "www"
+        folder.mkdir()
+        if encrypted:
+            (folder / "key.bin").write_bytes(b"0123456789abcdef")
+            (folder / "keyinfo").write_text("key.bin\nkey.bin\n", encoding="ascii")
+        subprocess.run(_hls_vod_argv(binary("ffmpeg") or "ffmpeg", segment, encrypted), cwd=folder,  # noqa: S603
+                       check=True, capture_output=True, timeout=60)
+        origin = Origin(root=folder).start()
+        server = server_cls(workdir / "server", [Camera(1, f"{origin.url}/index.m3u8", None)])
+        server.start({"copy"})
+        if wait_until(lambda: describe_ok(server.rtsp_port, server.stream(1), 5.0), WAIT_S):
+            return None
+        kind = f"{'AES-128 ' if encrypted else ''}{segment}"
+        return f"this oxrtc binary does not read a {kind} HLS playlist natively yet (no DESCRIBE answer of its stream)"
+    except (OSError, RuntimeError, subprocess.SubprocessError) as err:
+        return f"the oxrtc HLS probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
+    finally:
+        if server is not None:
+            server.stop()
+        if origin is not None:
+            origin.stop()
         shutil.rmtree(workdir, ignore_errors=True)
 
 

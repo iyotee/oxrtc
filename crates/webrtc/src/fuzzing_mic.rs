@@ -9,7 +9,7 @@ use str0m::change::SdpOffer;
 
 use crate::mic_ingest::{BURST_MS, Dropped, Ingest, MAX_PACKET_MS, MAX_PAYLOAD, RATE_NUMERATOR, opus_ms};
 use crate::mic_offer::MicLine;
-use crate::mic_sdp::{only_codec, refuse_lines};
+use crate::mic_sdp::{held_tag, only_codec, refuse_lines};
 use crate::{MAX_NAMED, OfferedCodecs};
 
 /// Why the codecs of a microphone line are not what a line may list.
@@ -67,8 +67,10 @@ pub fn whep_offer(data: &[u8]) -> Result<(), String> {
     if before.media_lines.len() != after.media_lines.len() {
         return Err("a line was lost".into());
     }
+    // The line that tags the bundle keeps its port: it is made inactive instead.
+    let held = held_tag(text, &mic.refused);
     for (index, (old, new)) in before.media_lines.iter().zip(&after.media_lines).enumerate() {
-        let refused = mic.refused.contains(&index);
+        let refused = mic.refused.contains(&index) && held != Some(index);
         if new.disabled != (old.disabled || refused) {
             return Err(format!("line {index}: disabled {} -> {}, refused {refused}", old.disabled, new.disabled));
         }

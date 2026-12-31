@@ -59,6 +59,11 @@ impl UdpLeg {
         Ok(())
     }
 
+    /// Whether no track was set up: a `SETUP` that was refused leaves no leg.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.registered.is_empty()
+    }
+
     /// Starts sending: the queue, and the task that paces it out.
     pub(crate) fn start(&mut self) {
         if self.out.is_some() {

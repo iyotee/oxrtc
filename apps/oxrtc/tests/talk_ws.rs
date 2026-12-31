@@ -112,7 +112,12 @@ async fn a_camera_with_no_speaker_refuses_the_microphone_and_the_page_is_told_wh
     assert!(reason.starts_with("no speaker"), "{reason}");
     let lines = sections(&sdp);
     assert_eq!(lines.len(), 3, "every line of Edge's offer is answered:\n{sdp}");
-    assert!(lines[0].starts_with("m=audio 0 "), "the microphone is refused with port 0:\n{}", lines[0]);
+    // It tags the bundle, so it keeps its port and is inactive (Edge refuses port 0 there).
+    assert!(
+        lines[0].starts_with("m=audio 9 ") && lines[0].contains("a=inactive"),
+        "the microphone is refused:\n{}",
+        lines[0]
+    );
     assert!(
         lines[1].starts_with("m=video 9 ") && lines[1].contains("a=sendonly"),
         "the picture is sent:\n{}",
@@ -130,7 +135,7 @@ async fn api_allow_talk_false_refuses_the_line_naming_its_key() {
     let (sdp, told) = offer(api).await;
     assert_eq!(told["value"]["state"], "unavailable", "{told}");
     assert_eq!(told["value"]["reason"], "talking is switched off (api.allow_talk)");
-    assert!(sections(&sdp)[0].starts_with("m=audio 0 "));
+    assert!(sections(&sdp)[0].contains("a=inactive"));
     camera.stop().await;
     assert!(app.shutdown().await);
 }

@@ -32,12 +32,12 @@ assert.deepEqual({ ...M.plan('display+speaker').display }, { video: true, audio:
 assert.deepEqual([...M.plan('video').receive], ['video'])
 assert.deepEqual([...M.plan('audio').receive], ['audio'])
 
-// Two-way audio: the microphone beside a received picture is left out until the server takes it.
+// Two-way audio: the microphone is sent beside the received picture (go2rtc's page).
 const talk = M.plan('video+audio+microphone')
 assert.equal(talk.talk, true)
-assert.equal(talk.talkLeftOut, M.TWO_WAY_AUDIO === false)
 assert.deepEqual([...talk.receive], ['video', 'audio'])
-assert.equal(talk.user, null)
+assert.deepEqual({ ...talk.user }, { video: false, audio: true })
+assert.equal(M.plan('camera+microphone').talk, false)
 
 // A value that names nothing asks for nothing (the page says so).
 const nothing = M.plan('nothing')

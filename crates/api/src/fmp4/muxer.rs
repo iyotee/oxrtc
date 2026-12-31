@@ -187,8 +187,11 @@ impl<C: Container> MuxerOf<C> {
             }
             self.waiting = false;
         }
-        let (zero, zero_clock) = *self.zero.get_or_insert((frame.pts, clock));
-        let Some(pts) = moved(frame.pts, clock, zero, zero_clock) else {
+        // Everything here runs on decode times, which never go back where the
+        // presentation times of B-frames do; the presentation time follows at
+        // the frame's own distance from it.
+        let (zero, zero_clock) = *self.zero.get_or_insert((frame.decode_time(), clock));
+        let Some(decode) = moved(frame.decode_time(), clock, zero, zero_clock) else {
             // Before the reader's zero: a sound that left the source just
             // before the keyframe the reader starts at.
             self.skipped += 1;
@@ -196,14 +199,14 @@ impl<C: Container> MuxerOf<C> {
         };
         // A stalled source's gap closed (HLS): the frame written that much
         // earlier, every track by the same shift.
-        let placed = self.gaps.place(at, at_time(pts, clock));
-        let pts = pts.saturating_sub(ticks_of(at_time(pts, clock).saturating_sub(placed), clock));
-        let moved = Frame { pts, ..frame.clone() };
+        let placed = self.gaps.place(at, at_time(decode, clock));
+        let decode = decode.saturating_sub(ticks_of(at_time(decode, clock).saturating_sub(placed), clock));
+        let moved = frame.moved_to(decode.saturating_add(frame.pts.saturating_sub(frame.decode_time())));
         let key = self.video.is_none() || (self.video == Some(at) && frame.keyframe);
         match writer.push(at, &moved) {
             Ok(Some(bytes)) => {
                 self.fragments += 1;
-                self.latest = at_time(pts, clock);
+                self.latest = at_time(decode, clock);
                 self.latest_span = writer.last_span();
                 self.last_key = key;
                 self.last_lead = self.video.is_none() || self.video == Some(at);
