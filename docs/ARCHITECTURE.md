@@ -3414,6 +3414,25 @@ that was ignored. A refused reload (`CannotCover`, `DeltaRange`, `TooLarge`, `Se
 was: the engine reloads in full. It then asks `skip_request(age)` and `reload_query` for the next request,
 `preload_hints` and `rendition_reports` for HSEN5 and HSEN6, and `join_point` where to start a live source.
 
+## The HLS source engine (`crates/http-client/src/hls`, N-HLS-SRC HSEN3, D269)
+
+The engine drives the three layers below it: the HTTP client fetches, `oxrtc-hls-playlist` reads the playlists,
+`oxrtc-hls-media` reads the segments. One run is three loops joined by bounded channels; the first that fails ends the
+run.
+
+| File | Holds |
+|---|---|
+| `mod.rs` | `run`: the first playlist, the variant of a master, the loops; the fragments (`#start`, the variant options), what makes a URL or an answer HLS, the stall window |
+| `load.rs` | one playlist request (parsed, or `304`), URI resolution against the URL that answered; only `http` and `https` |
+| `follow.rs` | the reload cadence (half the target after a change, then longer up to the target), `If-None-Match` and `If-Modified-Since`, the `Window`'s events turned into one job a segment, the join point, the key in force |
+| `feed.rs` | the segments in order, 2 in flight, their init segment and keys (kept for the run), 2 retries for a 5xx or a timeout, `SegmentReader::push` |
+| `pacer.rs` | frames published at media speed; no media for the stall window ends the run |
+| `driver.rs` | `SourceDriver`: a client per run, the codecs and target duration remembered from the last one |
+
+Bounds: 64 jobs and 1024 frames between the loops, so an origin with an endless `EVENT` playlist is read at media speed
+and holds about a dozen seconds; `Client` bounds each body and connection. `HttpFactory` builds the engine for a
+`.m3u8` or `.m3u` path or `#hls`, and the webcam driver hands a playlist it finds to it.
+
 ## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
 
 `fetch.rs` reads a webcam: one URL, one request after another. A source that reads many URLs (an HLS

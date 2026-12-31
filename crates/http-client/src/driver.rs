@@ -6,6 +6,7 @@
 //! after the other on the same connection, [`Target::interval`] apart.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,6 +23,7 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 
 use crate::fetch::Fetcher;
+use crate::hls::{HlsDriver, is_playlist_body, is_playlist_type};
 use crate::multipart::{Body, Parser, body_of, printable};
 use crate::target::Target;
 use oxrtc_net::Tls;
@@ -39,11 +41,15 @@ pub(crate) struct HttpDriver {
     label: String,
     user_agent: HeaderValue,
     tls: Arc<Tls>,
+    /// What reads the URL when it turns out to serve a playlist.
+    hls: HlsDriver,
+    /// A run found a playlist: the source answers as an HLS one from then on.
+    playlist: AtomicBool,
 }
 
 impl HttpDriver {
-    pub(crate) fn new(target: Target, label: String, user_agent: HeaderValue, tls: Arc<Tls>) -> Self {
-        Self { target, label, user_agent, tls }
+    pub(crate) fn new(target: Target, label: String, user_agent: HeaderValue, tls: Arc<Tls>, hls: HlsDriver) -> Self {
+        Self { target, label, user_agent, tls, hls, playlist: AtomicBool::new(false) }
     }
 
     async fn session(&self, sink: &ProducerSink) -> Result<(), SourceError> {
@@ -68,17 +74,41 @@ impl HttpDriver {
         if self.target.insecure && self.target.pin.is_none() && self.target.url.scheme() == "https" {
             warn!(source = %self.label, "https: the certificate is not checked (#insecure)");
         }
+        if is_playlist_type(content_type) {
+            return self.playlist(sink).await;
+        }
         match body {
-            Body::Other(media) => Err(SourceError::Protocol(format!("{media} is not a Motion JPEG source"))),
+            // A playlist served as `text/plain`, or as nothing in particular.
+            Body::Other(media) => match first_bytes(response, self.target.stall_timeout).await {
+                Some(head) if is_playlist_body(&head) => self.playlist(sink).await,
+                _ => Err(SourceError::Protocol(format!("{media} is not a Motion JPEG source"))),
+            },
             Body::Parts(boundary) => {
                 sink.set_tracks(vec![TrackInfo::video(Codec::Jpeg)]).map_err(refused)?;
                 self.parts(sink, response, boundary.as_deref(), started).await
             }
             Body::Image => {
+                let picture = tokio::time::timeout(self.target.stall_timeout, read_picture(response.into_body()))
+                    .await
+                    .map_err(|_| SourceError::Stalled)??;
+                if is_playlist_body(&picture) {
+                    return self.playlist(sink).await;
+                }
                 sink.set_tracks(vec![TrackInfo::video(Codec::Jpeg)]).map_err(refused)?;
-                self.poll(sink, fetcher, response, started).await
+                self.poll(sink, fetcher, picture, started).await
             }
         }
+    }
+
+    /// The URL serves a playlist: the HLS engine reads it.
+    async fn playlist(&self, sink: &ProducerSink) -> Result<(), SourceError> {
+        self.playlist.store(true, Ordering::Relaxed);
+        self.hls.session(sink).await
+    }
+
+    /// The HLS driver, once a run has found that this is its source.
+    fn as_hls(&self) -> Option<&HlsDriver> {
+        self.playlist.load(Ordering::Relaxed).then_some(&self.hls)
     }
 
     /// The camera's stream, part by part.
@@ -116,24 +146,18 @@ impl HttpDriver {
         }
     }
 
-    /// A camera that serves one picture per request: the first is the
-    /// response in hand, the others are asked for, `interval` apart.
+    /// A camera that serves one picture per request: the first is in hand, the
+    /// others are asked for, `interval` apart.
     async fn poll(
         &self,
         sink: &ProducerSink,
         mut fetcher: Fetcher,
-        mut response: Response<Incoming>,
+        mut picture: Bytes,
         started: Instant,
     ) -> Result<(), SourceError> {
         let mut last_picture = Instant::now();
+        let mut asked = last_picture;
         loop {
-            let asked = Instant::now();
-            if !response.status().is_success() {
-                return Err(refusal(response.status()));
-            }
-            let picture = tokio::time::timeout(self.target.stall_timeout, read_picture(response.into_body()))
-                .await
-                .map_err(|_| SourceError::Stalled)??;
             if publish(sink, started, picture, &self.label)? {
                 last_picture = Instant::now();
             } else if last_picture.elapsed() >= self.target.stall_timeout {
@@ -141,9 +165,23 @@ impl HttpDriver {
                 return Err(SourceError::Stalled);
             }
             tokio::time::sleep_until(asked + self.target.interval).await;
-            response = fetcher.get().await?;
+            asked = Instant::now();
+            let response = fetcher.get().await?;
+            if !response.status().is_success() {
+                return Err(refusal(response.status()));
+            }
+            picture = tokio::time::timeout(self.target.stall_timeout, read_picture(response.into_body()))
+                .await
+                .map_err(|_| SourceError::Stalled)??;
         }
     }
+}
+
+/// The first piece of a body, `None` when none comes in time.
+async fn first_bytes(response: Response<Incoming>, within: Duration) -> Option<Bytes> {
+    let mut body = response.into_body();
+    let frame = tokio::time::timeout(within, body.frame()).await.ok()??;
+    frame.ok()?.into_data().ok()
 }
 
 /// The whole body, bounded.
@@ -195,11 +233,18 @@ fn publish(sink: &ProducerSink, started: Instant, picture: Bytes, label: &str) -
 
 impl SourceDriver for HttpDriver {
     fn declared(&self) -> Option<Declared> {
-        Some(vec![(MediaKind::Video, Codec::Jpeg)])
+        match self.as_hls() {
+            Some(hls) => hls.declared(),
+            None => Some(vec![(MediaKind::Video, Codec::Jpeg)]),
+        }
     }
 
     fn stall_timeout(&self) -> Option<Duration> {
-        Some(self.target.stall_timeout)
+        self.as_hls().map_or(Some(self.target.stall_timeout), HlsDriver::stall_timeout)
+    }
+
+    fn start_timeout(&self) -> Option<Duration> {
+        self.as_hls().and_then(HlsDriver::start_timeout)
     }
 
     /// A refused attempt is one TCP connection, or one request answered.

@@ -177,6 +177,7 @@ pub struct Reply {
     pub(crate) head: Head,
     pub(crate) body: Option<Streaming>,
     pub(crate) peer: Option<oxrtc_net::Class>,
+    url: Option<url::Url>,
 }
 
 impl std::fmt::Debug for Reply {
@@ -211,7 +212,7 @@ impl Reply {
         };
         if status == 304 {
             lease.release();
-            return Ok(Self { status, head, body: None, peer });
+            return Ok(Self { status, head, body: None, peer, url: None });
         }
         let (skip, take) = match (status, range, content_range) {
             (206, None, _) => return Err(SourceError::Protocol("a partial answer to a request for all".into())),
@@ -243,8 +244,20 @@ impl Reply {
             deadline,
             lease: Some(lease),
         };
-        Ok(Self { status, head, body: Some(streaming), peer })
+        Ok(Self { status, head, body: Some(streaming), peer, url: None })
     }
+    /// The URL that answered, redirects followed: what a playlist's relative
+    /// URIs resolve against.
+    #[must_use]
+    pub fn url(&self) -> Option<&url::Url> {
+        self.url.as_ref()
+    }
+
+    pub(crate) fn at(mut self, url: url::Url) -> Self {
+        self.url = Some(url);
+        self
+    }
+
     /// The class of the address this reply came from: what the next URLs this
     /// playlist names may reach (D238), as `Request::reference`. `None` for a
     /// client that does not look at addresses.

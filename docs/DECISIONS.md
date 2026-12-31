@@ -14400,3 +14400,25 @@ alone therefore starts up to 6 s later on a camera whose picture never shows a k
 Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
 bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
 core's selection and is in the ROADMAP.
+
+## D269. The HLS source engine: where it starts, how it reloads, what ends a run (N-HLS-SRC HSEN3)
+
+Decided 2026-12-31. The references: go2rtc 1.9.15 (`pkg/hls/reader.go`, read; its matrix cells are HSPR1's) takes the
+first variant, starts at the oldest segment of the window, reloads at most once a second whatever the target, sends no
+condition, reads MPEG-TS only and publishes a segment's packets as they come; MediaMTX 1.21.3 reads through gohlslib
+(not in `refs/`), with a 10 s timeout.
+
+- **Start of a live playlist:** the newest segments that together last at most two target durations (`#start=live`):
+  close to the edge, with one segment of reserve while the next is published. `oldest` is go2rtc's way, `N` segments
+  back is offered. A playlist that has ended plays from its start. The latency figures and the final choice are HSEN4's.
+- **Reload:** half the target after a playlist that changed, half as long again after each one that did not, up to the
+  target, never under 500 ms; conditional (`304` costs no body). go2rtc reloads a 6 s playlist six times for one.
+- **Failures:** a segment that is gone (404, 410) is passed over and not asked again; a 5xx or a timeout is asked twice
+  more (200 ms, 1 s), then passed over. A playlist that cannot be reloaded is asked again at the next reload: only no
+  new media for `max(#timeout, 3 x target + 10 s)` ends the run, so an origin that restarts is followed without the
+  source starting over. A refused credential ends it at once.
+- **Pace:** frames are published at media speed from the first. A segment published as it arrives would give a viewer
+  seconds of pictures in milliseconds. A late frame goes at once; catching up with a live edge is HSEN4.
+- **What is not read yet** (MPEG-TS, packed audio, encryption: HSFM4 to HSFM6) ends the run as unsupported, naming
+  `ffmpeg:`, rather than stalling and starting over. go2rtc reads MPEG-TS: until HSFM4 lands oxrtc's native reader is
+  behind it there, and `ffmpeg:` is the way.

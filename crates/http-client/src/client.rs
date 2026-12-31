@@ -283,12 +283,13 @@ impl Client {
                 drain(response.into_body(), lease(conn.take())).await;
                 return Err(Self::status_error(status));
             }
-            return Reply::from_response(
+            let reply = Reply::from_response(
                 response,
                 lease(conn.take()),
                 (request.range, request.kind),
                 (self.inner.cfg.stall_timeout, deadline),
             );
+            return reply.map(|reply| reply.at(url));
         }
     }
 

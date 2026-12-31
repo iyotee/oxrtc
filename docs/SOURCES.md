@@ -24,7 +24,7 @@ media path of each scheme is proven by the tests the table names.
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
 | `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes; go2rtc's "RTSP over WebSocket" is `rtsp://...#transport=ws://...`, below), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
 | `rtmp://`, `rtmps://`, `rtmpx://` | a camera or a server that plays over RTMP (and Enhanced RTMP for H.265); `rtmpx` is TLS that is never checked (CLI3) | `crates/rtmp/tests/pull.rs` (FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 as the servers) |
-| `http://`, `https://`, `httpx://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
+| `http://`, `https://`, `httpx://` | a webcam's Motion JPEG (a multipart stream, or a picture per request), or an HLS playlist (live or on demand, fragmented MP4: [below](#hls-http-and-https)) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; RTSP's `ANNOUNCE` is wired to it, D182: `rtsp.publish`; RTMP, WHIP and SRT are not yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
@@ -185,6 +185,37 @@ streams:
 A Motion JPEG stream is passed on as it came (RTSP as RTP/JPEG, WebRTC
 through an H.264 transcode, `stream.mjpeg` and `frame.jpeg` as the camera's
 own pictures); for a browser's WebRTC or MSE add an H.264 transcode (below).
+
+### HLS (`http://` and `https://`)
+
+The same schemes read an HLS playlist. A source is HLS when its URL's path ends in `.m3u8` or `.m3u`, when it says
+`#hls`, when the answer's `Content-Type` is `application/vnd.apple.mpegurl`, `application/x-mpegURL`, `audio/mpegurl`
+or `audio/x-mpegurl`, or when the body begins with `#EXTM3U` whatever its type says (go2rtc 1.9.15 takes only the
+first of those types or a `.m3u8` path). A URL that shows none of this until it answers is offered to the first
+viewers as a webcam's picture until the first run has read it: `#hls` says it at once.
+
+```yaml
+streams:
+  hall: "https://origin.example/live/index.m3u8"
+  yard: "https://origin.example/play?id=4#hls#resolution=1280x720#start=oldest"
+```
+
+A master playlist is read for one variant (by default the best one oxrtc carries; `#variant`, `#bandwidth`,
+`#resolution`, `#video`). A live playlist is joined at its newest segments, at most two target durations from the edge,
+and reloaded at half its target duration with `If-None-Match`; a playlist with `#EXT-X-ENDLIST` plays from its start and
+ends. Frames leave at media speed. A segment that answers 404 is passed over; a 5xx or a timeout is asked for twice
+more. No new media for three target durations and ten seconds (or `#timeout`, when longer) ends the run, and the
+source is retried. `#allow_private`, `#header=`, `#insecure`, `#fingerprint` and `#timeout` are as above.
+
+| Fragment | Default | What it does |
+|---|---|---|
+| `#hls` | off | reads the URL as a playlist without asking it first |
+| `#start=live\|oldest\|N` | `live` | where a live playlist is joined: its newest segments, its oldest (go2rtc's way), or `N` segments from the edge |
+| `#variant=N`, `#bandwidth=`, `#resolution=WxH`, `#video=` | the best carried | which variant of a master playlist |
+
+**What it reads today:** fragmented MP4 (CMAF) segments with H.264, H.265, AAC and Opus, byte ranges, discontinuities,
+redirects. **Not yet:** MPEG-TS segments, packed audio and encrypted segments (the source says so; an `ffmpeg:` source
+reads them, below), the sound of a demuxed audio rendition, and Low-Latency parts (the segments are read whole).
 
 ## `publisher:` - a client publishes into the stream
 
