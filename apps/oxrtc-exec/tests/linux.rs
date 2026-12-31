@@ -203,3 +203,20 @@ fn a_named_device_answers_an_ioctl_and_an_unnamed_one_does_not() {
     let (named, said) = confined(&["--device", "/dev/zero"], script);
     assert_eq!(named.trim(), "25", "a named device was refused its ioctl: {named:?} {said:?}");
 }
+
+/// F16 FFHW3: `--list` lets a directory be listed and nothing beneath it be
+/// opened (`#hardware=v4l2m2m` looks for its encoder by listing `/dev`).
+#[test]
+fn a_listed_directory_is_listed_and_nothing_in_it_is_opened() {
+    if landlock() == Landlock::None {
+        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "no Landlock, and OXRTC_NO_SKIP is set");
+        eprintln!("NOTE: no Landlock on this kernel, the list grant is not checked");
+        return;
+    }
+    let script = "for f in /dev/*; do echo \"$f\"; done; cat /dev/kmsg >/dev/null";
+    let (denied, _) = confined(&[], script);
+    assert!(!denied.contains("/dev/zero"), "an unlisted directory was listed: {denied:?}");
+    let (listed, said) = confined(&["--list", "/dev"], script);
+    assert!(listed.contains("/dev/zero"), "{listed:?} {said:?}");
+    assert!(said.contains("Permission denied"), "a listed directory was read in: {said:?}");
+}
