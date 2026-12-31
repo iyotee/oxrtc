@@ -15,8 +15,8 @@
 //! grows.
 //!
 //! Raw video is large (a 1080p picture at 25 a second is 78 MB/s), so the
-//! processes are few ([`MAX_READERS`], and `ffmpeg.max_processes` still counts
-//! them), and a reader may ask the picture scaled and turned as `frame.jpeg`
+//! processes are bounded ([`MAX_READERS`] or `ffmpeg.max_processes`, whichever
+//! is lower), and a reader may ask the picture scaled and turned as `frame.jpeg`
 //! does ([`oxrtc_core::raw_video::RawOptions`]): the `template` `raw` of the configuration names the codec
 //! (`-c:v rawvideo`).
 
@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use oxrtc_core::jpeg::with_huffman_tables;
+pub use oxrtc_core::raw_video::MAX_READERS;
 use oxrtc_core::raw_video::{PixelFormat, RawOptions};
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, MediaWant, Stream, SubEnd, SubscribeError, Want};
 use thiserror::Error;
@@ -42,13 +43,10 @@ use crate::stills::{MAX_WIDTH, annex_b};
 use crate::templates::Templates;
 use crate::y4m_out::{Frames, Header, Y4mError, parse_header};
 
-/// Raw readers at once, every address together: each is an FFmpeg process
-/// that decodes a camera and a pipe of decoded pictures.
-pub const MAX_READERS: usize = 4;
 /// How much is read from FFmpeg's output at a time.
 const CHUNK: usize = 256 * 1024;
-/// Chunks waiting for the reader: 2 MiB at most beyond FFmpeg's pipe.
-const QUEUED_CHUNKS: usize = 8;
+/// Chunks waiting for the reader: 1 MiB at most beyond FFmpeg's pipe.
+const QUEUED_CHUNKS: usize = 4;
 /// Longest from the request to the first bytes of the file: the stream's
 /// tracks, a keyframe, FFmpeg's start and its first picture.
 pub const FIRST_BYTES: Duration = Duration::from_secs(30);
@@ -94,7 +92,8 @@ pub enum RawError {
         /// The key's value.
         max: u64,
     },
-    /// [`MAX_READERS`] or `ffmpeg.max_processes` reached.
+    /// The raw readers' bound reached: [`MAX_READERS`] or
+    /// `ffmpeg.max_processes`, whichever is lower.
     #[error("ffmpeg: {0} raw readers already running")]
     Busy(usize),
 }
@@ -104,6 +103,8 @@ pub struct RawVideo {
     launch: Launch,
     templates: Templates,
     limiter: Limiter,
+    /// The most readers at once.
+    readers: usize,
 }
 
 impl std::fmt::Debug for RawVideo {
@@ -157,9 +158,11 @@ impl RawVideo {
     /// Raw video made with `config.bin` and its `global` and `raw` templates;
     /// at most [`MAX_READERS`] at once (fewer if `max_processes` is lower).
     pub fn new(config: FfmpegConfig) -> Self {
+        let readers = MAX_READERS.min(config.max_processes);
         Self {
             templates: Templates::new(&config.templates),
-            limiter: Limiter::new(MAX_READERS.min(config.max_processes)),
+            limiter: Limiter::new(readers),
+            readers,
             launch: Launch::new(&config),
         }
     }
@@ -171,7 +174,7 @@ impl RawVideo {
         if [shape.width, shape.height].into_iter().flatten().any(|side| side == 0 || side > MAX_WIDTH) {
             return Err(RawError::Width);
         }
-        let permit = self.limiter.try_acquire().map_err(|_| RawError::Busy(MAX_READERS))?;
+        let permit = self.limiter.try_acquire().map_err(|_| RawError::Busy(self.readers))?;
         let want = Want {
             video: MediaWant::OneOf(vec![Codec::H264, Codec::H265, Codec::Jpeg]),
             audio: MediaWant::Skip,
