@@ -10,6 +10,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -25,8 +26,8 @@ const FRAME: Duration = Duration::from_millis(20);
 const OPUS_SILENCE: &[u8] = &[0xf8, 0xff, 0xfe];
 
 /// A camera: one keyframe per batch of sound, and the sound's 20 ms frames
-/// delivered `batch` at a time. After `stall_after`
-/// batches it stops for `stall`, then delivers what the stall kept back at
+/// delivered `batch` at a time. `stall_after` batches after its viewer
+/// connected it stops for `stall`, then delivers what the stall kept back at
 /// once, as a camera catching up over TCP does, and goes on.
 #[derive(Clone)]
 struct Camera {
@@ -39,7 +40,11 @@ fn refused(error: impl std::fmt::Display) -> SourceError {
     SourceError::Refused(error.to_string())
 }
 
-impl SourceDriver for Camera {
+/// A camera and whether its viewer is connected: the stall must be in what the viewer receives,
+/// however long a loaded machine takes to connect it.
+struct Running(Camera, Arc<AtomicBool>);
+
+impl SourceDriver for Running {
     fn declared(&self) -> Option<oxrtc_core::Declared> {
         None
     }
@@ -57,20 +62,25 @@ impl SourceDriver for Camera {
             ])
             .map_err(refused)?;
             let key = video.iter().find(|f| f.keyframe).unwrap().clone();
-            let every = FRAME * u32::try_from(self.batch).unwrap();
+            let Running(camera, watched) = &*self;
+            let every = FRAME * u32::try_from(camera.batch).unwrap();
+            let mut stall_at = None;
             let start = tokio::time::Instant::now();
             let (mut sound, mut picture) = (0i64, 0i64);
             let mut batches = 0u64;
             loop {
                 batches += 1;
-                let mut count = self.batch;
-                if self.stall_after == Some(batches) {
-                    tokio::time::sleep(self.stall).await;
+                if stall_at.is_none() && watched.load(Ordering::SeqCst) {
+                    stall_at = camera.stall_after.map(|after| batches + after);
+                }
+                let mut count = camera.batch;
+                if stall_at == Some(batches) {
+                    tokio::time::sleep(camera.stall).await;
                 }
                 // What the camera's own clock says should be out by now.
                 tokio::time::sleep_until(start + every * u32::try_from(batches).unwrap()).await;
-                if self.stall_after == Some(batches) {
-                    count += u64::try_from(self.stall.as_millis() / FRAME.as_millis()).unwrap();
+                if stall_at == Some(batches) {
+                    count += u64::try_from(camera.stall.as_millis() / FRAME.as_millis()).unwrap();
                 }
                 sink.publish(Frame::new(0, picture, true, key.data.clone())).map_err(refused)?;
                 picture += 3600;
@@ -78,17 +88,17 @@ impl SourceDriver for Camera {
                     sink.publish(Frame::new(1, sound, false, Bytes::from_static(OPUS_SILENCE))).map_err(refused)?;
                     sound += 960;
                 }
-                if self.stall_after == Some(batches) {
+                if stall_at == Some(batches) {
                     // The camera is back on its clock: the batches the stall
                     // covered are out.
-                    batches += u64::try_from(self.stall.as_millis() / every.as_millis()).unwrap();
+                    batches += u64::try_from(camera.stall.as_millis() / every.as_millis()).unwrap();
                 }
             }
         })
     }
 }
 
-struct Cameras(Camera);
+struct Cameras(Camera, Arc<AtomicBool>);
 
 impl SourceFactory for Cameras {
     fn schemes(&self) -> &[&'static str] {
@@ -96,7 +106,7 @@ impl SourceFactory for Cameras {
     }
 
     fn build(&self, _spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
-        Ok(Arc::new(self.0.clone()))
+        Ok(Arc::new(Running(self.0.clone(), self.1.clone())))
     }
 }
 
@@ -106,7 +116,8 @@ async fn watch(camera: Camera, playout: Playout) -> (Client, WebRtcServer, Arc<H
 
 async fn watch_with(camera: Camera, playout: Playout, offer: str0m::RtcConfig) -> (Client, WebRtcServer, Arc<Hub>) {
     let mut drivers = Drivers::new();
-    drivers.register(Arc::new(Cameras(camera)));
+    let watched = Arc::new(AtomicBool::new(false));
+    drivers.register(Arc::new(Cameras(camera, watched.clone())));
     let hub = Hub::new(drivers, Limits::default());
     let stream = hub.upsert("cam", &["cam:one"]).unwrap();
     let config = WebRtcConfig {
@@ -116,7 +127,11 @@ async fn watch_with(camera: Camera, playout: Playout, offer: str0m::RtcConfig) -
         ..WebRtcConfig::default()
     };
     let server = WebRtcServer::bind(config, CancellationToken::new()).await.unwrap();
-    let client = connect(&server, stream, offer).await.unwrap();
+    let mut client = connect(&server, stream, offer).await.unwrap();
+    // The time a loaded machine takes to connect is not the silence the readers below give up on.
+    let connected = client.wait_for(WAIT, |e| *e == ClientEvent::Connected).await;
+    assert_eq!(connected, Some(ClientEvent::Connected));
+    watched.store(true, Ordering::SeqCst);
     (client, server, hub)
 }
 
@@ -182,7 +197,7 @@ async fn without_its_clock_the_sound_arrives_as_the_pairs_it_came_in() {
     assert!(uneven > Duration::from_millis(12), "pairs, yet the gaps are typically {uneven:?} from one frame");
 }
 
-/// A camera that stops for 1.2 s after its 50th pair (2 s), then delivers
+/// A camera that stops for 1.2 s, 50 pairs (2 s) after its viewer connected, then delivers
 /// the 60 frames the stall kept back at once.
 const STALLING: Camera = Camera { batch: 2, stall_after: Some(50), stall: Duration::from_millis(1200) };
 
@@ -196,9 +211,7 @@ async fn the_sound_a_stall_kept_back_is_not_sent_beyond_the_bound() {
     let bound = Duration::from_millis(200);
     let (mut client, _server, _hub) = watch(STALLING, Playout { sound_late_max: Some(bound), ..PACED }).await;
     let frames = sound(&mut client, Duration::from_secs(5)).await;
-    // 1.2 s kept back, 200 ms of it fresh enough: about 50 frames not sent
-    // (the session connects somewhere in the first two seconds, so the
-    // stall is in what it receives).
+    // 1.2 s kept back, 200 ms of it fresh enough: about 50 frames not sent.
     let lost = missing(&frames);
     assert!((40..=58).contains(&lost), "{lost} frames of sound not sent, of the 60 the stall kept back");
     // And no burst: never more than the bound's worth of sound in 100 ms.
