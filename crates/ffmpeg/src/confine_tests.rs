@@ -126,7 +126,7 @@ fn a_source_s_devices_are_named_to_the_wrapper_and_nothing_relative() {
     let rooted = |path: &str| PathBuf::from(if cfg!(windows) { format!("C:{path}") } else { path.to_owned() });
     let (video, sound) = (rooted("/dev/video0"), rooted("/dev/snd"));
     let devices = [video.clone(), sound.clone(), PathBuf::from("video1")];
-    let (_, argv) = confine.wrap_access(Path::new("/usr/bin/ffmpeg"), &["-i".into()], &[], &[], &devices);
+    let (_, argv) = confine.wrap_access(Path::new("/usr/bin/ffmpeg"), &["-i".into()], &[], &[], &devices, &[]);
     let parsed = Plan::parse(argv).unwrap();
     assert_eq!(parsed.devices, [video, sound]);
     assert!(confine.plan(Path::new("/usr/bin/ffmpeg"), &[]).devices.is_empty());
@@ -232,7 +232,7 @@ fn a_confined_ffmpeg_opens_the_file_the_plan_names_and_no_other_when_the_argumen
             .chain([format!("file:{}", input.display())])
             .chain(["-t", "1", "-f", "null", "-"].map(String::from))
             .collect::<Vec<_>>();
-        let (program, argv) = confine.wrap_access(ffmpeg, &args, &env, reads, &[]);
+        let (program, argv) = confine.wrap_access(ffmpeg, &args, &env, reads, &[], &[]);
         let output = Command::new(program).args(argv).env_clear().envs(env.clone()).output().unwrap();
         (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
