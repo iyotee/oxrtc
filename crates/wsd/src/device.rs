@@ -8,8 +8,10 @@
 
 use std::net::IpAddr;
 
-use crate::matching::DeviceType;
 use crate::subnets::LocalAddr;
+use oxrtc_onvif::writer::ns;
+use oxrtc_onvif::wsd::NS_DN;
+use oxrtc_onvif::xml::QName;
 
 /// At most this many addresses are listed for one device in one message.
 pub const MAX_XADDRS: usize = 8;
@@ -22,7 +24,7 @@ pub struct DeviceEntry {
     /// `urn:uuid:...`, the endpoint reference: stable across restarts.
     pub endpoint: String,
     /// What it is; empty means `dn:NetworkVideoTransmitter tds:Device`.
-    pub types: Vec<DeviceType>,
+    pub types: Vec<QName>,
     /// The scope URIs, already percent-encoded.
     pub scopes: Vec<String>,
     /// The address the device service listens on; an unspecified address
@@ -38,12 +40,8 @@ pub struct DeviceEntry {
 
 impl DeviceEntry {
     /// The types advertised: the entry's own, or ONVIF's pair when it names none.
-    pub fn advertised_types(&self) -> Vec<DeviceType> {
-        if self.types.is_empty() {
-            vec![DeviceType::network("NetworkVideoTransmitter"), DeviceType::device("Device")]
-        } else {
-            self.types.clone()
-        }
+    pub fn advertised_types(&self) -> Vec<QName> {
+        if self.types.is_empty() { onvif_types() } else { self.types.clone() }
     }
 
     /// Whether the service is reachable beyond this host at all.
@@ -87,6 +85,12 @@ impl DeviceEntry {
 
 fn is_link_local_v6(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V6(v6) if v6.segments().first().is_some_and(|s| s & 0xffc0 == 0xfe80))
+}
+
+/// What an ONVIF camera says it is: the types a device advertises when it is
+/// given none of its own.
+pub fn onvif_types() -> Vec<QName> {
+    vec![QName::new(NS_DN, "NetworkVideoTransmitter"), QName::new(ns::TDS, "Device")]
 }
 
 #[cfg(test)]

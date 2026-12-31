@@ -10401,8 +10401,8 @@ contract over forty files, strict on a run, the report, sixteen mistakes through
 `config_print`.
 ## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
 
-F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
-`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `limiter.rs`,
+`subnets.rs`, `device.rs`; its messages and match rules are `oxrtc-onvif`'s since D266).
 
 Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
 (its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
@@ -14278,3 +14278,16 @@ than 64 times in a session's life.
   (`crates/hls-playlist/tests/corpus/traces`, `bench/hls_src/record_traces.py`):
   every listed segment and part comes exactly once, from any split of a trace
   into reloads, and the delta updates give what the full playlists give.
+
+## D266 - `crates/wsd` reads and writes WS-Discovery through `oxrtc-onvif` only (F18 OVD3 review, 2026-12-31)
+
+`crates/wsd` carried a second reader, writer and matcher of its own (1,060 lines, a text scanner that
+answered a `Probe` written inside an XML comment), written before the typed messages of D236. They are
+removed. What the move decides:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| Answer to a WS-Discovery 1.1 `Probe` | never answers (no 3702 socket, measured in D164) | no WS-Discovery | written in 1.0 (2005/04), which a 1.1 client does not read | in the dialect and SOAP version asked |
+| A match that relates to no `Probe` of ours | kept when its text contains `onvif` | - | merged when `Hello`s were listened for | never merged: only a `Hello` comes unasked |
+| Addresses of a found camera | the `XAddrs` string as one URL, `http://0.0.0.0` repaired | - | as written, `0.0.0.0` repaired | ranked, unusable hosts replaced by the sender's or dropped (`xaddrs_from`) |
+| A `Device` type whose prefix is never declared | any text with `onvif` passes | - | refused | refused: only `tds:Device` (declared or not) counts, a bare name in no namespace does not |
