@@ -4,6 +4,7 @@
 use proptest::prelude::*;
 
 use super::fuzzing::{attribute_bytes, playlist_bytes, templates};
+use super::fuzzing_window::window_bytes;
 
 /// Cases per property: 1000 in `cargo test`, more for a soak run with
 /// `OXRTC_PROPTEST_CASES=200000` (see `fuzz/README.md`).
@@ -53,6 +54,11 @@ proptest! {
     }
 
     #[test]
+    fn random_runs_of_reloads(data in prop::collection::vec(any::<u8>(), 0..400)) {
+        prop_assert_eq!(window_bytes(&data), Ok(()));
+    }
+
+    #[test]
     fn mutated_templates(
         choice in any::<u8>(),
         flips in prop::collection::vec((any::<u16>(), any::<u8>()), 0..12),
@@ -89,4 +95,16 @@ fn the_committed_seeds_pass() {
         seen += 1;
     }
     assert!(seen > 0, "fuzz/seeds/hls_playlist is empty");
+}
+
+#[test]
+fn the_committed_window_seeds_pass() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/hls_window");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        let data = std::fs::read(entry.path()).unwrap();
+        assert_eq!(window_bytes(&data), Ok(()), "{}", entry.path().display());
+        seen += 1;
+    }
+    assert!(seen > 0, "fuzz/seeds/hls_window is empty");
 }

@@ -18,7 +18,9 @@
 //!    application/trickle-ice-sdpfrag`, `If-Match` the `ETag`, `204` expected,
 //!    at most [`MAX_PATCHES`], never asked again after a `405` or `501`) and
 //!    where the session ends (`DELETE`, bounded, also when the run fails after
-//!    the `POST` and when the source is stopped before the exchange is over).
+//!    the `POST`, when the answer is refused and when the source is stopped
+//!    before the exchange is over). A resource on another host than the one
+//!    written (`#redirect=any`) is spoken to without the credentials.
 //! 4. The HTTP is [`oxrtc_rest`]'s: [`MAX_ANSWER_BYTES`] of answer,
 //!    [`REQUEST_TIMEOUT`] a request, three redirects that stay on the host the
 //!    operator wrote (`#redirect=any` follows another, without the
@@ -31,15 +33,18 @@ use std::time::Duration;
 use oxrtc_core::{
     BoxFuture, CancellationToken, LocalCandidate, LocalCandidates, PeerConnector, PeerError, PeerMedia, SpecError,
 };
-use oxrtc_rest::{HeaderValue, RestResponse, header};
+use oxrtc_rest::{HeaderValue, RequestBuilder, RestResponse, header, same_host};
 use tokio::time::timeout;
 use tracing::debug;
+use url::Url;
 
 use super::dialect::{CLOSE_BOUND, Dialect, DialectRequest, DialectSession, Signalled};
 use super::http::Http;
 use super::link::ice_servers;
 use super::spec::{PullOptions, Trickle};
-use super::whep_wire::{Answer, allows_patch, answer_of, transport, trickle_fragment, with_candidates};
+use super::whep_wire::{
+    Answer, allows_patch, answer_of, resolve_location, transport, trickle_fragment, with_candidates,
+};
 
 /// Longest answer to any request, in bytes (MediaMTX reads the same).
 pub const MAX_ANSWER_BYTES: usize = 128 * 1024;
@@ -106,15 +111,23 @@ async fn probe(http: &Http, url: &str) -> Probe {
 struct Resource {
     http: Arc<Http>,
     location: String,
+    /// Whether the source's credentials go to it: only when the offer was
+    /// answered by the host written. `#redirect=any` follows the offer to
+    /// another one without them, and that host's resource gets none either.
+    credentials: bool,
 }
 
 impl Resource {
+    fn headed<'a>(&self, request: RequestBuilder<'a>) -> RequestBuilder<'a> {
+        if self.credentials { self.http.with_headers(request) } else { request }
+    }
+
     /// `DELETE`s it. `200`, `204` and `404` (already gone) are the answers
     /// that mean it is over; nothing else is an error for the caller, which
     /// has nothing left to do about it.
     async fn delete(&self) {
         let Ok(request) = self.http.client.delete(&self.location) else { return };
-        match self.http.with_headers(request).send().await {
+        match self.headed(request).send().await {
             Ok(response) if matches!(response.status, 200 | 204 | 404) => {}
             Ok(response) => debug!(status = response.status, "the server did not take the DELETE of the session"),
             Err(error) => debug!(%error, "the DELETE of the session failed"),
@@ -150,7 +163,9 @@ impl Drop for Unfinished {
     }
 }
 
-async fn post_offer(http: &Http, url: &str, offer: &str) -> Result<Answer, PeerError> {
+/// The offer's `POST`: what the server answered, and the session resource it
+/// named. An answer that is refused still ends the session it may have opened.
+async fn post_offer(http: &Arc<Http>, url: &str, offer: &str) -> Result<(Answer, Option<Arc<Resource>>), PeerError> {
     let request = http
         .client
         .post(url)
@@ -159,7 +174,21 @@ async fn post_offer(http: &Http, url: &str, offer: &str) -> Result<Answer, PeerE
     let RestResponse { status, headers, body, url: answered } =
         request.send().await.map_err(|e| transport(e, "the offer"))?;
     let first = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
-    answer_of(status, first("content-type"), first("location"), first("etag"), &body, &answered)
+    let credentials = matches!((Url::parse(url), Url::parse(&answered)), (Ok(a), Ok(b)) if same_host(&a, &b));
+    let resource = |location: String| Arc::new(Resource { http: http.clone(), location, credentials });
+    match answer_of(status, first("content-type"), first("location"), first("etag"), &body, &answered) {
+        Ok(mut answer) => {
+            let resource = answer.location.take().map(resource);
+            Ok((answer, resource))
+        }
+        Err(error) => {
+            let opened = first("location").filter(|_| matches!(status, 200 | 201));
+            if let Some(location) = opened.and_then(|l| resolve_location(&answered, l).ok()) {
+                Unfinished(Some(resource(location))).delete_now().await;
+            }
+            Err(error)
+        }
+    }
 }
 
 /// The offer with every candidate gathered within `bound`, for a server that
@@ -212,8 +241,8 @@ async fn trickle(
         sent += 1;
         let http = &resource.http;
         let Ok(request) = http.client.patch(&resource.location) else { return };
-        let request = http
-            .with_headers(request)
+        let request = resource
+            .headed(request)
             .header(header::IF_MATCH, etag.clone())
             .raw_body("application/trickle-ice-sdpfrag", fragment.into_bytes());
         let Ok(request) = request else { return };
@@ -257,10 +286,8 @@ async fn establish(
     if !trickling {
         offer = complete(offer, &mut candidates, gather).await;
     }
-    let answer = post_offer(&http, &url, &offer).await?;
-    let mut unfinished =
-        Unfinished(answer.location.map(|location| Arc::new(Resource { http: http.clone(), location })));
-    let resource = unfinished.0.clone();
+    let (answer, resource) = post_offer(&http, &url, &offer).await?;
+    let mut unfinished = Unfinished(resource.clone());
     if let Err(error) = session.accept_answer(&answer.sdp).await {
         unfinished.delete_now().await;
         return Err(error);

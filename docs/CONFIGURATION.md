@@ -1238,7 +1238,7 @@ hooks:
       on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
 ```
 
-Every error names the key and never the value: the address, a header and a secret are credentials. A command (`runOnRead: curl ...`) is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
+Every error names the key and never the value: the address, a header and a secret are credentials. A `curl` or `wget` line that only calls an address (`runOnRead: curl http://...`, MediaMTX's own) is sent as the request it describes (`docs/HOOKS.md`, "MediaMTX's command lines"); any other command is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
 
 ## `sources:` - sockets of the sources that listen
 

@@ -151,7 +151,16 @@ fn a_variable_that_matches_nothing_is_a_warning_naming_it() {
 
 #[test]
 fn the_variables_that_are_not_configuration_are_left_alone() {
-    let reserved = ["OXRTC_CONFIG", "OXRTC_FFMPEG", "OXRTC_GO2RTC", "OXRTC_BENCH_LIP_SYNC", "OXRTC_DAEMON_CHILD"];
+    let reserved = [
+        "OXRTC_CONFIG",
+        "OXRTC_FFMPEG",
+        "OXRTC_GO2RTC",
+        "OXRTC_BENCH_LIP_SYNC",
+        "OXRTC_DAEMON_CHILD",
+        // Set for a whole job of the CI, so every binary its tests start sees them.
+        "OXRTC_PLAYWRIGHT_FROM",
+        "OXRTC_BROWSER_CHANNEL",
+    ];
     for name in reserved {
         let got = applied(&[(name, "x")]);
         assert!(got.pieces.is_empty() && got.warnings.is_empty(), "{name}");

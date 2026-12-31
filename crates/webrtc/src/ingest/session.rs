@@ -113,9 +113,10 @@ pub(crate) async fn run(run: Run) {
     };
     // The readers are told first, then the session goes from the tables.
     drop(lease);
-    shared.retire(session.id);
-    // The place is given back with the session: a `DELETE` that returned has freed it.
+    // The place first: `retire` is what a `DELETE` waits for, and once it has returned a new
+    // publisher must find the place free.
     drop(place);
+    shared.retire(session.id);
     {
         let mut peer = session.peer();
         let _ = peer.rtc.close();

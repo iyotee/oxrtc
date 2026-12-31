@@ -54,4 +54,4 @@ pub use client::{Client, ClientConfig, DEFAULT_BODY_CAP, RequestBuilder, RestRes
 pub use connection::TlsMode;
 pub use error::RestError;
 pub use http::{HeaderName, HeaderValue, Method, header};
-pub use redirect::{MAX_REDIRECTS, RedirectPolicy, RedirectScope};
+pub use redirect::{MAX_REDIRECTS, RedirectPolicy, RedirectScope, same_host};

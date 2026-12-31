@@ -28,7 +28,6 @@ pub struct Unit {
 enum Command {
     Send(Vec<Unit>),
     Close,
-    Vanish,
     Restart(oneshot::Sender<String>),
     Restarted(String, oneshot::Sender<()>),
 }
@@ -82,11 +81,6 @@ impl PublisherClient {
         let (tx, rx) = oneshot::channel();
         self.commands.send(Command::Restarted(fragment.to_owned(), tx)).await.unwrap();
         rx.await.unwrap();
-    }
-
-    /// Stops answering, as a camera that lost power.
-    pub async fn vanish(&self) {
-        let _ = self.commands.send(Command::Vanish).await;
     }
 }
 
@@ -327,7 +321,7 @@ async fn drive(
                     }
                     return;
                 }
-                Some(Command::Vanish) | None => return,
+                None => return,
                 Some(Command::Restart(reply)) => {
                     socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
                     local = socket.local_addr().unwrap();

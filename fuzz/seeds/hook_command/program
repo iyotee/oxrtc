@@ -1,0 +1,1 @@
+ffmpeg -i rtsp://localhost:$RTSP_PORT/$MTX_PATH -c copy -f rtsp rtsp://h/${G1}

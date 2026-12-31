@@ -110,8 +110,16 @@ fn size(line: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
+/// Writes `frame:N pts:N pts_time:S` on standard output for every sound frame, each as it is
+/// decoded (`print` says nothing of a frame with no metadata: `add` gives it some).
+const SOUND_TIMES: &str = "ametadata=mode=add:key=seen:value=1,ametadata=mode=print:file=-:direct=1";
+
 /// `ffmpeg -xerror` reading `url` for `seconds` of its time, every decoded
-/// picture and sound frame listed with its time of arrival.
+/// picture and sound frame listed with its time of arrival. The pictures are
+/// read in FFmpeg's log (`showinfo`), the sound on its standard output: with
+/// `ashowinfo` in the same log, the two filters' threads cut into each other's
+/// lines, and a sound frame read the time of a picture ("the sound's times went
+/// back" on CI; FFmpeg alone does it, with no oxrtc).
 async fn read(
     tools: &Tools,
     url: &str,
@@ -125,9 +133,9 @@ async fn read(
         .args(input)
         .args(["-t", &seconds.to_string(), "-i", url])
         .args(["-map", "0:v", "-vf", "showinfo", "-f", "null", "-"])
-        .args(["-map", "0:a?", "-af", "ashowinfo", "-f", "null", "-"])
+        .args(["-map", "0:a?", "-af", SOUND_TIMES, "-f", "null", "-"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
@@ -142,6 +150,14 @@ async fn read(
         // Keep the pipe open until FFmpeg is gone.
         tokio::time::sleep(Duration::from_secs(30)).await;
     });
+    let mut times = BufReader::new(child.stdout.take().unwrap()).lines();
+    let sound = tokio::spawn(async move {
+        let mut sound = Vec::new();
+        while let Some(line) = times.next_line().await.unwrap() {
+            sound.extend(field(&line, "pts_time:"));
+        }
+        sound
+    });
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
     let mut seen = Seen { pictures: Vec::new(), sound: Vec::new(), ok: false, errors: Vec::new() };
     while let Some(line) = lines.next_line().await.unwrap() {
@@ -154,10 +170,6 @@ async fn read(
                 counter.fetch_add(1, Ordering::SeqCst);
                 seen.pictures.push(picture);
             }
-        } else if line.contains("Parsed_ashowinfo") {
-            if let Some(pts) = field(&line, "pts_time:") {
-                seen.sound.push(pts);
-            }
         } else if line.contains("rror") || line.contains("corrupt") || line.contains("Invalid") {
             eprintln!(
                 "READER {} {:.2}s: {line}",
@@ -167,6 +179,7 @@ async fn read(
             seen.errors.push(line);
         }
     }
+    seen.sound = sound.await.unwrap();
     seen.ok = child.wait().await.unwrap().success();
     seen
 }
@@ -208,6 +221,9 @@ fn timeline(name: &str, seen: &Seen) -> String {
                 w[1].slate()
             );
         }
+    }
+    for w in seen.sound.windows(2).filter(|w| w[1] < w[0]) {
+        text += &format!("  SOUND BACK {:.3}s, {:.3} -> {:.3}\n", w[0] - w[1], w[0], w[1]);
     }
     for run in runs(&seen.pictures) {
         text += &format!(

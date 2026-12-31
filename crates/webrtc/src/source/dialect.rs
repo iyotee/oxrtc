@@ -115,7 +115,10 @@ pub struct DialectRequest {
 impl DialectRequest {
     /// The address with its credentials and secret query values hidden.
     pub fn redacted(&self) -> String {
-        oxrtc_core::spec::redact(&self.url)
+        // The address no longer says `webrtc:`, which is what tells the
+        // redaction that a signed query (`X-Amz-Signature`...) is a secret.
+        let shown = oxrtc_core::spec::redact(&format!("webrtc:{}", self.url));
+        shown.strip_prefix("webrtc:").map_or_else(|| shown.clone(), str::to_owned)
     }
 }
 

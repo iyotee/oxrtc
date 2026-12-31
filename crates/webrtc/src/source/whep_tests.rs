@@ -167,7 +167,7 @@ async fn no_more_than_sixty_four_patches_go_out_in_one_session() {
     registry.register(DialectKey::plain(Signalling::Http), Arc::new(Whep));
     let parsed = spec::parse(&SourceSpec::parse(&server_url(&server, "")).unwrap(), &registry).unwrap();
     let (http, url) = Http::new(&parsed.options, &parsed.url, MAX_ANSWER_BYTES, REQUEST_TIMEOUT).unwrap();
-    let resource = Arc::new(Resource { http: Arc::new(http), location: url });
+    let resource = Arc::new(Resource { http: Arc::new(http), location: url, credentials: true });
     // The engine's own channel holds 64 lines at most; the bound is the client's, and holds without it.
     let (lines, candidates) = tokio::sync::mpsc::channel(200);
     for n in 0..100 {
@@ -329,4 +329,46 @@ async fn options_that_fails_is_tolerated_and_a_bad_redirect_value_is_refused_at_
     assert!(Whep.validate(&parsed.options).is_ok());
     let bad = spec::parse(&SourceSpec::parse("whep://h/p#redirect=maybe").unwrap(), &registry);
     assert!(bad.is_err());
+}
+
+#[tokio::test]
+async fn a_session_that_moved_to_another_host_gets_no_credential_on_its_patches_or_its_delete() {
+    // `#redirect=any` follows the POST to another host without the credentials: the resource
+    // that host names must get none either.
+    let elsewhere = serve(mediamtx_like()).await;
+    let target = format!("http://localhost:{}/cam/whep", elsewhere.addr.port());
+    let first = serve(move |seen| match seen.method.as_str() {
+        "OPTIONS" => Reply::status(204).with("Access-Control-Allow-Methods", "OPTIONS, POST, PATCH"),
+        _ => Reply::status(307).with("Location", &target),
+    })
+    .await;
+    let source = server_url(&first, "#redirect=any#token=sekrit#header=X-Api-Key: k1");
+    let session = connect_to(&source, peer(2)).await.result.unwrap();
+    for _ in 0..200 {
+        if elsewhere.of("PATCH").len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    session.close().await;
+    assert_eq!(elsewhere.of("PATCH").len(), 2);
+    assert_eq!(elsewhere.of("DELETE").len(), 1);
+    for request in elsewhere.requests() {
+        assert!(!request.headers.contains_key("authorization"), "{request:?}");
+        assert!(!request.headers.contains_key("x-api-key"), "{request:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_is_refused_still_ends_the_session_it_opened() {
+    let server = serve(|seen| match seen.method.as_str() {
+        "POST" => Reply::status(201).with("Content-Type", "text/plain").with("Location", "/cam/whep/bad").body(b"no"),
+        _ => Reply::status(204),
+    })
+    .await;
+    let error = connect_to(&server_url(&server, ""), peer(0)).await.result.err().unwrap();
+    assert!(matches!(&error, PeerError::Protocol(m) if m.contains("application/sdp")), "{error:?}");
+    let deletes = server.of("DELETE");
+    assert_eq!(deletes.len(), 1, "the resource is not left to the server's own timeout");
+    assert_eq!(deletes[0].path, "/cam/whep/bad");
 }
