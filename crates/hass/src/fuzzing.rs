@@ -3,7 +3,7 @@
 //! bounds of [`crate::files`], with no panic, and nothing a file holds that is a
 //! secret ever shows in a `Debug`.
 
-use oxrtc_core::spec::{MAX_SPEC_LEN, SourceSpec};
+use oxrtc_core::spec::{SourceSpec, max_spec_len};
 
 use crate::files::{
     self, Candidate, ConfigEntry, FileError, Kind, MAX_CAMERA_ENTITIES, MAX_DEVICES, MAX_ENTRIES, MAX_NAME_BYTES,
@@ -21,7 +21,7 @@ fn check_kind(candidate: &Candidate) -> Result<(), String> {
     let shown = format!("{:?} {}", candidate.kind, candidate.info);
     match &candidate.kind {
         Kind::Static { spec, .. } => {
-            if spec.expose().len() > MAX_SPEC_LEN {
+            if spec.expose().len() > max_spec_len(spec.expose()) {
                 return Err("a static source longer than the source limit".to_owned());
             }
             if SourceSpec::parse(spec.expose()).is_err() {

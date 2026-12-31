@@ -49,7 +49,7 @@ pub const COMMON_FRAGMENTS: [&str; 17] = [
 /// Longest `#token=`, in bytes.
 pub const MAX_TOKEN_BYTES: usize = 1024;
 /// Longest `#client_id=`, in bytes.
-pub const MAX_CLIENT_ID_BYTES: usize = 128;
+pub const MAX_CLIENT_ID_BYTES: usize = 256;
 /// Longest of the three connection timeouts a fragment may set, in seconds.
 pub const MAX_PHASE_SECS: u64 = 120;
 /// The stall timeout of a pulled source: no frame for this long ends the run
@@ -172,7 +172,7 @@ fn invalid(reason: impl Into<String>) -> SpecError {
 }
 
 /// The address, with its real scheme and the signalling it is.
-fn address_of(spec: &SourceSpec) -> Result<(String, Signalling), SpecError> {
+fn address_of(spec: &SourceSpec) -> Result<(String, Signalling, bool), SpecError> {
     let (url, signalling) = match spec.scheme() {
         "whep" => (format!("http:{}", spec.target()), Signalling::Http),
         "wheps" => (format!("https:{}", spec.target()), Signalling::Http),
@@ -181,6 +181,11 @@ fn address_of(spec: &SourceSpec) -> Result<(String, Signalling), SpecError> {
             let scheme = target.split_once("://").map_or("", |(scheme, _)| scheme);
             let signalling = match scheme.to_ascii_lowercase().as_str() {
                 "http" | "https" => Signalling::Http,
+                // go2rtc's spelling of `https` with `#insecure` (its milestone client takes it).
+                "httpx" => {
+                    let rest = target.get(scheme.len()..).unwrap_or_default();
+                    return named(spec, format!("https{rest}"), Signalling::Http, true);
+                }
                 "ws" | "wss" => Signalling::Ws,
                 _ => {
                     return Err(invalid(
@@ -191,6 +196,17 @@ fn address_of(spec: &SourceSpec) -> Result<(String, Signalling), SpecError> {
             (target.to_owned(), signalling)
         }
     };
+    named(spec, url, signalling, false)
+}
+
+/// An address that names a host, and whether its scheme asked for no
+/// certificate check.
+fn named(
+    spec: &SourceSpec,
+    url: String,
+    signalling: Signalling,
+    unverified: bool,
+) -> Result<(String, Signalling, bool), SpecError> {
     let authority = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?']).next().unwrap_or_default();
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     if host.is_empty() || host.starts_with(':') {
@@ -200,7 +216,7 @@ fn address_of(spec: &SourceSpec) -> Result<(String, Signalling), SpecError> {
             scheme_of(&url)
         )));
     }
-    Ok((url, signalling))
+    Ok((url, signalling, unverified))
 }
 
 fn scheme_of(url: &str) -> &str {
@@ -366,9 +382,10 @@ fn options_of(spec: &SourceSpec, dialect: &dyn Dialect) -> Result<PullOptions, S
 
 /// Reads a source of the `webrtc`, `whep` or `wheps` scheme.
 pub fn parse(spec: &SourceSpec, registry: &DialectRegistry) -> Result<Parsed, SpecError> {
-    let (url, signalling) = address_of(spec)?;
+    let (url, signalling, unverified) = address_of(spec)?;
     let (key, dialect) = dialect_of(spec, signalling, registry)?;
-    let options = options_of(spec, dialect.as_ref())?;
+    let mut options = options_of(spec, dialect.as_ref())?;
+    options.insecure |= unverified && options.tls_pin.is_none();
     dialect.validate(&options)?;
     Ok(Parsed { url, key, dialect, options })
 }
