@@ -142,3 +142,11 @@ fn a_repair_is_counted_once_per_answer_that_changed() {
     repair(PRINTER).unwrap();
     assert!(repaired() > before);
 }
+
+#[test]
+fn a_codec_followed_only_by_its_repair_formats_is_not_skipped() {
+    let sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtpmap:96 H264/90000\r\n\
+               a=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\n";
+    let repaired = repair(sdp).unwrap();
+    assert_eq!((repaired.sdp.as_str(), repaired.skipped, repaired.removed), (sdp, None, 0));
+}

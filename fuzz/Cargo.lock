@@ -2198,6 +2198,7 @@ dependencies = [
  "fastrand",
  "if-addrs",
  "oxrtc-net",
+ "oxrtc-onvif",
  "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",

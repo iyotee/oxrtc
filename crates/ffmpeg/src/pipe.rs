@@ -26,12 +26,11 @@ impl FfmpegDriver {
         // ends with it.
         let lease = self.target.lease(sink.clone());
         let credential = lease.read_credential();
-        let args = self.arguments("", credential.as_ref()).await?;
+        let (args, launch) = self.arguments("", credential.as_ref()).await?;
         tracing::debug!(source = %self.label, "ffmpeg: starting, pictures on its output");
-        let mut process =
-            spawn_as("pipe", command(&self.launch, &args, Stdio::null(), Stdio::piped()), &self.launch.bin)
-                .await
-                .map_err(|e| SourceError::Unreachable(format!("ffmpeg: {e}")))?;
+        let mut process = spawn_as("pipe", command(&launch, &args, Stdio::null(), Stdio::piped()), &launch.bin)
+            .await
+            .map_err(|e| SourceError::Unreachable(format!("ffmpeg: {e}")))?;
         let tail = Tail::default();
         let (Some(mut stdout), stderr) = (process.child.stdout.take(), process.child.stderr.take()) else {
             stop(&mut process).await;

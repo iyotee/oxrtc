@@ -35,11 +35,22 @@ pub fn ffmpeg() -> Option<PathBuf> {
         .or_else(|| Some(PathBuf::from(DEFAULT_FFMPEG)).filter(|p| p.is_file()))
 }
 
-/// A UDP port nobody listens on right now (the system gave it to a bind to
-/// port 0 and it was released): never one of the NVR's.
+/// A UDP port nothing holds on 127.0.0.1. It is let go before it is used, so it comes from below the ports
+/// the system hands out by itself (Linux from 32768, Windows from 49152), where a neighbour's `:0` would take
+/// it in between; each process starts at its own place, and never gives the same one twice. Always even: an RTP
+/// sender's RTCP goes to the port after the one it is given.
 pub fn free_udp_port() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap().port()
+    const PAIRS: u32 = 6000;
+    static DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let start = std::process::id().wrapping_mul(97);
+    for _ in 0..PAIRS {
+        let draw = DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = 20_000 + u16::try_from(start.wrapping_add(draw) % PAIRS).unwrap() * 2;
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free UDP port between 20000 and 32000");
 }
 
 /// A hub with the listening sources, quick retries and a short idle grace.
@@ -74,6 +85,9 @@ pub async fn next(sub: &mut Subscription) -> Event {
 /// The arguments of FFmpeg pushing a test pattern as H.264 to `video_port` and
 /// a tone as Opus to `audio_port` (both on 127.0.0.1), for `seconds`, in real
 /// time. `sdp`, when given, is the file FFmpeg writes its SDP to.
+///
+/// The ports it sends FROM are given too: left alone it takes any port and wants the next one for RTCP,
+/// and where the system hands ports out one after the other (Windows) a neighbour test has that one.
 pub fn push_args(
     video_port: u16,
     audio_port: u16,
@@ -97,9 +111,10 @@ pub fn push_args(
     }
     args.extend(video.split(' ').map(str::to_owned));
     args.extend(["-payload_type".into(), "96".into()]);
-    args.extend(["-f".into(), "rtp".into(), format!("rtp://127.0.0.1:{video_port}?pkt_size=1200")]);
+    let from = || format!("localrtpport={}&localrtcpport={}", free_udp_port(), free_udp_port());
+    args.extend(["-f".into(), "rtp".into(), format!("rtp://127.0.0.1:{video_port}?pkt_size=1200&{}", from())]);
     args.extend("-map 1:a -c:a libopus -ar 48000 -ac 2 -b:a 64k -payload_type 97".split(' ').map(str::to_owned));
-    args.extend(["-f".into(), "rtp".into(), format!("rtp://127.0.0.1:{audio_port}")]);
+    args.extend(["-f".into(), "rtp".into(), format!("rtp://127.0.0.1:{audio_port}?{}", from())]);
     args
 }
 

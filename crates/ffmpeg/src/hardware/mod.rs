@@ -7,6 +7,7 @@
 //! - [`transform`]: what an engine changes in a source's arguments, go2rtc's
 //!   `MakeHardware` (`#hardware`, FFHW3), and [`Request`], what the source asks.
 
+pub(crate) mod access;
 mod engine;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzz;

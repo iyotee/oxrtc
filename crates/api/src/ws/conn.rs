@@ -46,9 +46,30 @@ pub(crate) struct Context {
     pub(crate) shutdown: CancellationToken,
     /// The socket's place in the bounds, let go when it ends.
     pub(crate) _slot: crate::slots::Slot,
+    /// What the principal of the handshake may do (`crate::Auth::Users`);
+    /// `None` for the API's own credential.
+    pub(crate) grant: Option<oxrtc_core::auth::Grant>,
 }
 
 impl Context {
+    /// The message's type when the socket's principal may not have `src` by
+    /// that type's protocol ([`crate::authz::routes::socket_message`]); a
+    /// publisher's offer (`dst`) was asked at the handshake.
+    fn not_allowed(&self, incoming: &Incoming) -> Option<&'static str> {
+        let grant = self.grant.as_ref()?;
+        let src = self.src.as_deref().filter(|src| !src.is_empty())?;
+        let (kind, about) = match incoming {
+            Incoming::Offer { dialect, .. } => ("webrtc", dialect.offer_type()),
+            Incoming::Mse(_) => ("mse", "mse"),
+            Incoming::Hls(_) => ("hls", "hls"),
+            Incoming::Mjpeg => ("mjpeg", "mjpeg"),
+            Incoming::Mp4(_) => ("mp4", "mp4"),
+            Incoming::BadOffer { .. } | Incoming::Candidate(_) | Incoming::Ignored => return None,
+        };
+        let needs = crate::authz::routes::socket_message(kind, src)?;
+        (!grant.allows_through(needs.action, src, needs.protocol)).then_some(about)
+    }
+
     /// The stream `src` names (made from its `paths:` entry when there is
     /// none, `crate::lookup`), or go2rtc's `GetOrPatch` of `src` and `name`
     /// (`crate::streams::get_or_patch`): every mode of the socket, as go2rtc's.
@@ -241,6 +262,11 @@ impl Socket {
         let Ok(incoming) = message::parse(text.as_str()) else {
             return Err(End::Close(INVALID, "not a message"));
         };
+        // A permission limited to some protocols holds for each message
+        // (F20H3): the handshake only said the stream may be read.
+        if let Some(about) = self.context.not_allowed(&incoming) {
+            return self.send(Outgoing::Error { about, reason: "not allowed".to_owned() }).await;
+        }
         match incoming {
             Incoming::Offer { sdp, dialect, ice_servers } => self.offer(sdp, dialect, ice_servers, in_flight).await,
             Incoming::BadOffer { dialect, reason } => {

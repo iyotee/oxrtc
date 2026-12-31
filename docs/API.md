@@ -285,7 +285,25 @@ contract's 250 ms pause, counted as a failure of the address (the `429` rule
 above); an authorizer that cannot decide (its hashing gate is busy) is `503`
 with `Retry-After` and no failure. The session ends at the grant's end (a
 token's `exp`, a backend's `expireAt`) and as soon as the user is removed or
-changed (`Authorizer::is_current`, read at the session's next use).
+changed (`Authorizer::is_current`, read at the session's next use). A stream
+or a socket already open is not ended by either.
+
+Beyond the stream a request names, the grant is asked for what the request
+does:
+
+- a `src` that is a source (`/api/ws`, `/api/frame.jpeg`, `/api/stream.mp4`,
+  go2rtc's `GetOrPatch`) needs `streams` on the name it is set under: `read`
+  alone does not make the server open a URL;
+- a `src` that links to this server's own RTSP listener needs `read` on the
+  stream it links to;
+- a permission limited to some `protocols` holds for each message of
+  `/api/ws` (`webrtc`, `mse`, `hls`, `mjpeg`, `mp4`), answered
+  `{"type": "error", "value": "<type>: not allowed"}` otherwise;
+- a viewer's microphone line is taken only with `talk` on the stream, and
+  `POST /api/streams?dst=<stream>` (play on its speaker) needs `talk`;
+- a request that names no stream (a listing other than `GET /api/streams`,
+  `DELETE /api/publish`, the RTSPtoWeb routes whose body names it) needs a
+  permission on every stream: no `path`, or `*`, and no `except`.
 
 ### `GET /api/login`
 

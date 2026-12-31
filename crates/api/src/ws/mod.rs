@@ -172,6 +172,7 @@ pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> 
         limits: state.ws_limits,
         shutdown,
         _slot: slot,
+        grant: parts.extensions.get::<oxrtc_core::auth::Grant>().cloned(),
     };
     // From here the connection carries frames, not requests: the listener's
     // clock for a request's head must not run on them.

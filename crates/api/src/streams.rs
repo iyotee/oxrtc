@@ -53,9 +53,9 @@ pub(crate) async fn list(
     if query.first("src").is_none() {
         // A principal sees the streams it may read, not the others' names (F20H2).
         let shown = |name: &str| {
-            grant.as_ref().is_none_or(|g| {
-                g.allows(oxrtc_core::auth::Action::Read, name) || g.allows(oxrtc_core::auth::Action::Api, "")
-            })
+            grant
+                .as_ref()
+                .is_none_or(|g| crate::authz::gate::reads(g, name) || g.allows(oxrtc_core::auth::Action::Api, ""))
         };
         let all: BTreeMap<String, _> = state
             .hub
@@ -253,20 +253,8 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
     if let Some(stream) = state.hub.get(src) {
         return Some(stream);
     }
-    if !state.settings().permissions.stream_changes || !src.contains(':') {
-        return None;
-    }
-    let linked = own_stream(state, src);
-    let name = match (name, &linked) {
-        (Some(name), _) => name.to_owned(),
-        (None, Some(linked)) => return state.hub.get(linked),
-        (None, None) => named_after(src),
-    };
-    let source = match linked {
-        Some(linked) if linked == name => return state.hub.get(&linked),
-        Some(linked) => format!("stream:{linked}"),
-        None => src.to_owned(),
-    };
+    let patch = patch_of(state, src, name)?;
+    let Some((name, source)) = patch.sets else { return state.hub.get(&patch.reads?) };
     if let (Some(stream), Ok(spec)) = (state.hub.get(&name), oxrtc_core::SourceSpec::parse(&source))
         && stream.specs().any(|s| s == spec)
     {
@@ -283,6 +271,32 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
             None
         }
     }
+}
+
+/// What [`get_or_patch`] does with a `src` that is no stream: the one reading
+/// of the request, which it carries out and `crate::authz::gate` asks a
+/// principal's permissions about.
+pub(crate) struct Patch {
+    /// The stream of this server a link `src` reads.
+    pub(crate) reads: Option<String>,
+    /// The stream set, and the source it is given.
+    pub(crate) sets: Option<(String, String)>,
+}
+
+/// `None` when nothing is done: `src` is a stream, or no source, or streams
+/// are not to be changed.
+pub(crate) fn patch_of(state: &ApiState, src: &str, name: Option<&str>) -> Option<Patch> {
+    if state.hub.get(src).is_some() || !state.settings().permissions.stream_changes || !src.contains(':') {
+        return None;
+    }
+    let linked = own_stream(state, src);
+    let sets = match (name, &linked) {
+        (None, Some(_)) => None,
+        (Some(name), Some(linked)) if name == linked => None,
+        (name, Some(linked)) => Some((name?.to_owned(), format!("stream:{linked}"))),
+        (name, None) => Some((name.map_or_else(|| named_after(src), str::to_owned), src.to_owned())),
+    };
+    Some(Patch { reads: linked, sets })
 }
 
 /// The port of this server's own RTSP listener (`rtsp.listen`), when it has one.
