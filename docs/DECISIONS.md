@@ -13087,6 +13087,7 @@ picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with t
 for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
+Measured again on a quiet PC (2026-12-31, release build, one 1080p25 H.264 camera, `ffmpeg -frames:v 1` over RTSP, 6 runs each in A B B A order): `#hardware=cuda` 4.2 s median (3.8 to 6.0) against go2rtc 1.9.15's 4.7 s (3.8 to 7.4), software 3.6 s against 4.8 s: the 13 to 20 s does not reproduce.
 
 **Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
 than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
