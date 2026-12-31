@@ -12574,6 +12574,16 @@ and go2rtc's own client dials each of them first as the oracle. A real XProtect 
 `videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
 anticipate. Listed in the ROADMAP's WH3 line.
 
+**Review of the stream (2026-12-30).** Four things changed. A `#redirect=any` POST answered by another host leaves
+that host's session resource without the source's credentials: the offer already crossed without them (the client
+drops them), but the `PATCH` and the `DELETE` were addressed to the resource with them. A `milestone` source takes
+no `#redirect=any`: every body it sends holds the password, the token or a TURN credential, and go2rtc 1.9.15's
+client (Go's) repeats a body across hosts. `webrtc:httpx://` is `https` without the certificate check, as go2rtc's
+milestone client takes it. The Creality repair skips the first payload type only when a codec remains after it
+(go2rtc drops it whatever follows, which leaves a printer that answers one codec and its `rtx` with no picture).
+A `201` answer that is refused is still `DELETE`d, and a token the gateway could not take is offered again after a
+quarter of its life. MediaMTX 1.21.3 has neither dialect.
+
 ## D218 - HTTP ingest: `POST /api/stream.ts?dst=` and `POST /api/stream?dst=` feed an existing stream through the core's ingest registry, opt-in, one publisher a stream, bounded (F14 TSOUT3, 2026-12-27)
 
 **What the references do, measured on 2026-12-27 on the reference binaries.** go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `inputMpegTS`, `internal/http/http.go`
@@ -12824,6 +12834,11 @@ the service writes that is not what its type says is skipped rather than fatal b
 for it); and a candidate before the answer is held because the service interleaves the two, which go2rtc's client does not survive.
 The client id from the signed URL is accepted because a viewer URL cannot connect without `X-Amz-ClientId`: asking for it twice only invites
 a mismatch, and when both are written the fragment wins. `PeerError::Auth` carries no text, so the hint that a URL expires is a log line.
+
+**Review, 2026-12-31.** A `webrtc:` source holds 16 KiB, not 4096 bytes (`MAX_WEBRTC_SPEC_LEN`): a viewer URL signed with a
+temporary credential plus the service's TURN list passes 4096 and go2rtc takes any length; `#client_id` holds the 256 characters Amazon
+allows; the address a dialect is handed is redacted as a `webrtc:` one, so its signature and session token no longer show in a `Debug`;
+and both transports' `Authorization` is composed in one place (`source/http.rs`).
 
 **Not done.** Signing the URL, calling `DescribeSignalingChannel`, `GetSignalingChannelEndpoint` and `GetIceServerConfig` and re-signing on a `403`
 are WS4. The service's `RECONNECT_ICE_SERVER` is ignored. Nothing was run on AWS.
