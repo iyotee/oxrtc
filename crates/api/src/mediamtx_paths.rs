@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, patch};
 
 use crate::ApiState;
-use crate::backend::{AnswerError, Answered, PublishError, PublishVia, ResourceError};
+use crate::backend::{AnswerError, Answered, ResourceError};
 use crate::mediamtx_pages::{player, publisher, redirect, usable};
 use crate::resource::TRICKLE_CONTENT_TYPE;
 use crate::routes::{MAX_BODY_BYTES, offer_body, text};
@@ -151,22 +151,7 @@ async fn publish(
     remote: Option<std::net::SocketAddr>,
     user_agent: Option<String>,
 ) -> Result<Answered, Box<Response>> {
-    let Some(publisher) = state.publisher.clone() else {
-        return Err(Box::new(error(StatusCode::NOT_IMPLEMENTED, "publishing is not enabled")));
-    };
-    let name = stream.name().to_owned();
-    publisher.accept(stream, sdp, remote, user_agent, PublishVia::Http).await.map_err(|refused| {
-        let (status, message) = match &refused {
-            PublishError::BadOffer(reason) => (StatusCode::BAD_REQUEST, reason.clone()),
-            PublishError::NoUsableTrack(reason) => (StatusCode::NOT_ACCEPTABLE, reason.clone()),
-            PublishError::AlreadyPublishing => (StatusCode::CONFLICT, refused.to_string()),
-            PublishError::Busy => (StatusCode::SERVICE_UNAVAILABLE, refused.to_string()),
-            PublishError::Unsupported(reason) => (StatusCode::NOT_IMPLEMENTED, reason.clone()),
-            PublishError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, refused.to_string()),
-        };
-        if refused != PublishError::Busy {
-            tracing::warn!(stream = %name, "api: publisher refused over whip: {refused}");
-        }
+    crate::whip::publish(state, stream, sdp, remote, user_agent).await.map_err(|(status, message)| {
         let mut reply = error(status, message);
         if status == StatusCode::SERVICE_UNAVAILABLE {
             reply.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(1));

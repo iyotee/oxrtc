@@ -14320,3 +14320,19 @@ and gains timeouts, retries, a bounded queue and a signature. Behind MediaMTX: a
 a program (a shell, FFmpeg, a script) is not run, on purpose (CLAUDE.md); a value put in an address
 is percent-encoded; the `paths:` section's `runOn*` keys are read and not acted on yet.
 
+
+## D268 - `POST /api/webrtc?dst=` is go2rtc's WHIP, with `DELETE ?id=` and `OPTIONS` beside it (F11 WHIPR1, WHIPR3 review, 2026-12-31)
+
+WHIPR1's route was never built: the publisher backend had reached the binary (D252) through `/api/ws?dst=` and
+MediaMTX's `/<name>/whip` only, so go2rtc's own WHIP address answered `400 src is required`, and `publish.html` and
+`/<name>/publish`, which post to it, could not publish to this server. go2rtc 1.9.15 (measured) takes the offer on
+`POST /api/webrtc?dst=` whatever its media type (`201`, `Location: webrtc?id=`; unknown stream `404 stream not found`;
+no SDP `500`), `DELETE ?id=` (`200`, `404`, `400`) and `OPTIONS` (`204`); `src` wins over `dst`.
+
+oxrtc does the same with these choices. 1. **One call to the publisher backend over HTTP** (`whip::publish`), which
+this route words in plain text and `/<name>/whip` in MediaMTX's JSON: one mapping of a refusal to a status. 2. The
+statuses are D224's, not go2rtc's `500` for an offer that cannot be read. 3. A JSON description is also taken and
+answered in kind; a form media type is read raw, as go2rtc does (`curl --data-binary` names one). 4. The permission
+is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
+(go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
+would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.

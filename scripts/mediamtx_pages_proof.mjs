@@ -1,7 +1,8 @@
 // MediaMTX's page addresses in a real browser (F11 WHIPR3): headless Edge through
 // Playwright against the real oxrtc binary, a real camera (go2rtc serving
 // FFmpeg's test card), the player at `/<name>/` and the publish page at
-// `/<name>/publish`.
+// `/<name>/publish`, which publishes the browser's fake camera into a second
+// stream, as `/publish.html?dst=` does (both post to `POST /api/webrtc?dst=`).
 //
 //   node scripts/mediamtx_pages_proof.mjs <oxrtc exe> <go2rtc exe> <ffmpeg exe> <playwright dir> <out dir>
 //
@@ -63,7 +64,7 @@ const camera = spawn(go2rtc, ['-config', path.join(work, 'go2rtc.yaml')], { cwd:
 await waitPort(camRtsp, 'go2rtc')
 fs.writeFileSync(path.join(work, 'oxrtc.yaml'),
   `api:\n  listen: "127.0.0.1:${api}"\n  token: "${TOKEN}"\nrtsp:\n  listen: "127.0.0.1:${rtsp}"\nwebrtc:\n  listen: "127.0.0.1:${webrtc}"\n  candidates: []\n` +
-  `streams:\n  cam: "rtsp://127.0.0.1:${camRtsp}/card"\n`)
+  `streams:\n  cam: "rtsp://127.0.0.1:${camRtsp}/card"\n  selfie: "publisher:"\n`)
 const server = spawn(exe, ['-c', path.join(work, 'oxrtc.yaml')], { cwd: work, stdio: ['ignore', logOf('oxrtc'), logOf('oxrtc')] })
 await waitPort(api, 'oxrtc')
 const base = `http://127.0.0.1:${api}`
@@ -73,17 +74,21 @@ const auth = { Authorization: 'Bearer ' + TOKEN }
 const held = await fetch(`${base}/api/preload?src=cam&video`, { method: 'PUT', headers: auth })
 check('the camera is held open', held.status === 200, String(held.status))
 
-const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--autoplay-policy=no-user-gesture-required',
+  '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--allow-loopback-in-peer-connection'] })
 const errors = []
 const failed = []
 const until = async (fn, ms = 20000) => {
   const end = Date.now() + ms
   for (;;) { const r = await fn(); if (r) return r; if (Date.now() > end) return null; await sleep(150) }
 }
+// A publisher's Stop closes its peer connection and then deletes the session, which
+// the server may have ended already on the connection's close: `404` is that case.
+const ended = url => new URL(url).pathname.startsWith('/api/webrtc/')
 const watch = page => {
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('console', m => { if (m.type() === 'error' && !(/status of 404/.test(m.text()) && m.location().url && ended(m.location().url))) errors.push(m.text()) })
   page.on('pageerror', e => errors.push(String(e)))
-  page.on('response', r => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) failed.push(r.status() + ' ' + new URL(r.url()).pathname) })
+  page.on('response', r => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico') && !(r.status() === 404 && r.request().method() === 'DELETE' && ended(r.url()))) failed.push(r.status() + ' ' + new URL(r.url()).pathname) })
 }
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -139,6 +144,27 @@ try {
   check('it asked the root for its script and its offer', seen.includes('GET /ui/player.js') && seen.some(l => l.startsWith('POST /api/webrtc')), seen.slice(0, 8).join(' | '))
   const title = await player.textContent('#title')
   check('the title names the stream', /cam/.test(title || ''), String(title))
+  // Each of the two publish addresses puts the fake camera into `selfie`, a
+  // reader gets a picture of it, and Stop ends the session.
+  for (const address of ['/selfie/publish', '/publish.html?dst=selfie']) {
+    const sender = await context.newPage()
+    watch(sender)
+    await sender.goto(base + address)
+    await sender.waitForSelector('#start:not([disabled])')
+    await sender.click('#start')
+    const state = await until(async () => (await sender.textContent('#state'))?.trim() === 'publishing')
+    check(`${address} publishes to this server`, !!state, `${await sender.textContent('#state')} ${await sender.textContent('#message')}`)
+    const picture = await until(async () => {
+      const reply = await fetch(`${base}/api/frame.mp4?src=selfie`, { headers: auth })
+      const size = (await reply.arrayBuffer()).byteLength
+      return reply.status === 200 && size > 1000 ? size : null
+    })
+    check(`a reader gets a picture of what ${address} sends`, !!picture, String(picture))
+    await sender.screenshot({ path: `${out}/4-publishing-${address.includes('?') ? 'html' : 'name'}.png`, fullPage: true })
+    await sender.click('#stop')
+    await until(async () => (await sender.textContent('#state'))?.trim() !== 'publishing')
+    await sender.close()
+  }
   check('no request failed', failed.length === 0, failed.join(' | '))
   check('no page error', errors.length === 0, errors.join(' | ').slice(0, 300))
   void requests
