@@ -162,12 +162,23 @@
     return out;
   }
 
-  /** The kinds of media an answer turns down (a media section with port 0): `['video']`. */
+  /**
+   * The kinds of media an answer turns down (a media section with port 0, or
+   * `a=inactive`: how the server refuses the section that tags the bundle):
+   * `['video']`.
+   */
   function rejectedKinds(answer) {
     const out = [];
+    let kind = null;
+    const refuse = () => { if (kind && !out.includes(kind)) out.push(kind); };
     for (const line of String(answer).split(/\r?\n/)) {
-      const media = /^m=(audio|video) (\d+) /.exec(line);
-      if (media && media[2] === '0' && !out.includes(media[1])) out.push(media[1]);
+      if (line.startsWith('m=')) {
+        const media = /^m=(audio|video) (\d+) /.exec(line);
+        kind = media ? media[1] : null;
+        if (media && media[2] === '0') refuse();
+      } else if (line === 'a=inactive') {
+        refuse();
+      }
     }
     return out;
   }
