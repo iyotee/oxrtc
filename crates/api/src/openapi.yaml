@@ -908,9 +908,10 @@ paths:
   /api/webrtc:
     post:
       tags: [WebRTC]
-      summary: A WebRTC offer for a stream - SDP (WHEP), JSON or a base64 form
+      summary: A WebRTC offer for a stream - SDP (WHEP), JSON or a base64 form; with dst, a publisher's (WHIP)
       parameters:
-        - { $ref: "#/components/parameters/src" }
+        - { name: src, in: query, required: false, description: "The stream to watch; without it, dst is required.", schema: { type: string } }
+        - { name: dst, in: query, required: false, description: "The declared stream to publish into (go2rtc's WHIP): the body is the offer whatever its media type, application/json aside.", schema: { type: string } }
         - name: X-Forwarded-Prefix
           in: header
           required: false
@@ -927,8 +928,24 @@ paths:
         "200": { description: The answer in the JSON or form shape of the offer. }
         "400": { description: Not an offer this server answers. }
         "404": { $ref: "#/components/responses/notFound" }
+        "406": { description: "A publisher's offer with no usable track." }
+        "409": { description: The stream has a publisher and overriding it is off. }
         "500": { description: "streams: <reason>" }
-        "503": { description: No session slot left. }
+        "503": { description: No session or publisher slot left. }
+    delete:
+      tags: [WebRTC]
+      summary: End a session by its id (go2rtc's form)
+      parameters:
+        - { name: id, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: No id. }
+        "404": { description: No such session. }
+    options:
+      tags: [WebRTC]
+      summary: What the endpoint takes
+      responses:
+        "204": { description: "Allow: POST, DELETE, OPTIONS." }
 
   /api/webrtc/{id}:
     parameters:
@@ -1452,7 +1469,7 @@ paths:
       responses:
         "200": { description: OK, content: { video/x-yuv4mpeg: {} } }
         "400": { description: a format, a rate or a size over api.y4m_max_pixels that is not allowed, the key named }
-        "503": { description: too many raw responses (4 at once, 2 an address) }
+        "503": { description: too many raw responses (64 at once, 16 an address) }
 
   /api/stream.m3u8:
     get:

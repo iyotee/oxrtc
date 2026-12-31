@@ -11,14 +11,20 @@ use std::hint::black_box;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// A plain function with no span in it: only a sampler can see it.
+/// A plain function with no span in it: only a sampler can see it. Its loop
+/// calls nothing, not even in a build without optimisation (a `for` over a
+/// range calls `next` there, `black_box` is a call too): the time is its own,
+/// whichever instruction the processor stops on when the timer fires.
 #[inline(never)]
 fn busy_loop_with_no_span(until: Instant) -> u64 {
     let mut acc = 0_u64;
     while Instant::now() < until {
-        for i in 0..10_000_u64 {
-            acc = black_box(acc.wrapping_add(i.wrapping_mul(2_654_435_761)));
+        let mut i = 0_u64;
+        while i < 10_000 {
+            acc = (acc ^ i).wrapping_mul(2_654_435_761);
+            i += 1;
         }
+        acc = black_box(acc);
     }
     acc
 }
@@ -68,7 +74,8 @@ fn go_tool_pprof_names_a_function_that_has_no_span() {
         .lines()
         .find(|l| l.trim_end().ends_with("busy_loop_with_no_span"))
         .unwrap_or_else(|| panic!("the busy function is in the top:\n{text}"));
-    // Two threads of about 1.5 s each, own time: well over a second in all.
-    let flat = line.split_whitespace().next().unwrap_or_default();
-    assert!(flat.ends_with("ms") || flat.ends_with('s'), "a time in the flat column: {line}");
+    // The columns: own time, its share, the running sum, time with callees, its
+    // share. Nothing else in this process works, so most of it is that function's.
+    let share = line.split_whitespace().nth(1).and_then(|s| s.strip_suffix('%')).and_then(|s| s.parse::<f64>().ok());
+    assert!(share.is_some_and(|s| s > 50.0), "most of the time is the busy function's own:\n{text}");
 }

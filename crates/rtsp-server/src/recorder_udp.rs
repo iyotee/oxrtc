@@ -94,6 +94,11 @@ impl PublisherLeg {
         Ok(())
     }
 
+    /// Whether no track was set up: a `SETUP` that was refused leaves no leg.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.registered.is_empty()
+    }
+
     /// From `RECORD` on: the receiver reports start.
     pub(crate) fn start(&mut self) {
         if std::mem::replace(&mut self.started, true) {

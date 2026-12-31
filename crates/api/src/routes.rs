@@ -227,7 +227,8 @@ pub fn router(state: ApiState) -> Router {
         // The support bundle: configuration, versions, stack, metrics, log (F21D4).
         .route("/api/v1/diagnostics", get(crate::diagnostics::get))
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
-        .route("/api/webrtc", post(webrtc))
+        // `src` a viewer's offer, `dst` a publisher's (go2rtc's WHIP, F11).
+        .route("/api/webrtc", post(webrtc).delete(crate::whip::delete_by_query).options(crate::whip::options))
         // MediaMTX's WebRTC URL layout, unless `api.mediamtx_routes` is off (F11 WHIPR3).
         .merge(crate::mediamtx_paths::router(&state))
         // Awaited up to 30 s for the engine's report (F22RL1, 4.2); the
@@ -404,7 +405,7 @@ async fn delete_preload(State(state): State<ApiState>, uri: Uri) -> Reply {
 /// How an offer came, and so how its answer goes back (go2rtc's three
 /// forms of `POST /api/webrtc?src=`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OfferForm {
+pub(crate) enum OfferForm {
     /// `application/json`: `{"type": "offer", "sdp": ...}` in,
     /// `{"type": "answer", "sdp": ...}` out, `200` (Home Assistant's
     /// `go2rtc-client`, `forward_whep_sdp_offer`).
@@ -418,7 +419,7 @@ enum OfferForm {
 }
 
 impl OfferForm {
-    fn of(headers: &axum::http::HeaderMap) -> Self {
+    pub(crate) fn of(headers: &axum::http::HeaderMap) -> Self {
         let kind = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let kind = kind.split(';').next().unwrap_or_default().trim();
         if kind.eq_ignore_ascii_case("application/json") {
@@ -430,8 +431,14 @@ impl OfferForm {
         }
     }
 
+    /// A publisher's offer is the SDP whatever its media type says (go2rtc
+    /// reads the body raw), the JSON description aside.
+    pub(crate) fn of_publisher(self) -> Self {
+        if self == Self::Json { self } else { Self::Sdp }
+    }
+
     /// The SDP of the body.
-    fn offer(self, body: &[u8]) -> Result<String, Fail> {
+    pub(crate) fn offer(self, body: &[u8]) -> Result<String, Fail> {
         match self {
             Self::Json => {
                 #[derive(serde::Deserialize)]
@@ -457,7 +464,7 @@ impl OfferForm {
 
     /// The answer in the offer's form; the session's resource named in every
     /// form (oxrtc only: go2rtc names none).
-    fn answer(self, answered: crate::backend::Answered, prefix: &str) -> Response {
+    pub(crate) fn answer(self, answered: crate::backend::Answered, prefix: &str) -> Response {
         let (kind, body) = match self {
             Self::Sdp => return crate::resource::created(answered, prefix),
             Self::Json => ("application/json", serde_json::json!({"type": "answer", "sdp": answered.sdp}).to_string()),
@@ -494,6 +501,12 @@ pub(crate) async fn offer_body(
 
 async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
+    // go2rtc's `syncHandler`: `src` first, an empty one being none.
+    if query.first("src").is_none_or(str::is_empty)
+        && let Some(dst) = query.first("dst").filter(|dst| !dst.is_empty())
+    {
+        return crate::whip::offer(state, dst, request).await;
+    }
     let stream = query.stream_read(&state, &request)?;
     let answerer = state.answerer.clone().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled"))?;
     let remote = crate::mp4::remote(request.extensions());

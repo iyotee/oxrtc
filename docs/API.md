@@ -558,7 +558,8 @@ preload"). A second `PUT` of the same stream replaces the first once it holds.
 
 ### `POST /api/webrtc`
 
-A viewer's offer for `?src=<name>`, in go2rtc's three forms:
+A viewer's offer for `?src=<name>`, in go2rtc's three forms, or a publisher's for
+`?dst=<name>` (go2rtc's WHIP, below). `src` wins when both are given; an empty one is none.
 
 - `Content-Type: application/sdp` (or none): WHEP (RFC 9725). `201`, the
   answer in the body, **`Location: /api/webrtc/<id>`** (the session) and
@@ -582,6 +583,29 @@ source). `404 stream not found`; `400` for an offer that shares no codec with
 the stream (go2rtc's words: `streams: codecs not matched: video:H265 => video:H264`);
 `500 streams: <reason>` when no source opens; `503` past `webrtc.max_sessions`
 or `webrtc.max_sessions_per_ip`.
+
+#### `POST /api/webrtc?dst=<name>`: publish (WHIP)
+
+go2rtc's WHIP address, the one OBS is given for it, `publish.html` and
+`/<name>/publish` post to. The body is the publisher's SDP offer whatever its
+`Content-Type` says (go2rtc reads it raw): `201`, `Content-Type:
+application/sdp`, the answer, `Location: /api/webrtc/<id>` and `Accept-Patch`.
+`{"type":"offer","sdp":...}` with `Content-Type: application/json` is answered
+`200` in the same shape (**oxrtc only**). `<name>` is a declared stream.
+Refusals, in plain text: `404 stream not found`, `400` the offer cannot be read,
+`406` no usable track, `409` the stream has a publisher and overriding it is off,
+`413` over 64 KiB, `408` the body late, `501 publishing is not enabled`, `503`
+with `Retry-After` past `webrtc.max_publishers` or `max_publishers_per_ip`. The
+permission is `Publish` on `<name>`, with the API's credential.
+
+### `DELETE /api/webrtc`
+
+go2rtc's way to end a session, a viewer's or a publisher's: `?id=<id>`, as
+`DELETE /api/webrtc/{id}`; `400` without an `id`.
+
+### `OPTIONS /api/webrtc`
+
+`204` with `Allow: POST, DELETE, OPTIONS`, as go2rtc's `204`.
 
 ### `PATCH /api/webrtc/{id}`
 
@@ -1109,8 +1133,9 @@ The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
 for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
 it for each reader (go2rtc serves it only from a source that is raw already,
 `ffmpeg:camera#video=raw/gray8`, and answers an empty `200` for any other
-stream): four at once, two an address, `503` past them, so that decoded video
-cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
+stream): 64 at once (fewer where `ffmpeg.max_processes` is lower), 16 an
+address, `503` past them, so that one analyser reads every camera and decoded
+video still cannot take the machine. A YUV4MPEG2 file has no timestamps, so it is made
 constant rate and small by default: 4:2:0, at most 1920x1080
 (`api.y4m_max_pixels`), 15 pictures a second (`api.y4m_max_fps`).
 

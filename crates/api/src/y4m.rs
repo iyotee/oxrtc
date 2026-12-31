@@ -3,7 +3,7 @@
 //!
 //! The picture is decoded by one FFmpeg per reader (`oxrtc_ffmpeg::RawVideo`:
 //! go2rtc serves only a stream that is raw already, `ffmpeg:camera#raw`), so
-//! the readers are few: the processes at once ([`MAX_READERS`]) and each
+//! the readers are bounded: the processes at once ([`MAX_READERS`]) and each
 //! address's ([`MAX_READERS_PER_IP`]). `width`, `height` and `rotate` shape
 //! the picture as they do `frame.jpeg`'s; `format` (`gray8`, `yuv420p`,
 //! `yuv422p`, `yuv444p`: go2rtc's `raw/` templates), `fps` and `start` are
@@ -15,6 +15,7 @@
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use oxrtc_core::raw_video::{DEFAULT_FPS, DEFAULT_MAX_PIXELS, PixelFormat, RawOptions};
+pub(crate) use oxrtc_core::raw_video::{MAX_READERS, MAX_READERS_PER_IP};
 
 use crate::backend::{RawChunks, RawVideoError};
 use crate::rawout::{self, Next, Piece, Producer, RawBody};
@@ -28,11 +29,6 @@ pub const CONSUMER_KIND: &str = "yuv4mpegpipe";
 /// The `Content-Type` of `stream.y4m`: go2rtc sets none (Go sniffs `text/plain`
 /// from the header line); a file of this format is `video/x-yuv4mpeg`.
 pub const CONTENT_TYPE: &str = "video/x-yuv4mpeg";
-
-/// Raw responses open at once, every address together.
-pub const MAX_READERS: usize = 4;
-/// Raw responses one address keeps open at once.
-pub const MAX_READERS_PER_IP: usize = 2;
 
 /// What a request may ask of the file: the configuration's bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

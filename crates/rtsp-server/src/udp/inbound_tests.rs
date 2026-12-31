@@ -124,3 +124,22 @@ async fn a_report_before_the_first_packet_counts_only_for_the_ssrc_it_names() {
     other.rtp(&rtp(1, 0, 8), now);
     assert!(other.sender().is_none(), "a report for another SSRC was adopted");
 }
+
+#[tokio::test]
+async fn a_goodbye_of_one_track_leaves_the_others_publishing() {
+    // A BYE is about one source (RFC 3550 6.6): the sound of a publisher may
+    // end while its picture goes on.
+    let (tx, _rx) = mpsc::channel(8);
+    let uplink = Uplink::new();
+    let picture = TrackIn::new(uplink.clone(), 0, tx.clone(), HZ);
+    let sound = TrackIn::new(uplink.clone(), 1, tx, HZ);
+    let now = Instant::now();
+    picture.rtp(&rtp(1, 0, 7), now);
+    sound.rtp(&rtp(1, 0, 8), now);
+    for _ in 0..2 {
+        assert_eq!(sound.rtcp(&[Packet::Bye { sources: vec![8] }], now), Taken::Goodbye);
+        assert!(!uplink.bye.is_cancelled(), "one track's goodbye ended the publication");
+    }
+    assert_eq!(picture.rtcp(&[Packet::Bye { sources: vec![7] }], now), Taken::Goodbye);
+    assert!(uplink.bye.is_cancelled());
+}

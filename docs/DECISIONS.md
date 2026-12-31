@@ -10474,6 +10474,10 @@ so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by th
    lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
    `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
    as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+   The keys of `-x264-params`, `-x264opts` and `-x265-params` are a list too (`rawargs/params.rs`, review of FFRAW3): the
+   encoders read them as their own configuration and `dump-yuv=oxrtc.yaml`, `stats=`, `csv=` or `analysis-save=` wrote or
+   replaced a file in the server's working directory, `cqmfile=` read one (each measured on FFmpeg 8.0.1); go2rtc runs
+   them, and its own templates' `level=5.1:high-tier=0` passes.
 3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
    two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
 4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
@@ -13099,6 +13103,7 @@ picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with t
 for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
 on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
 not found and is left open (ROADMAP).
+Measured again on a quiet PC (2026-12-31, release build, one 1080p25 H.264 camera, `ffmpeg -frames:v 1` over RTSP, 6 runs each in A B B A order): `#hardware=cuda` 4.2 s median (3.8 to 6.0) against go2rtc 1.9.15's 4.7 s (3.8 to 7.4), software 3.6 s against 4.8 s: the 13 to 20 s does not reproduce.
 
 **Confinement (review, 2026-12-31).** Under `oxrtc-exec` (D5) no engine could open its device, so on Linux oxrtc did less
 than go2rtc and MediaMTX, which confine nothing. Rather than dropping the sandbox for an engine, a probe of it and a run on
@@ -13233,9 +13238,13 @@ place for 78 MB/s), and a raw track on a stream would serve nobody who cannot al
 templates `raw`, `raw/gray8`, `raw/yuv420p`, `raw/yuv422p`, `raw/yuv444p` and `output/raw` stay in the table: `raw` is what the
 route runs (`-c:v rawvideo`, read from the file's `ffmpeg:` section when the operator overrides it).
 
-**What is not as the plan wrote it.** The plan's slot bound was 64 in all and 16 an address (the MP4 response class); D69's 4 and
-2 stay, because each reader is an FFmpeg decoding a camera and `ffmpeg.max_processes` is the bound the operator turns for the
-machine. The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
+**The places (the review of this step).** D69's 4 at once and 2 an address left oxrtc behind go2rtc, whose one FFmpeg a raw
+source serves any number of readers: an analyser on one host reading three cameras got a `503` on the third. The plan's bounds
+now hold, 64 in all and 16 an address (`raw_video::MAX_READERS`, `MAX_READERS_PER_IP`), and `ffmpeg.max_processes`, the
+operator's bound for the machine, lowers the total where it is lower. The queue between FFmpeg and a response is 4 chunks
+(1 MiB), so 64 readers hold at most 64 MiB outside the output budget beyond FFmpeg's own pipes.
+
+**What is not as the plan wrote it.** The `hardware` and `hw` keys wait for FFHW7 (nothing reads them here). The decode is done with the stream's H.264, H.265
 or Motion JPEG pictures only, as before.
 
 **Measured.** `apps/oxrtc/tests/stream_y4m.rs` on the real binary's API with go2rtc and FFmpeg as the camera (1280x720 H.264
@@ -14441,3 +14450,86 @@ alone therefore starts up to 6 s later on a camera whose picture never shows a k
 Not changed: a source whose list really grows after a reader subscribed (a keyframe later than the
 bound, a publisher that adds its video) still leaves that reader without the new kind; that is the
 core's selection and is in the ROADMAP.
+
+
+## D267 - What UDP changes for the clients that do not use it, and what a publisher's goodbye ends (F13S3 review, 2026-12-31)
+
+**Context.** Four behaviours of D161 and D240 found by running them. A `SETUP` over UDP refused for ports in use left
+the session with an empty UDP side: a reader that turned to TCP on the same connection got no media at all, and a
+publisher that did was closed after ten seconds as silent. With `rtsp.transports: [udp]` the server's own FFmpeg, which
+publishes its transcodes and reads its inputs over TCP on loopback, was answered `461`. A `SETUP` over UDP after `PLAY`
+was taken and its track never sent. A goodbye about one track ended the whole publication.
+
+**Decision.**
+
+1. A UDP side exists only while a track is registered on it: a refused `SETUP` leaves the session as it was.
+2. `rtsp.transports` is about the network: a peer on loopback may always use TCP, whatever the list says (MediaMTX
+   1.21.3, measured with `rtspTransports: [udp]`, answers `461` to a loopback TCP `SETUP`; it starts no program of its
+   own that would be refused). A list that lists `udp` first is still taken by a local client that offers UDP first.
+   Behind a proxy on the same machine every client is on loopback and the list does not hold them, as
+   `rtsp.local_auth` says of credentials.
+3. A `SETUP` over UDP after `PLAY` is `455` (MediaMTX answers `400` to any `SETUP` after `PLAY`; a TCP one is still
+   taken, as before).
+4. An RTCP goodbye is about one source (RFC 3550 6.6): the publication ends when every track set up over UDP has said
+   it. MediaMTX 1.21.3, measured, ends nothing on a publisher's goodbye; go2rtc takes no UDP publisher.
+5. A datagram that fills the 2,048 byte read buffer was cut by the system (Linux; Windows refuses it): it is counted
+   as malformed, never published as if it were whole.
+
+**Proof.** `tests/udp_fallback.rs` (the reader, the publisher past the ten seconds, loopback TCP under `[udp]`, `455`),
+`udp/inbound_tests.rs` (one goodbye of two), `udp/mux_tests.rs` (the cut datagram), `transport_tests.rs` (a LAN peer is
+held to the list).
+
+Changes if: PROXY protocol support (F13S8) gives a proxied client its own address, which then decides.
+
+## D268 - `POST /api/webrtc?dst=` is go2rtc's WHIP, with `DELETE ?id=` and `OPTIONS` beside it (F11 WHIPR1, WHIPR3 review, 2026-12-31)
+
+WHIPR1's route was never built: the publisher backend had reached the binary (D252) through `/api/ws?dst=` and
+MediaMTX's `/<name>/whip` only, so go2rtc's own WHIP address answered `400 src is required`, and `publish.html` and
+`/<name>/publish`, which post to it, could not publish to this server. go2rtc 1.9.15 (measured) takes the offer on
+`POST /api/webrtc?dst=` whatever its media type (`201`, `Location: webrtc?id=`; unknown stream `404 stream not found`;
+no SDP `500`), `DELETE ?id=` (`200`, `404`, `400`) and `OPTIONS` (`204`); `src` wins over `dst`.
+
+oxrtc does the same with these choices. 1. **One call to the publisher backend over HTTP** (`whip::publish`), which
+this route words in plain text and `/<name>/whip` in MediaMTX's JSON: one mapping of a refusal to a status. 2. The
+statuses are D224's, not go2rtc's `500` for an offer that cannot be read. 3. A JSON description is also taken and
+answered in kind; a form media type is read raw, as go2rtc does (`curl --data-binary` names one). 4. The permission
+is `Publish` on `dst` (the table had it already). 5. **A `?src=` offer that only sends is still not a publication**
+(go2rtc registers it as a producer): the permission of such a request is read from the query before the body, so it
+would let a reader publish; `dst=` is the address every publisher of go2rtc's documents uses.
+
+## D265 - B-frames: a frame carries its decode time, and the timeline runs on it (F14 TSDMX4, 2026-12-31)
+
+**Question.** A stream with B-frames is decoded in one order and shown in another. The core carried `pts` only (D38), so the
+MP4, HLS, `stream.ts` and recording writers wrote a picture's presentation time as its decode time.
+
+**Decision.** `Frame::dts: Option<i64>` (`None`: decoded when shown, `Frame::new` unchanged). The timeline places the
+**decode** time and keeps the presentation time as far ahead of it as the source wrote (`Timelines::place`); a decode time
+after the presentation time, or more than 10 s before it, is dropped. Every writer, the raw pump, the recorder's merge and the
+WebRTC replay order by `decode_time()`; the RTP outputs keep `pts`. MPEG-TS (PES DTS), FLV and RTMP (composition time) and
+HLS segments set it. RTP sources say no decode time: their frames are left as before (an SPS and picture-order-count
+extractor, MediaMTX's way, is the RTSP lane's, F13).
+
+**Why the decode time anchors.** Anchored on `pts`, a picture stream with a reorder delay of two frames is put 80 ms earlier
+against its sound than the source made it, because the frames arrive in decode order and the first one is shown 80 ms after
+its place in that order. On decode times the offset between the two tracks is the source's own.
+
+**A jump of the sender's clock** (`clock.rs`) now lands one frame after the **latest** time given, not after the last time
+read: FFmpeg writes sound behind its picture, so a splice closed from the last sound frame put the new pictures before ones
+already sent (`two_encodes_spliced_read_as_one_clock_with_the_sound_beside_its_picture` failed before the fix).
+
+**Measured** (FFmpeg 8.0.1, x264 `-bf 3` with a B pyramid and AAC, pushed as MPEG-TS over UDP in real time; each output
+read by FFmpeg and its decoded pictures compared by hash with the source's, in order; Windows, one run each):
+
+| Output | oxrtc | go2rtc 1.9.15 (pushed by `POST /api/stream.ts`) | MediaMTX 1.21.3 (`udp+mpegts`) |
+|---|---|---|---|
+| `stream.ts` | 150 pictures, none out of order, DTS written | 49, `non-existing PPS` (293 lines), DTS lost | no such output |
+| HLS fMP4 | 150, none out of order | 151, none | 150, none (its only HLS) |
+| HLS MPEG-TS | 134, 34 of them broken at the start, 1 step | 108, PPS errors, DTS lost | no such output |
+| RTSP | 149, none (FFmpeg warns of a non-monotonic DTS: RTP has none) | 97, 34 broken at the start | 150, none |
+
+In all oxrtc outputs `dts <= pts` and decode times increase. Over RTMP from MediaMTX (composition times) oxrtc kept the
+reorder in `stream.mp4`, `stream.ts`, HLS and RTSP (`pts != dts` in three quarters of the packets).
+
+**Why this is the same or better.** MediaMTX derives decode times at each output from the H.264 and H.265 bitstream; oxrtc
+keeps the ones the source wrote, which are exact and cost nothing. go2rtc's MPEG-TS outputs drop them. MediaMTX refuses a
+WebRTC reader of a stream with B-frames; oxrtc sends the presentation times as before.

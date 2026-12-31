@@ -1,0 +1,15 @@
+id: HS02
+title: HLS as a source - a live fMP4 (CMAF) origin, one WebRTC viewer
+measures: [cpu, rss, first_frame, latency]
+status: ready
+notes: >
+  HS01 with fMP4 segments (an EXT-X-MAP init segment and .m4s media). go2rtc 1.9.15's own reader cannot read
+  them (it hands every segment to its MPEG-TS probe): its native run is skipped with that cause, never counted
+  as a win, and go2rtc's figures are its `ffmpeg:` path's.
+duration_s: 120
+cameras:
+  count: 1
+  origin: {kind: hls, segment: fmp4, segment_s: 2, window: 6}
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: aac}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

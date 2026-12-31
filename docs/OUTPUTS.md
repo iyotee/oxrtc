@@ -145,7 +145,7 @@ gets `401`: put the image behind the site's own server, or a reverse proxy
 that adds the credential.
 
 `stream.y4m` is a stream's picture as raw YUV4MPEG2 (a vision pipeline's input;
-at most four readers decode at once; `format=gray8`, `fps`, `width`, `height`,
+at most 64 readers decode at once, 16 an address; `format=gray8`, `fps`, `width`, `height`,
 `rotate`, at most `api.y4m_max_pixels` and `api.y4m_max_fps`) - see [API.md](API.md).
 
 ## HLS and Low-Latency HLS

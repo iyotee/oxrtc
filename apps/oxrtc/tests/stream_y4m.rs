@@ -242,23 +242,22 @@ async fn a_request_over_the_bounds_is_a_400_that_names_the_key_and_a_stream_with
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_places_are_bounded_and_a_reader_that_goes_frees_its_place_at_once() {
+async fn three_readers_of_one_address_are_served_and_a_new_one_at_once_after_one_goes() {
     let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
     let camera = FakeCamera::start(&tools).await;
     let app = start(&tools, &camera, "").await;
     let api = app.addresses().api;
     let path = "/api/stream.y4m?src=cam&format=gray8&width=160";
-    // Two places an address; the third reader is refused, at once.
+    // Three readers from one address, as an analyser of three cameras is
+    // (go2rtc serves any number); the refusals past the bound are
+    // `y4m_places.rs`'s, without sixteen FFmpeg processes.
     let (a, first) = hold(api, path).await;
     let (b, second) = hold(api, path).await;
-    assert_eq!((a, b), (200, 200));
-    let began = Instant::now();
-    let (c, _) = hold(api, path).await;
-    assert_eq!(c, 503);
-    assert!(began.elapsed() < Duration::from_secs(2), "refused in {:?}", began.elapsed());
-    // One goes: the place is free for another reader within a second (the time
-    // is that of the request that got it, sent after the first went; the file's
-    // own first bytes come about 2 s later, which FFmpeg's start takes).
+    let (c, third) = hold(api, path).await;
+    assert_eq!((a, b, c), (200, 200, 200));
+    // One goes: another reader is served within a second (the time is that of
+    // the request that got it, sent after the first went; the file's own first
+    // bytes come about 2 s later, which FFmpeg's start takes).
     drop(first);
     let gone = Instant::now();
     let mut again = None;
@@ -271,10 +270,10 @@ async fn the_places_are_bounded_and_a_reader_that_goes_frees_its_place_at_once()
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let (_third, sent) = again.expect("the place is free again");
+    let (_fourth, sent) = again.expect("the place is free again");
     eprintln!("y4m: a reader's place was taken again by a request sent {sent:?} after the first went");
     assert!(sent < Duration::from_secs(1), "{sent:?}");
-    drop((second, _third));
+    drop((second, third, _fourth));
     // The first bytes of the file: what a reader waits for.
     let (head, byte) = first_byte(api, "/api/stream.y4m?src=cam&format=gray8", true).await;
     eprintln!("y4m: head {head:?}, first byte {byte:?}");

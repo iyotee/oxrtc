@@ -194,3 +194,23 @@ async fn a_flood_of_a_stranger_costs_counts_and_not_memory_or_the_sessions() {
     assert_eq!(mux.registered(), 1);
     cancel.cancel();
 }
+
+#[tokio::test]
+async fn a_datagram_that_filled_the_read_buffer_was_cut_and_is_not_published() {
+    let mux = Mux::bind(&settings()).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let clock = std::num::NonZeroU32::new(90_000).unwrap();
+    let track = TrackIn::new(inbound::Uplink::new(), 0, tx, clock);
+    let _held = mux.register_publisher(LOCAL, (4000, 4001), Some(track)).unwrap();
+    let from = SocketAddr::new(LOCAL, 4000);
+    // What a datagram larger than the buffer is read as where the system
+    // cuts it (Linux): its first `READ_BUFFER` bytes.
+    let mut cut = vec![0x80, 96, 0, 1];
+    cut.resize(READ_BUFFER, 0);
+    mux.take(from, &cut, false);
+    assert!(rx.try_recv().is_err(), "a cut datagram was published");
+    assert_eq!(mux.stats().published_malformed, 1);
+    cut.truncate(READ_BUFFER - 1);
+    mux.take(from, &cut, false);
+    assert!(rx.try_recv().is_ok());
+}
