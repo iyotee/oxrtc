@@ -72,8 +72,17 @@ pub fn spawn(mut command: Command, dir: PathBuf) -> Proc {
 
 pub async fn wait_tcp(port: u16) {
     // 60 s: MediaMTX took 20 s to read its configuration on this PC while other runs were busy.
-    for _ in 0..1200 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+    wait_tcp_within(port, Duration::from_secs(60)).await;
+}
+
+/// [`wait_tcp`], giving up after `within` of time and not of attempts: a refused
+/// connection costs about two seconds on Windows, so a server that had exited
+/// (its port taken between the probe and its start) held a suite for 40 minutes.
+pub async fn wait_tcp_within(port: u16, within: Duration) {
+    let deadline = tokio::time::Instant::now() + within;
+    while tokio::time::Instant::now() < deadline {
+        let attempt = TcpStream::connect(("127.0.0.1", port));
+        if matches!(tokio::time::timeout(Duration::from_secs(1), attempt).await, Ok(Ok(_))) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
