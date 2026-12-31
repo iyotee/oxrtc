@@ -13421,7 +13421,7 @@ are (`what_cannot_be_carried_is_a_415_...` failed before). A second `RECORD` pub
 emptied the keyframe cache; it is now answered and does nothing
 (`a_second_record_is_answered_and_keeps_what_a_new_reader_starts_from` failed before). Proven on the release build with
 FFmpeg 8.0.1 publishing and headless Edge 157 reading over WHEP: H.264 relayed; H.265, Motion JPEG, MPEG-4 and MPEG-2
-video transcoded to H.264 and decoded; Opus, A-law and mu-law heard; two video tracks and video with two sounds
+video transcoded to H.264 and decoded; Opus, A-law and mu-law received; two video tracks and video with two sounds
 accepted. AAC, L16 and MPEG audio published alone have no WebRTC picture or sound (`400 codecs not matched`, go2rtc's
 answer without an `#audio=` source). G.722 is still refused with a `415` until F30 AUD2 has its payloader, where go2rtc
 and MediaMTX carry it: that row is behind until then.
