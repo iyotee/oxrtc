@@ -517,7 +517,7 @@ nothing to a transport stream.
 | `?source=<ip>` or `#source=<ip>` | none | only this sender's datagrams are taken (MediaMTX's query; the fragment says the same, and the two must agree) |
 | `?interface=<name or ip or all>` or `#interface=` | the route's | the interface a group is joined on |
 | `#program=N` | the first | the program number of a stream with several |
-| `#probe=ms` | 1000 | how much of the stream's time is read before the tracks that have a picture are announced (100 to 30000) |
+| `#probe=ms` | 1000 | how much of the stream's time is read before the tracks that have a picture are announced (100 to 30000); a picture stream that is sending and has no frame yet (joined between two keyframes) is waited for at least 8 s |
 | `#format=` | `mpegts` | a raw bitstream pushed over UDP instead (`h264`, `hevc`, `adts`, `mjpeg`, ...), read by the raw-format reader of that name; only for `udp://`. `#fps=N` or `N/D` gives a bitstream its picture rate |
 | `#buffer=KiB` | `sources.udp_read_buffer_kib` | the receive buffer of this source's socket |
 | `#max_pps=N` | 50000 | datagrams a second taken before the rest are shed (counted) |

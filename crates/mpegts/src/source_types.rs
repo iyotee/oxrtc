@@ -20,6 +20,10 @@ pub struct SourceLimits {
     /// How long the stream is read, on its own clock, before the tracks that
     /// have a first frame are announced without the others (1000 ms).
     pub probe_ms: u32,
+    /// How long a picture stream that is sending and has given no frame yet
+    /// is waited for, on the stream's clock (8000 ms: under the 10 s a source
+    /// has to give media).
+    pub video_probe_ms: u32,
     /// How many bytes of frames are held while the tracks are not announced
     /// (5 MiB, go2rtc's): past it the tracks that are ready are announced.
     pub probe_bytes: usize,
@@ -35,6 +39,7 @@ impl Default for SourceLimits {
         Self {
             demux: Limits::default(),
             probe_ms: 1000,
+            video_probe_ms: 8000,
             probe_bytes: 5 * 1024 * 1024,
             max_au_bytes: crate::MAX_FRAME_BYTES,
             max_units_per_au: 4096,
